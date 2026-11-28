@@ -77,7 +77,7 @@ describe("AI document reader", () => {
     const id = await vfCase();
     const f = fake();
     setDocumentReaderModel(f.m);
-    expect(await readFacilityDocuments(systemCtx(), id)).toEqual({ skipped: "AI document reader is off" });
+    expect(await readFacilityDocuments(systemCtx(), id)).toEqual({ skipped: "ARAF document reader is off" });
     expect(await queueDocumentReading(new Date(), async () => undefined)).toBe(0);
     expect(f.seen).toHaveLength(0);
     expect((await documentReadingView(db, id)).on).toBe(false);

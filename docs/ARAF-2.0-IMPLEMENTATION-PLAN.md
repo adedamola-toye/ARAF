@@ -447,7 +447,7 @@ These are design targets, shown on the Automation Monitoring and Management Inte
 
 Behaviour for users is unchanged until a Super Admin loads the directory files and turns the attribution switch on. Facilities keep their current routes; ARAF 2.0 routing starts in Phase 1 behind a per-product policy.
 
-### AI document reader (added on request, 28 Nov 2026)
+### ARAF document reader (added on request, 28 Nov 2026; shown to staff as "ARAF document reading")
 
 - ARAF reads every current, virus-checked document on an open facility one after the other, in Document Centre folder order, then checks the documents against each other and against the request (migration 069, `src/server/domain/document-reader.ts`, Autopilot job `READ_DOCUMENTS`).
 - The model is Anthropic Claude through the official SDK (`src/server/ai/document-reader-model.ts`, the only module allowed to import it; enforced by `tests/core-banking-boundary.test.ts`). Answers use structured outputs; refusals and cut-off answers are recorded as failures, and rate limits and overloads are retried by the job.

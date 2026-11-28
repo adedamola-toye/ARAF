@@ -21,7 +21,7 @@ export function ReadingPanel({ v, applicationId }: { v: DocumentReadingView; app
     <details className="card reader-panel" open={high > 0}>
       <summary>
         <Sparkles {...ic} />
-        <strong>AI document reading</strong>
+        <strong>ARAF document reading</strong>
         <span className="muted small">· {progress}{meta ? ` · ${meta}` : ""}</span>
       </summary>
       <div className="stack" style={{ gap: "var(--space-2)", marginTop: "var(--space-2)" }}>
@@ -53,13 +53,13 @@ export function ReadingPanel({ v, applicationId }: { v: DocumentReadingView; app
 export function ReadingNote({ r }: { r: DocumentReadingRow | undefined }) {
   if (!r) return null;
   if (r.status !== "READ") {
-    return <div className="muted small reader-note">AI: {r.status === "FAILED" ? `could not read it (${r.skip_reason})` : r.skip_reason}</div>;
+    return <div className="muted small reader-note">ARAF: {r.status === "FAILED" ? `could not read it (${r.skip_reason})` : r.skip_reason}</div>;
   }
   const flagged = r.issues.length + (r.matches_category === false ? 1 : 0);
   return (
     <details className="reader-note small">
       <summary>
-        AI: {r.detected_type}
+        ARAF: {r.detected_type}
         {r.matches_category === false && <span className="badge badge-warn">Not what it was uploaded as</span>}
         {flagged > 0 ? <span className="muted"> · {flagged} to check</span> : <span className="muted"> · nothing flagged</span>}
       </summary>

@@ -120,7 +120,7 @@ export async function readerAvailable(q: Db = db): Promise<{ on: boolean; config
  */
 export async function readFacilityDocuments(ctx: Ctx, appId: string, limit = READS_PER_JOB) {
   const avail = await readerAvailable();
-  if (!avail.on) return { skipped: "AI document reader is off" };
+  if (!avail.on) return { skipped: "ARAF document reader is off" };
   if (!avail.configured) return { skipped: "No AI provider key on the server" };
 
   const model = documentReaderModel();
@@ -270,8 +270,8 @@ export async function requestDocumentReading(ctx: Ctx, appId: string, enqueue: (
   if (!actor) throw forbidden();
   if (!(await caseAccess(db, actor.staffId, appId)).canView) throw forbidden();
   const avail = await readerAvailable();
-  if (!avail.on) throw gate("The AI document reader is switched off. A Super Admin can switch it on in Feature controls.");
-  if (!avail.configured) throw gate("The AI document reader has no provider key on the server yet.");
+  if (!avail.on) throw gate("The ARAF document reader is switched off. A Super Admin can switch it on in Feature controls.");
+  if (!avail.configured) throw gate("The ARAF document reader has no AI provider key on the server yet.");
   await withTx(async (tx) => {
     await tx.query("UPDATE document_readings SET attempts = 0 WHERE application_id = $1 AND status = 'FAILED'", [appId]);
     await audit(tx, ctx, { action: "DOCUMENT_READING_REQUESTED", applicationId: appId });
