@@ -34,6 +34,7 @@ export async function createRetailDraftAction(_p: ActionState, fd: FormData): Pr
         structure: str(fd, "structure") || null,
         applicantType: str(fd, "applicantType") as ApplicantType,
         daoCode: str(fd, "daoCode"),
+        branchCode: str(fd, "branchCode") || null,
       })
     ).id;
   } catch (e) {

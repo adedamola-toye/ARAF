@@ -11,7 +11,7 @@
  *   6. writes audit events and outbox notifications.
  * See docs/WORKFLOW.md for the state map.
  */
-import { DAO_CODE_MESSAGE, normaliseDaoCode } from "@/lib/dao";
+import { freezeOriginator, resolveOriginator } from "./booking-directory";
 import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
@@ -226,7 +226,7 @@ export interface DraftInput {
   expectedLockVersion?: number | null;
 }
 
-export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null; daoCode?: string | null }) {
+export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null; daoCode?: string | null; branchCode?: string | null }) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   if (!isLegacyInitiatorRole(p.initiatorRole)) throw forbidden("WakeelBoost is initiated by Relationship Managers, Agent Network Managers and Merchant Officers.");
@@ -249,13 +249,13 @@ export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applican
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     if (p.initiatorRole === "DELIGHT_OFFICER") throw invalid("Delight Officers initiate retail products only.");
     const ref = `${LEGACY_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
-    const daoCode = normaliseDaoCode(p.daoCode);
-    if (!daoCode) throw invalid(DAO_CODE_MESSAGE, { daoCode: DAO_CODE_MESSAGE });
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, branchCode: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const daoCode = originator.daoCode;
     const app = (
       await tx.query<{ id: string }>(
-        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile)
-         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER') RETURNING id`,
-        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now],
+        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile, originator)
+         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER',$8) RETURNING id`,
+        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now, JSON.stringify(originator)],
       )
     ).rows[0];
     await tx.query(
@@ -497,6 +497,9 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can submit this request.");
       if (app.stage !== "DRAFT") throw conflict("This request has already been submitted.");
       if (!(await holdsRole(tx, actor.staffId, app.initiator_role))) throw forbidden("Your initiator role is no longer active.");
+      // Booking attribution is refreshed from the staff directory and frozen at submission.
+      const draftDao = (await tx.query<{ dao: string | null }>("SELECT data->>'daoCode' AS dao FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0]?.dao ?? null;
+      await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], draftDao);
       if (app.workflow === "RETAIL") return submitRetail(tx, ctx, app);
       await finaliseVersionForSubmission(tx, ctx, app);
       // Follow the initiator's current state/team so a draft created before a role move is routed correctly.

@@ -279,6 +279,21 @@ export async function RetailOverview({ c }: { c: Case }) {
         <table className="kv">
           <tbody>
             <tr><th>Initiator</th><td>{name(app.initiator_id)} ({ROLE_LABELS[app.initiator_role as Role]}{app.team ? `, team ${app.team}` : ""})</td></tr>
+            {(() => {
+              const o = (app as { originator?: { daoCode: string; daoSource: string; branchCode: string | null; branchName: string | null; email: string } | null }).originator;
+              return o ? (
+                <tr>
+                  <th>Booking attribution</th>
+                  <td>
+                    <span className="mono">{o.daoCode}</span> {o.daoSource === "ENTERED" && <span className="muted small">(typed; not in the staff directory)</span>}
+                    {" · "}
+                    {o.branchCode ? <>{o.branchName} <span className="mono">({o.branchCode})</span></> : <span className="muted">No branch in the staff directory</span>}
+                    {" · "}
+                    {o.email}
+                  </td>
+                </tr>
+              ) : null;
+            })()}
             {app.initiator_role === "DELIGHT_OFFICER" && <tr><th>Assigned RM</th><td>{nm(app.assigned_rm_id)}</td></tr>}
             {loc?.outletName && <tr><th>Originating outlet</th><td>{loc.outletName} ({loc.outletType?.toLowerCase()}), {loc.city}, {loc.state}</td></tr>}
             {app.initiator_role === "DELIGHT_OFFICER" && <tr><th>Outlet Service Supervisor</th><td>{nm(app.oss_reviewer_id)}</td></tr>}

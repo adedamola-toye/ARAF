@@ -12,6 +12,7 @@
 import { assertPhotoReviewDone } from "./photo-review";
 import { assessmentGate, recordAnalystReview } from "./fi-governance";
 import { DAO_CODE_MESSAGE, normaliseDaoCode } from "@/lib/dao";
+import { resolveOriginator } from "./booking-directory";
 import type { Db, Tx } from "../db";
 import { db, withTx } from "../db";
 import type { Ctx } from "../context";
@@ -74,7 +75,7 @@ import { bookFacility, reconcilePayment, completeFulfilment, beneficiaryRevalida
  * `retiredChannel` exists only for test scenarios that recreate requests started by Delight Officers before
  * that channel was retired; no server action passes it.
  */
-export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; productCode: string; profile: string; structure?: string | null; applicantType: ApplicantType; daoCode?: string | null }, opts: { retiredChannel?: boolean } = {}) {
+export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; productCode: string; profile: string; structure?: string | null; applicantType: ApplicantType; daoCode?: string | null; branchCode?: string | null }, opts: { retiredChannel?: boolean } = {}) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   const retired = opts.retiredChannel === true && p.initiatorRole === "DELIGHT_OFFICER";
@@ -106,20 +107,21 @@ export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; pr
     }
     if (p.structure && !rules.structures.some((s) => s.code === p.structure)) throw invalid("Choose a financing structure offered for this product.", { structure: "Structure not offered." });
     const structure = p.structure || (rules.structures.length === 1 ? rules.structures[0].code : null);
-    const daoCode = normaliseDaoCode(p.daoCode);
-    if (!daoCode) throw invalid(DAO_CODE_MESSAGE, { daoCode: DAO_CODE_MESSAGE });
+    // Booking attribution: DAO Code from the staff directory when it has one, otherwise the code typed here.
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, branchCode: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const daoCode = originator.daoCode;
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     const ref = `${RETAIL_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
     const app = (
       await tx.query<{ id: string }>(
         `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, team, status, stage, created_at, updated_at,
-           workflow, product_code, product_label, product_config_id, customer_profile, financing_structure)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'DRAFT','DRAFT',$8,$8,'RETAIL',$9,$10,$11,$12,$13) RETURNING id`,
-        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ra.team, ctx.now, product.code, product.name, cfg.id, p.profile, structure],
+           workflow, product_code, product_label, product_config_id, customer_profile, financing_structure, originator)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'DRAFT','DRAFT',$8,$8,'RETAIL',$9,$10,$11,$12,$13,$14) RETURNING id`,
+        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ra.team, ctx.now, product.code, product.name, cfg.id, p.profile, structure, JSON.stringify(originator)],
       )
     ).rows[0];
     await tx.query(`INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`, [app.id, JSON.stringify(retailDataSchema.parse({ daoCode })), actor.staffId, ctx.now]);
-    await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, daoCode, productCode: product.code, profile: p.profile, customerCategory: p.profile, structure, applicantType: p.applicantType, configVersion: cfg.version } });
+    await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, daoCode, daoSource: originator.daoSource, branchCode: originator.branchCode, productCode: product.code, profile: p.profile, customerCategory: p.profile, structure, applicantType: p.applicantType, configVersion: cfg.version } });
     return { id: app.id, ref };
   });
 }

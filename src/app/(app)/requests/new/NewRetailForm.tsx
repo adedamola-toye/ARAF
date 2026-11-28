@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { createRetailDraftAction } from "../retail-actions";
-import { DAO_CODE_HINT } from "@/lib/dao";
+import { AttributionFields, type Attribution } from "./AttributionFields";
 
 export interface CatalogueProduct {
   code: string;
@@ -28,7 +28,7 @@ const TYPE_LABELS: Record<string, { t: string; d: string }> = {
   LIMITED: { t: "Limited company", d: "Incorporated company with directors and their BVNs, CAC." },
 };
 
-export function NewRetailForm({ products, roles, defaultRole, category }: { products: CatalogueProduct[]; roles: { value: string; label: string }[]; defaultRole: string; category?: { title: string; changeHref: string } | null }) {
+export function NewRetailForm({ products, roles, defaultRole, category, attribution }: { products: CatalogueProduct[]; roles: { value: string; label: string }[]; defaultRole: string; category?: { title: string; changeHref: string } | null; attribution: Attribution }) {
   const [product, setProduct] = useState(products[0]?.code ?? "");
   const p = products.find((x) => x.code === product);
   // Opened from a product card: the product is already chosen, so its step is not shown.
@@ -56,13 +56,7 @@ export function NewRetailForm({ products, roles, defaultRole, category }: { prod
   };
   return (
     <ActionForm action={createRetailDraftAction} refreshOnSuccess={false} className="stack new-request">
-      <div className="field" style={{ maxWidth: 360 }}>
-        <label htmlFor="daoCode">DAO code</label>
-        <input id="daoCode" name="daoCode" required minLength={2} maxLength={30} autoComplete="off" placeholder="e.g. DAO-1001" style={{ textTransform: "uppercase" }} aria-describedby="daoCode-hint" />
-        <span className="hint" id="daoCode-hint">
-          {DAO_CODE_HINT}. Required before anything else; it identifies the account officer on this request.
-        </span>
-      </div>
+      <AttributionFields a={attribution} />
       {single ? (
         <input type="hidden" name="productCode" value={product} />
       ) : (

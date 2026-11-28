@@ -20,7 +20,7 @@ export async function createDraftAction(_p: ActionState, fd: FormData): Promise<
   const { ctx } = await requireUser();
   let id: string;
   try {
-    id = (await createDraft(ctx, { initiatorRole: str(fd, "initiatorRole"), applicantType: str(fd, "applicantType") as ApplicantType, customerCategory: str(fd, "customerCategory") || null, daoCode: str(fd, "daoCode") })).id;
+    id = (await createDraft(ctx, { initiatorRole: str(fd, "initiatorRole"), applicantType: str(fd, "applicantType") as ApplicantType, customerCategory: str(fd, "customerCategory") || null, daoCode: str(fd, "daoCode"), branchCode: str(fd, "branchCode") || null })).id;
   } catch (e) {
     return toActionError(e);
   }
