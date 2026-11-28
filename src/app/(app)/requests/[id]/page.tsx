@@ -34,6 +34,8 @@ import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
+import { facilityState } from "@/server/domain/facility-timeline";
+import { FacilityTimeline } from "./FacilityTimeline";
 import { RecordsCard } from "./RecordsCard";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
@@ -147,6 +149,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const next = committed ? await nextTask(db, session.staffId, new Date(), myTask?.id ?? null) : null;
   const retail = app.workflow === "RETAIL";
   const milestones = retail ? RETAIL_MILESTONES : MILESTONES;
+  const timeline = await facilityState(db, app.id, new Date());
   const mIndex = (st: Stage) => milestones.findIndex((m) => m.stages.includes(st));
   const current = mIndex(app.stage as Stage);
   const stoppedStage = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage);
@@ -234,6 +237,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           );
         })}
       </ol>
+
+      {timeline && app.stage !== "DRAFT" && <FacilityTimeline s={timeline} />}
 
       {committed && (
         <div className="alert alert-success" role="status" style={{ marginBottom: 12 }}>

@@ -1241,3 +1241,22 @@ button.return-head:focus-visible { outline: 2px solid var(--accent); outline-off
 /* Document Centre: folder headings inside the documents table */
 table.data tr.group-row th { background: var(--surface-2); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); padding-top: 10px; padding-bottom: 10px; text-align: left; }
 table.data tbody + tbody tr.group-row th { border-top: 1px solid var(--line); }
+
+/* Facility Timeline: the "where is it now" panel at the top of each facility */
+.facility-now { padding: 16px 20px; margin-bottom: 16px; }
+.facility-now .eyebrow { margin: 0 0 4px; }
+.fn-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px 24px; }
+.fn-grid > div { min-width: 0; }
+.fn-v { margin: 0; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+.fn-v .icon { width: 16px; height: 16px; flex: none; }
+.fn-meter { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; margin: 6px 0 4px; }
+.fn-meter i { display: block; height: 100%; border-radius: 3px; }
+.fn-delay { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fn-delay li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.fn-delay li .icon { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.fn-delay li.danger { background: var(--danger-bg); color: var(--danger); }
+.fn-delay li.warn { background: var(--warn-bg); color: var(--warn); }
+.fn-delay li.info { background: var(--info-bg); color: var(--info); }
+.fn-more { margin-top: 12px; }
+.fn-more summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 900px) { .fn-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .fn-next { grid-column: 1 / -1; order: 3; } }
