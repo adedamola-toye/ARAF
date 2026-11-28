@@ -70,16 +70,9 @@ export default async function Repayments({
           <TrackerSwitch enabled={enabled} />
         </section>
       )}
-      <div
-        className={`alert ${cbs.status === "CONNECTED" ? "alert-info" : "alert-warn"}`}
-        role="status"
-      >
+      <div className="alert alert-warn" role="status">
         <div>
-          <strong>Core banking: {CBS_LABEL[cbs.status]}.</strong>{" "}
-          {cbs.status === "CONNECTED"
-            ? `Last synchronised ${cbs.last_sync_at ? formatLagos(cbs.last_sync_at) : "—"}.`
-            : "These figures come only from repayments recorded in ARAF (manual entries with evidence). They are not core banking balances and may lag what the customer has actually paid."}
-          {cbs.note && cbs.status !== "NOT_CONNECTED" && <> {cbs.note}</>}
+          <strong>Core banking: {CBS_LABEL[cbs.status]}.</strong> These figures come only from repayments recorded in ARAF (manual entries with evidence). They are not core banking balances and may lag what the customer has actually paid. ARAF never connects to Core Banking.
         </div>
       </div>
 
