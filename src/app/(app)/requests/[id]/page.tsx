@@ -36,6 +36,8 @@ import { ClosingDocuments } from "./ClosingDocuments";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 import { facilityState } from "@/server/domain/facility-timeline";
 import { FacilityTimeline } from "./FacilityTimeline";
+import { ReadingNote, ReadingPanel } from "./DocumentReading";
+import { documentReadingView, type DocumentReadingView } from "@/server/domain/document-reader";
 import { RecordsCard } from "./RecordsCard";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
@@ -282,7 +284,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             ))}
           </nav>
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
-          {tab === "documents" && <Documents c={c} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
+          {tab === "documents" && <Documents c={c} reading={await documentReadingView(db, c.app.id)} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
           {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
           {tab === "activity" && (
@@ -541,7 +543,7 @@ function docStatus(d: DocumentRow) {
   return <span className="badge badge-green"><CheckCircle2 className="icon" aria-hidden="true" />Current</span>;
 }
 
-function Documents({ c, link, tabHref, previewId, myTask, isInitiator, showEarlier }: { c: Case; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean; showEarlier: boolean }) {
+function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, showEarlier }: { c: Case; reading: DocumentReadingView; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean; showEarlier: boolean }) {
   const stage = c.app.stage as Stage;
   const uploadStage = myTask ? (myTask.stage as Stage) : isInitiator && stage === "DRAFT" ? "DRAFT" : null;
   const retail = c.app.workflow === "RETAIL";
@@ -564,6 +566,7 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator, showEarli
           </div>
         )}
       </div>
+      <ReadingPanel v={reading} applicationId={c.app.id} />
       <div className="table-wrap">
         <table className="data responsive">
           <caption className="sr-only">All documents retained on this request, by folder</caption>
@@ -592,6 +595,7 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator, showEarli
                   {d.meta?.coverageFrom && <div className="muted">Covers {d.meta.coverageFrom} to {d.meta.coverageTo}</div>}
                   {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected by reviewer: {d.review_reason}</span>}
                   {d.review_status === "ACCEPTED" && <span className="badge badge-green">Accepted by reviewer</span>}
+                  {reading.on && !d.superseded_at && <ReadingNote r={reading.byDocument[d.id]} />}
                 </td>
                 <td className="small" data-label="Uploaded" style={{ minWidth: 150 }}>
                   {d.uploader_name}

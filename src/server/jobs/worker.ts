@@ -26,6 +26,7 @@ import { processBureauChecks } from "../domain/bureau-check";
 import { runAutopilot } from "../autopilot";
 import { registerAutopilotHandlers } from "../autopilot/handlers";
 import { enqueueJob } from "../autopilot";
+import { queueDocumentReading } from "../domain/document-reader";
 import { sealAuditChain } from "../audit-chain";
 import { lagosDate } from "../time";
 
@@ -88,6 +89,8 @@ export async function workerTick(now = new Date()) {
   results.auditSealed = await sealAuditChain(now);
   // Once a day (Lagos date in the key, so the job is created once however many workers run).
   await enqueueJob(db, { kind: "AUDIT_CHAIN_VERIFY", key: `AUDIT_CHAIN_VERIFY:${lagosDate(now)}`, runAt: now });
+  // AI document reader (off unless switched on): queue a reading for facilities with unread documents.
+  results.documentReading = await queueDocumentReading(now, (j) => enqueueJob(db, j));
   results.autopilot = await runAutopilot(now);
   return results;
 }

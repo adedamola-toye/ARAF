@@ -108,6 +108,8 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   AUDIT_CHAIN_VERIFIED: ["Audit trail integrity verified", "Records"],
   AUDIT_CHAIN_BROKEN: ["Audit trail integrity check failed", "Records"],
   DOCUMENTS_PACKAGE_DOWNLOADED: ["Facility documents downloaded as one package", "Access"],
+  DOCUMENTS_READ_BY_AI: ["Documents read by the AI document reader", "Documents"],
+  DOCUMENT_READING_REQUESTED: ["AI reading of documents requested", "Documents"],
   STATEMENT_PROCESSING_FAILED: ["Bank statement could not be processed", "Assessment"],
   FINANCIAL_ASSESSMENT_COMPLETED: ["Consolidated financial assessment completed", "Assessment"],
   CREDIT_RECOMMENDATION_GENERATED: ["DSR assessed and recommendation generated", "Assessment"],

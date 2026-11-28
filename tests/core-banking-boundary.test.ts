@@ -39,6 +39,13 @@ describe("Core Banking boundary", () => {
     expect(server).toEqual([...OUTBOUND_ALLOWLIST].sort());
   });
 
+  it("only the AI document reader's model module talks to an AI provider, and only to read documents", () => {
+    const sdk = /from ["']@anthropic-ai\/sdk|require\(["']@anthropic-ai\/sdk/;
+    expect(src.filter((f) => sdk.test(f.text)).map((f) => f.path)).toEqual(["src/server/ai/document-reader-model.ts"]);
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    expect(Object.keys(pkg.dependencies).filter((d) => /openai|langchain|google\/generative|cohere|mistral/i.test(d))).toEqual([]);
+  });
+
   it("payments and repayments can only be recorded manually with evidence, never by an integration", () => {
     const ops = readFileSync(join(ROOT, "src/server/domain/retail-ops.ts"), "utf8");
     expect(ops).not.toMatch(/source: "MANUAL_EVIDENCE" \| "INTEGRATION"/);

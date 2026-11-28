@@ -1260,3 +1260,14 @@ table.data tbody + tbody tr.group-row th { border-top: 1px solid var(--line); }
 .fn-more { margin-top: 12px; }
 .fn-more summary { cursor: pointer; color: var(--muted); }
 @media (max-width: 900px) { .fn-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .fn-next { grid-column: 1 / -1; order: 3; } }
+
+/* AI document reader: one quiet panel and a one-line note per document. */
+.shell .reader-panel { padding: var(--space-3) var(--space-4); }
+.shell .reader-panel > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; list-style: none; }
+.shell .reader-panel > summary::-webkit-details-marker { display: none; }
+.shell .reader-findings li { padding: 4px 0; }
+.shell .reader-note { margin-top: 4px; }
+.shell details.reader-note > summary { cursor: pointer; color: var(--ink-2); }
+.shell .reader-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin: 6px 0 0; }
+.shell .reader-fields dt { font-size: 11px; }
+.shell .reader-fields dd { margin: 0; word-break: break-word; }

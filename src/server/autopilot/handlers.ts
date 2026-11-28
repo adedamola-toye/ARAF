@@ -7,6 +7,7 @@ import { raiseAlert, registerHandler } from "./index";
 import { audit } from "../audit";
 import { recordChainCheck, verifyAuditChain } from "../audit-chain";
 import { TERMINAL_STAGES } from "../domain/stages";
+import { readFacilityDocuments } from "../domain/document-reader";
 
 let registered = false;
 
@@ -53,6 +54,18 @@ export function registerAutopilotHandlers() {
         if (!c.ok) await raiseAlert(tx, ctx.now, { kind: "AUDIT_CHAIN", applicationId: null, message: `Audit trail check failed at chain row ${c.brokenSeq}: ${c.detail}`, dedupeKey: `AUDIT_CHAIN:${c.brokenSeq}`, roles: ["SUPER_ADMIN"] });
       });
       return { ok: c.ok, rowsChecked: c.rowsChecked, brokenSeq: c.brokenSeq };
+    },
+  });
+
+  // AI document reader: read the facility's documents one after the other, then check them against each other.
+  // Queued by the worker sweep when a document is unread (only while the Super Admin switch is on).
+  registerHandler({
+    kind: "READ_DOCUMENTS",
+    label: "Read the facility's documents with AI, one after the other",
+    maxAttempts: 4,
+    async run(ctx, job) {
+      if (!job.application_id) return { skipped: "no facility" };
+      return readFacilityDocuments(ctx, job.application_id);
     },
   });
 }
