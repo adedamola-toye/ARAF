@@ -25,6 +25,9 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      # ARAF document reading (leave empty until the Bank approves D-15)
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: STORAGE_DRIVER
         value: s3
       - key: S3_BUCKET
