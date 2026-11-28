@@ -1,7 +1,7 @@
 import { Sparkles } from "lucide-react";
 import type { DocumentReadingRow, DocumentReadingView } from "@/server/domain/document-reader";
 import { formatLagos } from "@/server/time";
-import { ReadDocumentsNow } from "./ReaderClient";
+import { ReadDocumentsNow, RevealReadingNumbers } from "./ReaderClient";
 
 const ic = { className: "icon", "aria-hidden": true } as const;
 const SEV = { HIGH: "badge-red", MEDIUM: "badge-warn", LOW: "" } as const;
@@ -50,7 +50,7 @@ export function ReadingPanel({ v, applicationId }: { v: DocumentReadingView; app
 }
 
 /** The reading of one document, under its name in the table. */
-export function ReadingNote({ r }: { r: DocumentReadingRow | undefined }) {
+export function ReadingNote({ r }: { r: (DocumentReadingRow & { has_numbers?: boolean }) | undefined }) {
   if (!r) return null;
   if (r.status !== "READ") {
     return <div className="muted small reader-note">ARAF: {r.status === "FAILED" ? `could not read it (${r.skip_reason})` : r.skip_reason}</div>;
@@ -76,6 +76,7 @@ export function ReadingNote({ r }: { r: DocumentReadingRow | undefined }) {
           ))}
         </dl>
       )}
+      {r.has_numbers && <RevealReadingNumbers readingId={r.id} />}
       <p className="muted" style={{ margin: "4px 0 0" }}>{DISCLAIMER}</p>
     </details>
   );

@@ -19,7 +19,7 @@ export const ReadingSchema = z.object({
   summary: z.string().describe("Two or three plain sentences: what the document shows and anything an officer should know."),
   fields: z
     .array(z.object({ name: z.string(), value: z.string() }))
-    .describe("Key details shown on the document (names, dates, amounts, reference numbers). Show only the last 4 digits of any BVN, account or card number."),
+    .describe("Key details shown on the document (names, dates, amounts, account numbers, BVNs, reference numbers). Copy account numbers and BVNs in full, digit for digit, exactly as shown."),
   issues: z
     .array(z.object({ severity: z.enum(["HIGH", "MEDIUM", "LOW"]), text: z.string() }))
     .describe("Anything that looks wrong or missing: wrong document, expired, unsigned, name or amount differing from the request, signs of alteration, unreadable pages."),
@@ -58,7 +58,7 @@ export interface DocumentReaderModel {
 
 const SYSTEM = `You read documents for The Alternative Bank's retail financing team in Nigeria. Officers use your reading to check a financing request faster; they always look at the document themselves.
 Report only what the document shows. Do not guess values that are not on the document, and say when something is unclear.
-Never write a full BVN, account number or card number: show only the last 4 digits.
+Copy account numbers and BVNs exactly as they appear on the document; officers check them before disbursement. Never write a full card number.
 You do not approve, verify or reject anything; you point out what an officer should look at.`;
 
 class ClaudeReader implements DocumentReaderModel {

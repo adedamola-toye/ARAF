@@ -7,8 +7,9 @@
  * under, the key details on it and anything that looks wrong.
  *
  * Readings are suggestions for officers. They never verify or reject a document, change a stage, approve,
- * decline or block anything, and the screen says so. Full BVNs, account and card numbers are never stored: any
- * long digit run in the model's answer is cut to its last 4 digits before it is saved.
+ * decline or block anything, and the screen says so. Account numbers, BVNs and other long numbers are shown with
+ * their last 4 digits; the full numbers are kept encrypted and officers on the facility can reveal them (audited)
+ * to check them before disbursement.
  *
  * Nothing is sent to the AI provider unless the Super Admin switch AI_DOCUMENT_READER is on and a provider key is
  * configured on the server.
@@ -16,7 +17,8 @@
 import { db, withTx, type Db } from "../db";
 import type { Ctx } from "../context";
 import { audit, auditOutsideTx } from "../audit";
-import { forbidden, gate } from "../errors";
+import { forbidden, gate, notFound } from "../errors";
+import { decryptField, encryptField } from "../crypto";
 import { objectStore } from "../storage";
 import { caseAccess } from "./access";
 import { isEnabled } from "./switches";
@@ -48,6 +50,7 @@ export interface DocumentReadingRow {
   skip_reason: string | null;
   attempts: number;
   read_at: Date;
+  numbers_enc: string | null;
 }
 
 export interface FacilityReview {
@@ -60,6 +63,10 @@ export interface FacilityReview {
 /** Cuts any run of 10 or more digits (NUBAN, BVN, card, phone) to its last 4. */
 export function maskLongNumbers(s: string): string {
   return s.replace(/\d{10,}/g, (m) => `••••${m.slice(-4)}`);
+}
+/** The details that carry a long number (account number, BVN…), in full, for encrypted storage. */
+export function numberedFields(r: Reading): { name: string; value: string }[] {
+  return r.fields.filter((f) => /\d{10,}/.test(f.value.replace(/[\s-]/g, ""))).slice(0, 30).map((f) => ({ name: f.name.slice(0, 80), value: f.value.slice(0, 300) }));
 }
 function maskReading(r: Reading): Reading {
   return {
@@ -132,19 +139,20 @@ export async function readFacilityDocuments(ctx: Ctx, appId: string, limit = REA
 
   for (const d of todo.slice(0, limit)) {
     const position = docs.indexOf(d) + 1;
-    const save = (r: { status: "READ" | "SKIPPED" | "FAILED"; reading?: Reading; skipReason?: string; model?: string; inputTokens?: number; outputTokens?: number }) =>
+    const save = (r: { status: "READ" | "SKIPPED" | "FAILED"; reading?: Reading; numbers?: { name: string; value: string }[]; skipReason?: string; model?: string; inputTokens?: number; outputTokens?: number }) =>
       db.query(
-        `INSERT INTO document_readings (application_id, document_id, document_version, position, status, detected_type, matches_category, summary, fields, issues, skip_reason, model, input_tokens, output_tokens, read_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        `INSERT INTO document_readings (application_id, document_id, document_version, position, status, detected_type, matches_category, summary, fields, issues, skip_reason, model, input_tokens, output_tokens, read_at, numbers_enc)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT (document_id) DO UPDATE SET position = EXCLUDED.position, status = EXCLUDED.status, detected_type = EXCLUDED.detected_type,
            matches_category = EXCLUDED.matches_category, summary = EXCLUDED.summary, fields = EXCLUDED.fields, issues = EXCLUDED.issues,
            skip_reason = EXCLUDED.skip_reason, model = EXCLUDED.model, input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-           read_at = EXCLUDED.read_at, attempts = document_readings.attempts + 1`,
+           read_at = EXCLUDED.read_at, numbers_enc = EXCLUDED.numbers_enc, attempts = document_readings.attempts + 1`,
         [
           appId, d.id, d.version_no, position, r.status,
           r.reading?.detected_type ?? null, r.reading?.matches_category ?? null, r.reading?.summary ?? null,
           JSON.stringify(r.reading?.fields ?? []), JSON.stringify(r.reading?.issues ?? []), r.skipReason ?? null,
           r.model ?? null, r.inputTokens ?? null, r.outputTokens ?? null, ctx.now,
+          r.numbers?.length ? encryptField(JSON.stringify(r.numbers)) : null,
         ],
       );
 
@@ -170,8 +178,9 @@ export async function readFacilityDocuments(ctx: Ctx, appId: string, limit = REA
         facility: facts,
       });
       const reading = maskReading(res.output);
+      const numbers = numberedFields(res.output);
       if (!reading.readable) await save({ status: "SKIPPED", reading, skipReason: "The file could not be read (blank, damaged or too unclear).", model: res.model, inputTokens: res.inputTokens, outputTokens: res.outputTokens });
-      else await save({ status: "READ", reading, model: res.model, inputTokens: res.inputTokens, outputTokens: res.outputTokens });
+      else await save({ status: "READ", reading, numbers, model: res.model, inputTokens: res.inputTokens, outputTokens: res.outputTokens });
       if (reading.readable) read++;
       else skipped++;
     } catch (e) {
@@ -279,6 +288,24 @@ export async function requestDocumentReading(ctx: Ctx, appId: string, enqueue: (
   await enqueue({ kind: "READ_DOCUMENTS", applicationId: appId, key: `READ_DOCUMENTS:${appId}:manual:${ctx.now.getTime()}`, runAt: ctx.now });
 }
 
+/**
+ * The full account numbers, BVNs and other long numbers read from one document, for an officer on the facility
+ * to check (for example against the disbursement account). Every reveal, and every refused attempt, is audited.
+ */
+export async function revealReadingNumbers(ctx: Ctx, readingId: string) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const r = (await db.query<{ application_id: string; document_id: string; numbers_enc: string | null }>("SELECT application_id, document_id, numbers_enc FROM document_readings WHERE id = $1", [readingId])).rows[0];
+  if (!r) throw notFound();
+  if (!(await caseAccess(db, actor.staffId, r.application_id)).canView) {
+    await auditOutsideTx(ctx, { action: "SENSITIVE_REVEAL", outcome: "DENIED", applicationId: r.application_id, documentId: r.document_id, details: { fields: ["documentReading.numbers"] } });
+    throw forbidden();
+  }
+  const numbers = r.numbers_enc ? (JSON.parse(decryptField(r.numbers_enc)) as { name: string; value: string }[]) : [];
+  await auditOutsideTx(ctx, { action: "SENSITIVE_REVEAL", applicationId: r.application_id, documentId: r.document_id, details: { fields: ["documentReading.numbers"], count: numbers.length } });
+  return numbers;
+}
+
 /** What the Documents tab shows. */
 export async function documentReadingView(q: Db, appId: string) {
   const avail = await readerAvailable(q);
@@ -291,7 +318,8 @@ export async function documentReadingView(q: Db, appId: string) {
     total: docs.length,
     read: readings.filter((r) => r.status === "READ").length,
     pending: docs.filter((d) => needsReading(d, readings.find((r) => r.document_id === d.id))).length,
-    byDocument: Object.fromEntries(readings.map((r) => [r.document_id, r])) as Record<string, DocumentReadingRow>,
+    // The encrypted numbers never leave the server; the screen only learns whether there are any to reveal.
+    byDocument: Object.fromEntries(readings.map(({ numbers_enc, ...r }) => [r.document_id, { ...r, numbers_enc: null, has_numbers: !!numbers_enc }])) as Record<string, DocumentReadingRow & { has_numbers: boolean }>,
     review,
   };
 }

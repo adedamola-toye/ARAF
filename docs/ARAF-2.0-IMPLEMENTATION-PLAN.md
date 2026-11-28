@@ -451,6 +451,7 @@ Behaviour for users is unchanged until a Super Admin loads the directory files a
 
 - ARAF reads every current, virus-checked document on an open facility one after the other, in Document Centre folder order, then checks the documents against each other and against the request (migration 069, `src/server/domain/document-reader.ts`, Autopilot job `READ_DOCUMENTS`).
 - The model is Anthropic Claude through the official SDK (`src/server/ai/document-reader-model.ts`, the only module allowed to import it; enforced by `tests/core-banking-boundary.test.ts`). Answers use structured outputs; refusals and cut-off answers are recorded as failures, and rate limits and overloads are retried by the job.
-- Readings are suggestions only. They never verify, approve, reject or block anything. Any run of 10 or more digits is cut to its last 4 before it is stored.
+- Readings are suggestions only. They never verify, approve, reject or block anything.
+- Account numbers and BVNs: the reading shows the last 4 digits. The full numbers are stored encrypted (migration 071), and any officer on the facility can reveal them with one click to check them before disbursement. Each reveal, and each refused attempt, is audited (`SENSITIVE_REVEAL`), as with the request's own BVN.
 - Off by default (Super Admin switch `AI_DOCUMENT_READER`). It also needs `ANTHROPIC_API_KEY` in the server environment, which is never shown in the admin screen. **Turning it on sends customer documents to Anthropic, so the Bank's approval is needed first (D-15).**
 - PDF and images are read. Word and Excel files, and files over 20 MB, are listed as "not read automatically".

@@ -5,7 +5,7 @@ import { resetDb } from "./helpers";
 import { ctxFor } from "@/server/demo/scenario";
 import { systemCtx } from "@/server/context";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
-import { documentReadingView, maskLongNumbers, queueDocumentReading, readFacilityDocuments, requestDocumentReading } from "@/server/domain/document-reader";
+import { documentReadingView, maskLongNumbers, revealReadingNumbers, queueDocumentReading, readFacilityDocuments, requestDocumentReading } from "@/server/domain/document-reader";
 import { setDocumentReaderModel, type DocumentReaderModel, type ReadInput } from "@/server/ai/document-reader-model";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 
@@ -36,7 +36,7 @@ function fake(opts: { fail?: (i: ReadInput) => Error | null } = {}) {
           detected_type: `Read ${i.categoryLabel}`,
           matches_category: !i.filename.includes("wrong"),
           summary: `Account 0123456789 belongs to the customer. BVN 22233344455.`,
-          fields: [{ name: "Account number", value: "0123456789" }, { name: "Amount", value: "₦2,000,000.00" }],
+          fields: [{ name: "Account number", value: "0123456789" }, { name: "BVN", value: "22233344455" }, { name: "Amount", value: "₦2,000,000.00" }],
           issues: [{ severity: "MEDIUM", text: "Page 2 is unsigned." }],
         },
         model: "fake",
@@ -183,6 +183,28 @@ describe("AI document reader", () => {
     await requestDocumentReading(await ctxFor("rm.bola@altbank.ng"), id, async (j) => void queued.push(j.key));
     expect(queued).toHaveLength(1);
     expect((await documentReadingView(db, id)).pending).toBe(rows.length);
+  });
+
+  it("officers on the facility can reveal the full account number and BVN read from a document, audited", async () => {
+    const id = await vfCase();
+    await on(true);
+    setDocumentReaderModel(fake().m);
+    await readAll(id);
+    const row = (await db.query("SELECT id, fields::text AS f, numbers_enc FROM document_readings WHERE application_id = $1 AND status = 'READ' LIMIT 1", [id])).rows[0];
+    expect(row.f).not.toContain("0123456789");
+    expect(row.numbers_enc).toBeTruthy();
+    expect(row.numbers_enc).not.toContain("0123456789");
+    // The page never receives the encrypted value.
+    const v = await documentReadingView(db, id);
+    expect(Object.values(v.byDocument).every((r) => r.numbers_enc === null)).toBe(true);
+    expect(Object.values(v.byDocument).some((r) => r.has_numbers)).toBe(true);
+
+    const shown = await revealReadingNumbers(await ctxFor("rm.bola@altbank.ng"), row.id);
+    expect(shown).toEqual([{ name: "Account number", value: "0123456789" }, { name: "BVN", value: "22233344455" }]);
+    await expect(revealReadingNumbers(await ctxFor("collections@altbank.ng"), row.id)).rejects.toThrow();
+    const a = (await db.query("SELECT outcome, details FROM audit_events WHERE action = 'SENSITIVE_REVEAL' AND application_id = $1 ORDER BY occurred_at", [id])).rows;
+    expect(a.map((x) => x.outcome)).toEqual(["SUCCESS", "DENIED"]);
+    expect(JSON.stringify(a)).not.toContain("0123456789");
   });
 
   it("only officers on the facility can ask for a reading", async () => {
