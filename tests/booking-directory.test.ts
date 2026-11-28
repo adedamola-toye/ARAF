@@ -10,7 +10,7 @@ import { setSwitch } from "@/server/domain/switches";
 const admin = () => ctxFor("superadmin@altbank.ng");
 const csv = (s: string) => Buffer.from(s.replace(/\n/g, "\r\n"));
 const app = async (id: string) => (await db.query("SELECT originator, initiator_id FROM applications WHERE id = $1", [id])).rows[0];
-const CASE = { channel: "RM" as const, product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: 2_000_000_00, tenorMonths: 12, incomeBasisKobo: 10_000_000_00, proposedMonthlyKobo: 200_000_00 };
+const CASE = { channel: "RM" as const, product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER" as const, amountKobo: 2_000_000_00, tenorMonths: 12, incomeBasisKobo: 10_000_000_00, proposedMonthlyKobo: 200_000_00 };
 const vf = () => applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => {
       for (const r of Object.values(c.profiles)) {
         if (!r) continue;

@@ -12,6 +12,7 @@
  * See docs/WORKFLOW.md for the state map.
  */
 import { freezeOriginator, resolveOriginator } from "./booking-directory";
+import { emitFacilityEvent } from "../autopilot";
 import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
@@ -116,6 +117,8 @@ export async function moveTo(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, chosen
   app.stage = stage;
   app.status = statusForStage(stage, app.status);
   await audit(tx, ctx, { action: "STAGE_CHANGED", applicationId: app.id, stage, details: { from, to: stage } });
+  // ARAF Autopilot: recorded in this transaction, dispatched by the worker only if the change commits.
+  await emitFacilityEvent(tx, { applicationId: app.id, event: "STAGE_CHANGED", stage, payload: { from, to: stage }, at: ctx.now });
   await settleCreditException(tx, app.id, stage, ctx.now);
   if (stage === "OFFER_PREPARATION") await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
   if (stage === "TEAM_LEAD_REVIEW") await enterTeamLeadReview(tx, app, ctx.now);
