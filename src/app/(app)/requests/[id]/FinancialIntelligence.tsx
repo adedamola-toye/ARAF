@@ -214,176 +214,187 @@ const GRADE_BADGE: Record<RiskProfile["grade"], string> = { LOW: "badge-green", 
 const CAT_SHORT: Record<string, string> = { AFFORDABILITY: "Affordability", CONDUCT: "Conduct", STABILITY: "Stability", INTEGRITY: "Integrity", EXTERNAL: "Bureau" };
 const LEVEL_TEXT: Record<RiskLevel, string> = { HIGH: "High", WATCH: "Watch", LOW: "Low", NOT_REPORTED: "Not reported" };
 
-function Pill({ level, children }: { level: RiskLevel; children?: React.ReactNode }) {
-  return <span className={`${rs.pill} ${rs[`pill${level}`]}`}>{children ?? LEVEL_TEXT[level]}</span>;
+const DOT: Record<RiskLevel, string> = { HIGH: "var(--danger)", WATCH: "var(--warn)", LOW: "var(--success)", NOT_REPORTED: "var(--disabled, #a1a3ab)" };
+
+/** A coloured dot plus the level in words: colour is never the only signal. */
+function Level({ level, quiet }: { level: RiskLevel; quiet?: boolean }) {
+  return (
+    <span className={rs.level}>
+      <i style={{ background: DOT[level] }} aria-hidden="true" />
+      {quiet ? null : LEVEL_TEXT[level]}
+    </span>
+  );
 }
 
-/** Credit Risk Report, as designed in Figma ("App · Financial intelligence · Credit Risk Report"). */
-function RiskReportView({ c, a, s, r, risk, link, canRerun }: { c: Case; a: AnalysisRow; s: FiState; r: Recommendation; risk: RiskProfile; link: Link; canRerun: boolean }) {
+/**
+ * Credit Risk Report. Everything is here, but only the summary and what needs attention are open: the full list
+ * of checks and the supporting figures are one click away. Colour is used only for risk levels.
+ */
+function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: FiState; r: Recommendation; risk: RiskProfile; link: Link; canRerun: boolean }) {
   const report = (s.reports ?? []).find((d) => !d.superseded_at);
   const fi = s.intelligence;
   const dsr = r.dsr.percent ? Number(r.dsr.percent) : null;
   const lim = r.dsr.thresholdPercent ? Number(r.dsr.thresholdPercent) : null;
   const max = dsr !== null && lim !== null ? Math.max(50, Math.ceil((Math.max(dsr, lim) * 1.25) / 10) * 10) : 50;
-  const dsrColor = r.dsr.pass === false ? "var(--danger)" : dsr !== null && lim !== null && dsr > lim * 0.8 ? "#c2620a" : "var(--success)";
+  const dsrColor = r.dsr.pass === false ? "var(--danger)" : dsr !== null && lim !== null && dsr > lim * 0.8 ? "var(--warn)" : "var(--success)";
   const commentary = r.commentary.length > 3 ? r.commentary.slice(2) : r.commentary;
+  const attention = risk.indicators.filter((i) => i.level === "HIGH" || i.level === "WATCH");
   const groups = (Object.keys(CATEGORY_LABELS) as (keyof typeof CATEGORY_LABELS)[]).map((k) => ({ k, items: risk.indicators.filter((i) => i.category === k) })).filter((g) => g.items.length);
+  const gradeLevel: RiskLevel = risk.grade === "LOW" ? "LOW" : risk.grade === "MODERATE" ? "WATCH" : "HIGH";
+  const figures: [string, string, string][] = [
+    ["Requested", money(r.requested.principalKobo), r.requested.tenorMonths ? `${r.requested.tenorMonths} months` : ""],
+    ["Eligible up to", money(r.maxEligiblePrincipalKobo), lim !== null ? `at ${lim}% DSR` : ""],
+    ["Recommended", money(r.recommendedPrincipalKobo), ""],
+    ["Monthly capacity", money(r.availableCapacityKobo), "for this facility"],
+  ];
   return (
     <section className={rs.report} aria-labelledby="crr-title">
-      <div className={rs.header}>
+      <header className={rs.header}>
         <div className={rs.headerText}>
-          <p className={rs.eyebrow}>Financial intelligence · {c.app.ref}</p>
           <h2 id="crr-title" className={rs.title}>
             Credit Risk Report
           </h2>
           <p className={rs.meta}>
-            Automatic Statement Analysis v{a.version} · {a.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${a.vendor_environment})`}
-            {a.completed_at ? ` · completed ${formatLagos(a.completed_at)}` : ""}
+            Analysis v{a.version} · {a.source === "FIXTURE" ? "simulated test data" : `Periculum (${a.vendor_environment})`}
+            {a.completed_at ? ` · ${formatLagos(a.completed_at)}` : ""}
             {fi ? ` · ${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"}, ${fi.uniqueAccounts} account${fi.uniqueAccounts === 1 ? "" : "s"}` : ""}
           </p>
         </div>
         <div className={rs.actions}>
           {canRerun && (
-            <a className="btn" href="#run-again">
+            <a className="btn btn-ghost btn-sm" href="#run-again">
               Run again
             </a>
           )}
           {report && (
-            <a className="btn btn-primary" href={link(report.id, "download")}>
+            <a className="btn btn-sm" href={link(report.id, "download")}>
               Download PDF
             </a>
           )}
         </div>
-      </div>
+      </header>
 
-      <div className={rs.hero}>
-        <div className={`${rs.grade} ${rs[`grade${risk.grade}`]}`}>
-          <p className={rs.gradeLabel}>RISK GRADE</p>
-          <p className={rs.gradeWord}>{risk.gradeLabel.replace(/ risk$/, "")}</p>
-          <p className={rs.gradeScore}>
-            Score {risk.score} · {risk.indicators.length} indicators
-          </p>
-          <div className={rs.counts}>
-            <Pill level="HIGH">{risk.counts.high} high</Pill>
-            <Pill level="WATCH">{risk.counts.watch} watch</Pill>
-            <Pill level="LOW">{risk.counts.low} low</Pill>
-            {risk.counts.notReported > 0 && <Pill level="NOT_REPORTED">{risk.counts.notReported} not reported</Pill>}
-          </div>
-        </div>
-        <div className={rs.summary}>
+      <div className={rs.panel}>
+        <div className={rs.verdict}>
+          <span className={rs.grade} data-level={gradeLevel}>
+            <i aria-hidden="true" />
+            {risk.gradeLabel}
+          </span>
           <p className={rs.headline}>{risk.headline}</p>
-          <div className={rs.cats}>
-            {risk.categories.map((x) => (
-              <div key={x.category} className={rs.cat}>
-                <span className={rs.catName}>{CAT_SHORT[x.category] ?? x.label}</span>
-                <Pill level={x.level} />
-                <span className={rs.catNote}>{x.note}</span>
-              </div>
-            ))}
-          </div>
         </div>
-      </div>
-
-      <div className={rs.kpis}>
-        {(
-          [
-            ["Requested", money(r.requested.principalKobo), r.requested.tenorMonths ? `over ${r.requested.tenorMonths} months` : ""],
-            ["Indicative eligible", money(r.maxEligiblePrincipalKobo), lim !== null ? `at the approved ${lim}% DSR` : "at the approved DSR"],
-            ["Recommended", money(r.recommendedPrincipalKobo), r.outcomeLabel],
-            ["Monthly capacity", money(r.availableCapacityKobo), "available for this facility"],
-          ] as [string, string, string][]
-        ).map(([l, v, h]) => (
-          <div key={l} className={rs.kpi}>
-            <p className={rs.kpiLabel}>{l}</p>
-            <p className={rs.kpiValue}>{v.replace(/\.00$/, "")}</p>
-            <p className={rs.kpiHint}>{h}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className={rs.two}>
-        <div className={rs.card}>
-          <div className={rs.cardHead}>
-            <h3 className={rs.cardTitle}>Debt service ratio</h3>
-            <span className={rs.dsrValue} style={{ color: dsrColor }}>
+        <ul className={rs.cats} aria-label="Risk by area">
+          {risk.categories.map((x) => (
+            <li key={x.category} title={x.note}>
+              <Level level={x.level} quiet />
+              <span>{CAT_SHORT[x.category] ?? x.label}</span>
+              <span className={rs.catLevel}>{LEVEL_TEXT[x.level]}</span>
+            </li>
+          ))}
+        </ul>
+        <div className={rs.figures}>
+          {figures.map(([l, v, h]) => (
+            <div key={l}>
+              <p className={rs.figLabel}>{l}</p>
+              <p className={rs.figValue}>{v.replace(/\.00$/, "")}</p>
+              {h && <p className={rs.figHint}>{h}</p>}
+            </div>
+          ))}
+          <div>
+            <p className={rs.figLabel}>DSR</p>
+            <p className={rs.figValue} style={{ color: dsrColor }}>
               {dsr !== null ? `${dsr.toFixed(2)}%` : "—"}
-            </span>
-          </div>
-          {dsr !== null && lim !== null && (
-            <>
+            </p>
+            {dsr !== null && lim !== null && (
               <div className={rs.track} role="img" aria-label={`DSR ${dsr.toFixed(2)}% against a ${lim}% limit`}>
-                <div className={rs.bar} style={{ width: `${Math.min(100, (dsr / max) * 100)}%`, background: dsrColor }} />
-                <div className={rs.limit} style={{ left: `${(lim / max) * 100}%` }} />
+                <span style={{ width: `${Math.min(100, (dsr / max) * 100)}%`, background: dsrColor }} />
+                <b style={{ left: `${(lim / max) * 100}%` }} title={`${lim}% limit`} />
               </div>
-              <div className={rs.scale}>
-                <span>0%</span>
-                <strong>{lim}% limit</strong>
-                <span>{max}%</span>
-              </div>
-            </>
-          )}
-          <p className={rs.note}>
-            Proposed {money(r.proposedMonthlyKobo)} + existing {money(r.obligations.usedMonthlyKobo)} a month against {r.income.basis.toLowerCase()} of {money(r.income.monthlyKobo)}.
-            {r.obligations.reconciliationNote ? ` ${r.obligations.reconciliationNote}` : ""}
-          </p>
-        </div>
-        <div className={`${rs.card} ${rs.rec}`}>
-          <div className={rs.cardHead}>
-            <h3 className={rs.cardTitle}>Automated recommendation</h3>
-            <span className={rs.recOutcome}>{r.outcomeLabel}</span>
+            )}
+            {lim !== null && <p className={rs.figHint}>limit {lim}%</p>}
           </div>
-          {commentary.map((t, i) => (
-            <p key={i} className={rs.recText}>
-              {t}
-            </p>
-          ))}
-          {r.conditions.map((t) => (
-            <p key={t} className={rs.recText}>
-              <strong>Condition:</strong> {t}
-            </p>
-          ))}
-          <p className={rs.note}>A recommendation, not a credit decision.</p>
         </div>
       </div>
 
-      <div className={rs.two}>
-        <div className={rs.risks}>
-          <h3 className={rs.risksTitle}>Key risks</h3>
-          <ul className={rs.list}>{risk.keyRisks.length ? risk.keyRisks.map((k) => <li key={k}>{k}</li>) : <li>No high or watch signals.</li>}</ul>
-        </div>
-        <div className={rs.mitigants}>
-          <h3 className={rs.mitigantsTitle}>Mitigants</h3>
-          <ul className={rs.list}>{risk.mitigants.length ? risk.mitigants.map((k) => <li key={k}>{k}</li>) : <li>None identified.</li>}</ul>
-        </div>
-      </div>
-
-      <div className={rs.indicators}>
-        <div className={rs.indicatorsHead}>
-          <h3 className={rs.cardTitle}>Risk indicators</h3>
-          <span className="small muted">Thresholds {risk.thresholdsStatus.toLowerCase()}</span>
-        </div>
-        {groups.map((g) => (
-          <div key={g.k} role="group" aria-label={CATEGORY_LABELS[g.k]}>
-            <div className={rs.group}>{CATEGORY_LABELS[g.k]}</div>
-            {g.items.map((i) => (
-              <div key={i.key} className={rs.row}>
-                <div className={rs.rowLevel}>
-                  <Pill level={i.level} />
-                </div>
-                <div>
-                  <p className={rs.rowLabel}>{i.label}</p>
-                  <p className={rs.rowEvidence}>
-                    {i.evidence} · {i.source}
-                  </p>
-                </div>
-                <div className={rs.rowValue}>{i.value}</div>
-              </div>
+      <div className={rs.rec}>
+        <p className={rs.recHead}>
+          ARAF recommends: <strong>{r.outcomeLabel}</strong>
+        </p>
+        {commentary.map((t, i) => (
+          <p key={i}>{t}</p>
+        ))}
+        {r.conditions.length > 0 && (
+          <ul>
+            {r.conditions.map((t) => (
+              <li key={t}>{t}</li>
             ))}
+          </ul>
+        )}
+        <p className={rs.note}>
+          Proposed {money(r.proposedMonthlyKobo)} + existing {money(r.obligations.usedMonthlyKobo)} a month against {r.income.basis.toLowerCase()} of {money(r.income.monthlyKobo)}. A recommendation, not a credit decision.
+        </p>
+      </div>
+
+      <div className={rs.checks}>
+        <div className={rs.checksHead}>
+          <h3 className={rs.sub}>{attention.length ? "Needs attention" : "Checks"}</h3>
+          <span className={rs.note}>
+            {risk.counts.high} high · {risk.counts.watch} watch · {risk.counts.low} low{risk.counts.notReported ? ` · ${risk.counts.notReported} not reported` : ""}
+          </span>
+        </div>
+        {!attention.length && <p className={rs.note} style={{ padding: "6px 0 10px" }}>Nothing flagged across {risk.indicators.length} checks.</p>}
+        {attention.map((i) => (
+          <div key={i.key} className={rs.check}>
+            <Level level={i.level} />
+            <div>
+              <p className={rs.checkLabel}>{i.label}</p>
+              <p className={rs.checkEvidence}>{i.evidence}</p>
+            </div>
+            <span className={rs.checkValue}>{i.value}</span>
           </div>
         ))}
-        <div className={rs.foot}>{risk.version} · decision support only: the credit decision stays with the approvers and the 30% DSR rule.</div>
+        {risk.mitigants.length > 0 && (
+          <p className={rs.reassure}>
+            <span>Reassuring:</span> {risk.mitigants.map((m) => m.replace(/\.$/, "")).join(" · ")}.
+          </p>
+        )}
+        <details className={rs.all}>
+          <summary>All {risk.indicators.length} checks</summary>
+          {groups.map((g) => (
+            <div key={g.k} role="group" aria-label={CATEGORY_LABELS[g.k]}>
+              <p className={rs.group}>{CATEGORY_LABELS[g.k]}</p>
+              {g.items.map((i) => (
+                <div key={i.key} className={rs.check}>
+                  <Level level={i.level} />
+                  <div>
+                    <p className={rs.checkLabel}>{i.label}</p>
+                    <p className={rs.checkEvidence}>
+                      {i.evidence} · {i.source}
+                    </p>
+                  </div>
+                  <span className={rs.checkValue}>{i.value}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+          <p className={rs.note} style={{ padding: "10px 0 0" }}>
+            Thresholds {risk.thresholdsStatus.toLowerCase()}. {risk.version} · decision support only: the credit decision stays with the approvers and the 30% DSR rule.
+          </p>
+        </details>
       </div>
     </section>
+  );
+}
+
+/** One row of supporting detail: a title, a short summary, and the content when opened. */
+function More({ title, meta, open, id, children }: { title: string; meta?: React.ReactNode; open?: boolean; id?: string; children: React.ReactNode }) {
+  return (
+    <details className={rs.more} open={open} id={id}>
+      <summary>
+        <span className={rs.moreTitle}>{title}</span>
+        {meta ? <span className={rs.moreMeta}>{meta}</span> : null}
+      </summary>
+      <div className={rs.moreBody}>{children}</div>
+    </details>
   );
 }
 
@@ -392,8 +403,7 @@ function ReportsAndVersions({ s, link }: { s: FiState; link: Link }) {
   const versions = s.versions ?? [];
   if (!reports.length && versions.length < 2) return null;
   return (
-    <div className="card stack">
-      <h2 style={{ margin: 0 }}>Credit Risk Report (PDF)</h2>
+    <div className="stack">
       {reports[0] && !reports[0].superseded_at && (
         <p className="small" style={{ margin: 0 }}>
           <a className="btn btn-sm" href={link(reports[0].id, "download")}>
@@ -444,8 +454,7 @@ function ReviewHistory({ rows }: { rows: ReviewRow[] }) {
   if (!rows.length) return null;
   const show = (a: ReviewRow["adjustments"][number], v: number | null) => (v === null ? "—" : a.field === "TENOR" ? `${v} months` : money(v));
   return (
-    <div className="card stack">
-      <h2 style={{ margin: 0 }}>Credit analyst review</h2>
+    <div className="stack">
       <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0 }}>
         {rows.map((r) => (
           <li key={r.id} className="small">
@@ -616,9 +625,8 @@ function PrimarySummary({ r }: { r: Recommendation }) {
 
 function Breakdown({ fi, statements }: { fi: FinancialIntelligence | null; statements: StatementRow[] }) {
   return (
-    <details className="card" open>
-      <summary style={{ cursor: "pointer", fontWeight: 700 }}>Statements and accounts</summary>
-      <div className="table-wrap" style={{ marginTop: 8 }}>
+    <>
+      <div className="table-wrap">
         <table className="data">
           <thead>
             <tr>
@@ -679,16 +687,15 @@ function Breakdown({ fi, statements }: { fi: FinancialIntelligence | null; state
           </table>
         </div>
       )}
-    </details>
+    </>
   );
 }
 
 function Consolidated({ fi }: { fi: FinancialIntelligence }) {
   const t = fi.totals;
   return (
-    <details className="card" open>
-      <summary style={{ cursor: "pointer", fontWeight: 700 }}>Consolidated position</summary>
-      <div className="table-wrap" style={{ marginTop: 8 }}>
+    <>
+      <div className="table-wrap">
         <table className="data">
           <tbody>
             <Row k="Gross inflow (all accounts)" v={money(t.grossInflowKobo)} />
@@ -714,7 +721,7 @@ function Consolidated({ fi }: { fi: FinancialIntelligence }) {
       <p className="small" style={{ margin: "4px 0 0" }}>
         Loan repayments seen in the statements: {money(fi.obligations.detectedMonthlyKobo)} a month{fi.obligations.lenders.length ? ` (${fi.obligations.lenders.join(", ")})` : ""}.
       </p>
-    </details>
+    </>
   );
 }
 
@@ -722,9 +729,8 @@ function Monthly({ fi }: { fi: FinancialIntelligence }) {
   if (!fi.months.length) return null;
   const used = new Set(fi.assessmentMonths);
   return (
-    <details className="card">
-      <summary style={{ cursor: "pointer", fontWeight: 700 }}>Monthly figures</summary>
-      <div className="table-wrap" style={{ marginTop: 8 }}>
+    <>
+      <div className="table-wrap">
         <table className="data">
           <thead>
             <tr>
@@ -768,16 +774,14 @@ function Monthly({ fi }: { fi: FinancialIntelligence }) {
           </ul>
         </details>
       )}
-    </details>
+    </>
   );
 }
 
 function Bureau({ rows }: { rows: BureauCheckRow[] }) {
   if (!rows.length) return null;
   return (
-    <details className="card">
-      <summary style={{ cursor: "pointer", fontWeight: 700 }}>Blacklist search</summary>
-      <ul className="small" style={{ marginTop: 8 }}>
+    <ul className="small" style={{ margin: 0 }}>
         {rows.map((b) => (
           <li key={b.id}>
             {b.subject_label}
@@ -787,8 +791,7 @@ function Bureau({ rows }: { rows: BureauCheckRow[] }) {
             {b.source === "FIXTURE" ? " · test data" : ""}
           </li>
         ))}
-      </ul>
-    </details>
+    </ul>
   );
 }
 
@@ -891,81 +894,103 @@ export async function FinancialIntelligenceTab({ c, s, link }: { c: Case; s: FiS
   const r = s.recommendation;
 
   const showReport = !!(s.risk && r && !running);
+  const fiData = s.intelligence;
+  const serious = exceptions.some((e) => e.severity === "BLOCKING");
+  const rerun = s.isAnalyst && ready.ready && !running;
   return (
     <div className="stack">
       <SourceBanner a={a} />
       <StaleBanner s={s} />
-      {showReport && <RiskReportView c={c} a={a} s={s} r={r!} risk={s.risk!} link={link} canRerun={s.isAnalyst && ready.ready} />}
-      <div className="card stack">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
-          <h2 style={{ margin: 0 }}>{showReport ? "Analysis status" : "Automatic Statement Analysis"}</h2>
-          <span className={`badge ${a.status === "COMPLETED" ? "badge-green" : running ? "badge-blue" : "badge-warn"}`}>{STATUS_LABEL[a.status] ?? a.status}</span>
+      {showReport && <RiskReportView a={a} s={s} r={r!} risk={s.risk!} link={link} canRerun={rerun} />}
+      {!showReport && (
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Automatic Statement Analysis</h2>
+            <span className={`badge ${a.status === "COMPLETED" ? "badge-green" : running ? "badge-blue" : "badge-warn"}`}>{STATUS_LABEL[a.status] ?? a.status}</span>
+          </div>
+          {running && (
+            <>
+              <AutoRefresh />
+              <p className="small" style={{ margin: 0 }} role="status">
+                {done} of {s.statements.length} statements processed. Periculum usually takes a few minutes; this page updates itself. You can leave and come back.
+              </p>
+              <progress max={Math.max(1, s.statements.length)} value={done} style={{ width: "100%" }} aria-label="Statements processed" />
+            </>
+          )}
+          <Meta a={a} />
         </div>
-        {running && (
-          <>
-            <AutoRefresh />
-            <p className="small" style={{ margin: 0 }} role="status">
-              {done} of {s.statements.length} statements processed. Periculum usually takes a few minutes; this page updates itself. You can leave and come back.
-            </p>
-            <progress max={Math.max(1, s.statements.length)} value={done} style={{ width: "100%" }} aria-label="Statements processed" />
-          </>
-        )}
-        <Meta a={a} />
-        {s.isAnalyst && ready.ready && retryable.length > 0 && !running && (
-          <details open>
-            <summary className="small" style={{ cursor: "pointer", fontWeight: 700 }}>
-              Retry {retryable.length} statement{retryable.length === 1 ? "" : "s"}
-            </summary>
-            <div style={{ marginTop: 8 }}>
-              <RetryStatements analysisId={a.id} docs={retryable.map((x) => ({ id: x.document_id, filename: x.filename }))} />
-            </div>
-          </details>
-        )}
-        {s.isAnalyst && ready.ready && !running && (
-          <details id="run-again">
-            <summary className="small" style={{ cursor: "pointer" }}>
-              Run the analysis again
-            </summary>
-            <p className="small muted">New or replaced statements are picked up automatically. Statements already processed are reused, so Periculum is not charged twice.</p>
-            <StartAnalysis applicationId={c.app.id} docs={docs} rerun />
-          </details>
-        )}
-      </div>
-
+      )}
       {r && !showReport && <PrimarySummary r={r} />}
-      <ReviewHistory rows={s.reviews ?? []} />
-      <ReportsAndVersions s={s} link={link} />
+      {s.isAnalyst && ready.ready && retryable.length > 0 && !running && (
+        <div className="alert alert-warn" role="status">
+          <AlertTriangle {...ic} />
+          <div className="stack" style={{ gap: 6, flex: 1 }}>
+            <span>
+              {retryable.length} statement{retryable.length === 1 ? "" : "s"} could not be processed.
+            </span>
+            <RetryStatements analysisId={a.id} docs={retryable.map((x) => ({ id: x.document_id, filename: x.filename }))} />
+          </div>
+        </div>
+      )}
       {s.isAnalyst && (a.status !== "COMPLETED" || s.freshness?.current === false || !ready.ready) && <ManualAssessment c={c} s={s} />}
 
-      {!running && (
-        <div className="card stack">
-          <h2 style={{ margin: 0 }}>
-            Exceptions <span className="badge">{exceptions.length}</span>
-          </h2>
-          <Exceptions items={exceptions} />
-        </div>
-      )}
-
-      {r && r.income.monthlyKobo !== null && !running && (
-        <div className="card stack">
-          <h2 style={{ margin: 0 }}>What if</h2>
-          <p className="small muted" style={{ margin: 0 }}>
-            Try another amount or tenor against the same verified figures and the same product rules.
-          </p>
-          <WhatIf analysisId={a.id} principal={k2s(r.requested.principalKobo)} tenor={r.requested.tenorMonths ? String(r.requested.tenorMonths) : ""} />
-        </div>
-      )}
-
-      <Breakdown fi={s.intelligence} statements={s.statements} />
-      {s.intelligence && s.intelligence.months.length > 1 && (
-        <div className="card stack">
-          <h2 style={{ margin: 0 }}>Monthly trend</h2>
-          <TrendChart fi={s.intelligence} />
-        </div>
-      )}
-      {s.intelligence && <Consolidated fi={s.intelligence} />}
-      {s.intelligence && <Monthly fi={s.intelligence} />}
-      <Bureau rows={s.bureau} />
+      <section className={rs.moreList} aria-label="Supporting detail">
+        {!running && (
+          <More title="Exceptions" meta={exceptions.length ? `${exceptions.length} to review` : "None"} open={serious}>
+            <Exceptions items={exceptions} />
+          </More>
+        )}
+        {r && r.income.monthlyKobo !== null && !running && (
+          <More title="What if" meta="Try another amount or tenor">
+            <p className="small muted" style={{ margin: "0 0 8px" }}>
+              Uses the same verified figures and the same product rules.
+            </p>
+            <WhatIf analysisId={a.id} principal={k2s(r.requested.principalKobo)} tenor={r.requested.tenorMonths ? String(r.requested.tenorMonths) : ""} />
+          </More>
+        )}
+        <More title="Statements and accounts" meta={`${s.statements.length} file${s.statements.length === 1 ? "" : "s"}${fiData ? ` · ${fiData.accounts.length} account${fiData.accounts.length === 1 ? "" : "s"}` : ""}`}>
+          <Breakdown fi={fiData} statements={s.statements} />
+        </More>
+        {fiData && fiData.months.length > 1 && (
+          <More title="Monthly trend" meta={`${fiData.months.length} months`}>
+            <TrendChart fi={fiData} />
+          </More>
+        )}
+        {fiData && (
+          <More title="Consolidated position" meta={`${money(fiData.monthly.adjustedInflowKobo)} adjusted inflow a month`}>
+            <Consolidated fi={fiData} />
+          </More>
+        )}
+        {fiData && fiData.months.length > 0 && (
+          <More title="Monthly figures" meta="Inflow, outflow, salary and repayments by month">
+            <Monthly fi={fiData} />
+          </More>
+        )}
+        {s.bureau.length > 0 && (
+          <More title="Blacklist search" meta={`${s.bureau.length} search${s.bureau.length === 1 ? "" : "es"}`}>
+            <Bureau rows={s.bureau} />
+          </More>
+        )}
+        {(s.reviews ?? []).length > 0 && (
+          <More title="Analyst review" meta={`${(s.reviews ?? []).length} record${(s.reviews ?? []).length === 1 ? "" : "s"}`}>
+            <ReviewHistory rows={s.reviews ?? []} />
+          </More>
+        )}
+        <More title="Report and versions" meta={`Analysis v${a.version} · ${STATUS_LABEL[a.status] ?? a.status}`} id="run-again">
+          <div className="stack">
+            <Meta a={a} />
+            <ReportsAndVersions s={s} link={link} />
+            {rerun && (
+              <div className="stack" style={{ gap: 6 }}>
+                <p className="small muted" style={{ margin: 0 }}>
+                  Run again to pick up new or replaced statements. Statements already processed are reused, so Periculum is not charged twice.
+                </p>
+                <StartAnalysis applicationId={c.app.id} docs={docs} rerun />
+              </div>
+            )}
+          </div>
+        </More>
+      </section>
     </div>
   );
 }
