@@ -25,6 +25,9 @@ import { processStatementAnalysis } from "../domain/statement-analysis";
 import { processBureauChecks } from "../domain/bureau-check";
 import { runAutopilot } from "../autopilot";
 import { registerAutopilotHandlers } from "../autopilot/handlers";
+import { enqueueJob } from "../autopilot";
+import { sealAuditChain } from "../audit-chain";
+import { lagosDate } from "../time";
 
 /** Retry scans for files left in quarantine (e.g. scanner unavailable at upload time). */
 export async function rescanQuarantined(now = new Date()) {
@@ -82,6 +85,9 @@ export async function workerTick(now = new Date()) {
   results.bureauChecks = await processBureauChecks(now);
   // ARAF Autopilot: dispatch facility events, run due automated tasks, flag facilities without an owner.
   registerAutopilotHandlers();
+  results.auditSealed = await sealAuditChain(now);
+  // Once a day (Lagos date in the key, so the job is created once however many workers run).
+  await enqueueJob(db, { kind: "AUDIT_CHAIN_VERIFY", key: `AUDIT_CHAIN_VERIFY:${lagosDate(now)}`, runAt: now });
   results.autopilot = await runAutopilot(now);
   return results;
 }

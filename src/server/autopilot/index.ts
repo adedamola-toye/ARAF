@@ -212,14 +212,14 @@ export async function runJobs(now: Date, limit = 20) {
 
 /* ---------------------------------------------------------------- alerts and stalls */
 
-async function raiseAlert(q: Db, now: Date, a: { kind: "JOB_DEAD" | "STALLED" | "UNASSIGNED"; applicationId: string | null; jobId?: string | null; stage?: string | null; message: string; dedupeKey: string; roles: readonly string[] }) {
+export async function raiseAlert(q: Db, now: Date, a: { kind: "JOB_DEAD" | "STALLED" | "UNASSIGNED" | "AUDIT_CHAIN"; applicationId: string | null; jobId?: string | null; stage?: string | null; message: string; dedupeKey: string; roles: readonly string[] }) {
   const ins = await q.query<{ id: string }>(
     `INSERT INTO autopilot_alerts (kind, application_id, job_id, stage, message, dedupe_key, raised_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
     [a.kind, a.applicationId, a.jobId ?? null, a.stage ?? null, a.message, a.dedupeKey, now],
   );
   if (!ins.rowCount) return false;
-  const title = a.kind === "JOB_DEAD" ? "An automated task needs attention" : a.kind === "STALLED" ? "A facility has no owner" : "A facility task is unassigned";
+  const title = a.kind === "JOB_DEAD" ? "An automated task needs attention" : a.kind === "STALLED" ? "A facility has no owner" : a.kind === "AUDIT_CHAIN" ? "Audit trail integrity check failed" : "A facility task is unassigned";
   await notifyRoleHolders(q, now, a.roles, { kind: `AUTOPILOT_${a.kind}`, title, body: a.message, applicationId: a.applicationId, link: "/admin/automation", dedupeKey: `autopilot:${ins.rows[0].id}` });
   return true;
 }

@@ -2,8 +2,10 @@
  * Autopilot handlers registered in Phase 0. Later phases add assessment, terms, documents, conditions precedent
  * and transaction preparation handlers here.
  */
-import { db } from "../db";
-import { registerHandler } from "./index";
+import { db, withTx } from "../db";
+import { raiseAlert, registerHandler } from "./index";
+import { audit } from "../audit";
+import { recordChainCheck, verifyAuditChain } from "../audit-chain";
 import { TERMINAL_STAGES } from "../domain/stages";
 
 let registered = false;
@@ -36,4 +38,21 @@ export function registerAutopilotHandlers() {
     },
     [{ event: "STAGE_CHANGED" }],
   );
+
+  // Daily: recompute the audit trail's hash chain. A break is recorded, audited and raised to Super Admins; the
+  // job itself still succeeds (the check ran), so it is not retried.
+  registerHandler({
+    kind: "AUDIT_CHAIN_VERIFY",
+    label: "Verify the audit trail's integrity (daily)",
+    maxAttempts: 3,
+    async run(ctx) {
+      const c = await verifyAuditChain(db);
+      await withTx(async (tx) => {
+        await recordChainCheck(tx, ctx.now, c, null);
+        await audit(tx, ctx, { action: c.ok ? "AUDIT_CHAIN_VERIFIED" : "AUDIT_CHAIN_BROKEN", outcome: c.ok ? "SUCCESS" : "FAILURE", details: { rowsChecked: c.rowsChecked, lastSeq: c.lastSeq, brokenSeq: c.brokenSeq, detail: c.detail } });
+        if (!c.ok) await raiseAlert(tx, ctx.now, { kind: "AUDIT_CHAIN", applicationId: null, message: `Audit trail check failed at chain row ${c.brokenSeq}: ${c.detail}`, dedupeKey: `AUDIT_CHAIN:${c.brokenSeq}`, roles: ["SUPER_ADMIN"] });
+      });
+      return { ok: c.ok, rowsChecked: c.rowsChecked, brokenSeq: c.brokenSeq };
+    },
+  });
 }
