@@ -252,7 +252,7 @@ export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applican
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     if (p.initiatorRole === "DELIGHT_OFFICER") throw invalid("Delight Officers initiate retail products only.");
     const ref = `${LEGACY_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
-    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, branchCode: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, typedBranch: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
     const daoCode = originator.daoCode;
     const app = (
       await tx.query<{ id: string }>(
@@ -263,7 +263,7 @@ export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applican
     ).rows[0];
     await tx.query(
       `INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`,
-      [app.id, JSON.stringify(draftDataSchema.parse({ daoCode })), actor.staffId, ctx.now],
+      [app.id, JSON.stringify(draftDataSchema.parse({ daoCode, branchCode: originator.branchCode ?? "" })), actor.staffId, ctx.now],
     );
     await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, applicantType: p.applicantType, productCode: "WAKEELBOOST", customerCategory: "BUSINESS_OWNER" } });
     return { id: app.id, ref };
@@ -501,8 +501,8 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       if (app.stage !== "DRAFT") throw conflict("This request has already been submitted.");
       if (!(await holdsRole(tx, actor.staffId, app.initiator_role))) throw forbidden("Your initiator role is no longer active.");
       // Booking attribution is refreshed from the staff directory and frozen at submission.
-      const draftDao = (await tx.query<{ dao: string | null }>("SELECT data->>'daoCode' AS dao FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0]?.dao ?? null;
-      await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], draftDao);
+      const typed = (await tx.query<{ dao: string | null; branch: string | null }>("SELECT data->>'daoCode' AS dao, data->>'branchCode' AS branch FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
+      await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], { dao: typed?.dao || null, branch: typed?.branch || null });
       if (app.workflow === "RETAIL") return submitRetail(tx, ctx, app);
       await finaliseVersionForSubmission(tx, ctx, app);
       // Follow the initiator's current state/team so a draft created before a role move is routed correctly.

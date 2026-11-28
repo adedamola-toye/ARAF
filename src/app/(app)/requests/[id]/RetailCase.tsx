@@ -280,14 +280,14 @@ export async function RetailOverview({ c }: { c: Case }) {
           <tbody>
             <tr><th>Initiator</th><td>{name(app.initiator_id)} ({ROLE_LABELS[app.initiator_role as Role]}{app.team ? `, team ${app.team}` : ""})</td></tr>
             {(() => {
-              const o = (app as { originator?: { daoCode: string; branchCode: string | null; branchName: string | null; email: string } | null }).originator;
+              const o = (app as { originator?: { daoCode: string; branchCode: string | null; email: string } | null }).originator;
               return o ? (
                 <tr>
                   <th>Booking attribution</th>
                   <td>
                     DAO <span className="mono">{o.daoCode}</span>
                     {" · "}
-                    {o.branchCode ? <>{o.branchName} <span className="mono">({o.branchCode})</span></> : <span className="muted">No branch recorded</span>}
+                    {o.branchCode ? <>Branch <span className="mono">{o.branchCode}</span></> : <span className="muted">No branch recorded</span>}
                     {" · "}
                     {o.email}
                   </td>

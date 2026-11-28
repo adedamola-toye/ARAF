@@ -28,7 +28,6 @@ export default async function AdminHome() {
   const cards = [
     { href: "/admin/staff", icon: Users, title: "Users & roles", body: `${staff} active staff. Provision verified @altbank.ng staff and assign roles, states and positions.` },
     { href: "/admin/directory", icon: BookUser, title: "Bank directory", body: "Upload the bank's staff list (Excel or CSV). Provisioning and recipients are checked against it." },
-    { href: "/admin/booking-directories", icon: BookUser, title: "Booking directories", body: "Branch Codes and the branches each officer originates for, for Core Banking booking attribution." },
     { href: "/admin/exceptions", icon: Route, title: "Routing exceptions", body: exceptions ? `${exceptions} stage(s) need an eligible assignee.` : "No unassigned stages. Hand over assigned tasks here." },
     { href: "/admin/groups", icon: UsersRound, title: "Closure recipients", body: `${members} approved Legal and Shariah Compliance recipient(s).` },
     { href: "/admin/templates", icon: FileText, title: "Offer templates", body: tpl ? `Active: ${tpl.name} v${tpl.version}${tpl.production_approved ? " (bank-approved)" : " (not bank-approved)"}.` : "No active template." },

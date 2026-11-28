@@ -24,13 +24,6 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["Every facility needs its own Divisional Head decision (current behaviour).", "Bouquets and their audit history are kept; an open bouquet cannot be concurred while this is off."],
   },
-  BOOKING_ATTRIBUTION_REQUIRED: {
-    on: [
-      "A financing request can be submitted only when its originator has a branch in the staff branch list (Administration → Booking directories).",
-      "The DAO Code is always entered by the originator at the start of the request.",
-    ],
-    off: ["The originator enters the DAO Code at the start of the request (current behaviour).", "A Branch Code is recorded when the branch list has the originator's branches; otherwise none is recorded."],
-  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],
@@ -39,7 +32,7 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
 
 export default async function FeatureControls() {
   await requireSuperAdmin();
-  const keys: SwitchKey[] = ["BOOKING_ATTRIBUTION_REQUIRED", "BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER"];
+  const keys: SwitchKey[] = ["BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER"];
   const rows = await Promise.all(keys.map(async (k) => ({ k, s: await switchState(db, k), h: await switchHistory(db, k) })));
   return (
     <>

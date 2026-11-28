@@ -1,48 +1,34 @@
 import { DAO_CODE_HINT } from "@/lib/dao";
+import { BRANCH_CODE_HINT } from "@/lib/branch";
 
 export interface Attribution {
   lastDaoCode: string | null;
-  branches: { code: string; name: string; isDefault: boolean }[];
+  lastBranchCode: string | null;
 }
 
 /**
- * Booking attribution at the start of a request. The originator types the DAO Code (pre-filled with the one they
- * used last). Branch: chosen automatically with one branch, picked from the originator's own branches with several.
- * The server checks both again.
+ * Booking attribution at the start of a request: the originator enters the DAO Code and Branch Code, pre-filled
+ * with the codes they used on their previous request. The server checks both again.
  */
 export function AttributionFields({ a }: { a: Attribution }) {
-  const def = a.branches.find((b) => b.isDefault) ?? a.branches[0];
+  const remembered = !!(a.lastDaoCode || a.lastBranchCode);
   return (
-    <div className="grid-2" style={{ maxWidth: 760, alignItems: "start" }}>
-      <div className="field">
-        <label htmlFor="daoCode">DAO code</label>
-        <input id="daoCode" name="daoCode" required minLength={2} maxLength={30} autoComplete="off" placeholder="e.g. DAO-1001" defaultValue={a.lastDaoCode ?? ""} style={{ textTransform: "uppercase" }} aria-describedby="daoCode-hint" />
-        <span className="hint" id="daoCode-hint">
-          {a.lastDaoCode ? "Pre-filled with the code you used last; change it if this request is booked under another code." : `${DAO_CODE_HINT}. Required before anything else; it identifies the account officer on this request.`}
-        </span>
+    <div className="stack" style={{ maxWidth: 760, gap: 6 }}>
+      <div className="grid-2" style={{ alignItems: "start" }}>
+        <div className="field">
+          <label htmlFor="daoCode">DAO code</label>
+          <input id="daoCode" name="daoCode" required minLength={2} maxLength={30} autoComplete="off" placeholder="e.g. DAO-1001" defaultValue={a.lastDaoCode ?? ""} style={{ textTransform: "uppercase" }} aria-describedby="attr-hint" />
+          <span className="hint">{DAO_CODE_HINT}</span>
+        </div>
+        <div className="field">
+          <label htmlFor="branchCode">Branch code</label>
+          <input id="branchCode" name="branchCode" required maxLength={12} autoComplete="off" placeholder="e.g. 0012" defaultValue={a.lastBranchCode ?? ""} style={{ textTransform: "uppercase" }} aria-describedby="attr-hint" />
+          <span className="hint">{BRANCH_CODE_HINT}</span>
+        </div>
       </div>
-      {a.branches.length > 1 ? (
-        <div className="field">
-          <label htmlFor="branchCode">Branch</label>
-          <select id="branchCode" name="branchCode" defaultValue={def?.code}>
-            {a.branches.map((b) => (
-              <option key={b.code} value={b.code}>
-                {b.name} ({b.code})
-              </option>
-            ))}
-          </select>
-          <span className="hint">The branch this facility is booked for. Only your branches are listed.</span>
-        </div>
-      ) : a.branches.length === 1 ? (
-        <div className="field">
-          <span className="label">Branch</span>
-          <p style={{ margin: "6px 0 0", fontWeight: 600 }}>
-            {def.name} <span className="mono muted">({def.code})</span>
-          </p>
-          <input type="hidden" name="branchCode" value={def.code} />
-          <span className="hint">From your staff profile.</span>
-        </div>
-      ) : null}
+      <span className="hint" id="attr-hint">
+        {remembered ? "Pre-filled with the codes you used last; change them if this request is booked differently." : "Required before anything else; they are used to book this facility. Leading zeros are kept."}
+      </span>
     </div>
   );
 }

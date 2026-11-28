@@ -40,6 +40,7 @@ export const retailDataSchema = z.object({
   customerName: text().default(""),
   /** DAO (account officer) code, asked for at the start of the request. */
   daoCode: text(30).default(""),
+  branchCode: text(12).default(""),
   businessName: text().default(""),
   companyName: text().default(""),
   registrationNumber: text(50).default(""),

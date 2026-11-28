@@ -12,6 +12,7 @@
 import { assertPhotoReviewDone } from "./photo-review";
 import { assessmentGate, recordAnalystReview } from "./fi-governance";
 import { normaliseDaoCode } from "@/lib/dao";
+import { normaliseBranchCode } from "@/lib/branch";
 import { resolveOriginator } from "./booking-directory";
 import type { Db, Tx } from "../db";
 import { db, withTx } from "../db";
@@ -108,7 +109,7 @@ export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; pr
     if (p.structure && !rules.structures.some((s) => s.code === p.structure)) throw invalid("Choose a financing structure offered for this product.", { structure: "Structure not offered." });
     const structure = p.structure || (rules.structures.length === 1 ? rules.structures[0].code : null);
     // Booking attribution: DAO Code from the staff directory when it has one, otherwise the code typed here.
-    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, branchCode: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, typedBranch: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
     const daoCode = originator.daoCode;
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     const ref = `${RETAIL_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
@@ -120,8 +121,8 @@ export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; pr
         [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ra.team, ctx.now, product.code, product.name, cfg.id, p.profile, structure, JSON.stringify(originator)],
       )
     ).rows[0];
-    await tx.query(`INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`, [app.id, JSON.stringify(retailDataSchema.parse({ daoCode })), actor.staffId, ctx.now]);
-    await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, daoCode, daoSource: originator.daoSource, branchCode: originator.branchCode, productCode: product.code, profile: p.profile, customerCategory: p.profile, structure, applicantType: p.applicantType, configVersion: cfg.version } });
+    await tx.query(`INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`, [app.id, JSON.stringify(retailDataSchema.parse({ daoCode, branchCode: originator.branchCode ?? "" })), actor.staffId, ctx.now]);
+    await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, daoCode, branchCode: originator.branchCode, productCode: product.code, profile: p.profile, customerCategory: p.profile, structure, applicantType: p.applicantType, configVersion: cfg.version } });
     return { id: app.id, ref };
   });
 }
@@ -387,6 +388,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
 
   // --- customer
   if (!normaliseDaoCode(data.daoCode)) e.daoCode = "DAO code is required.";
+  if (!normaliseBranchCode(data.branchCode)) e.branchCode = "Branch Code is required.";
   const T = app.applicant_type;
   if (T === "INDIVIDUAL" && !data.customerName) e.customerName = "Customer name is required.";
   if (T === "ENTERPRISE") {
