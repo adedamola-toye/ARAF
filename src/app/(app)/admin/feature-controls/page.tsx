@@ -26,10 +26,10 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
   },
   BOOKING_ATTRIBUTION_REQUIRED: {
     on: [
-      "A financing request can be submitted only when its originator has a DAO Code and a Branch Code in the staff directory (Administration → Booking directories).",
-      "The codes are taken from the directory, never typed, so every facility is booked against the right officer and branch.",
+      "A financing request can be submitted only when its originator has a branch in the staff branch list (Administration → Booking directories).",
+      "The DAO Code is always entered by the originator at the start of the request.",
     ],
-    off: ["Where the directory has a DAO Code it is used; otherwise the originator types it at the start of the request (current behaviour).", "Branch Code is recorded when the directory has the originator's branches."],
+    off: ["The originator enters the DAO Code at the start of the request (current behaviour).", "A Branch Code is recorded when the branch list has the originator's branches; otherwise none is recorded."],
   },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],

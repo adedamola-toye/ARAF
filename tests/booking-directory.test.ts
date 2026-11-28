@@ -3,7 +3,7 @@ import { db } from "@/server/db";
 import { resetDb } from "./helpers";
 import { ctxFor, openTaskOf } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
-import { importBranches, importStaffAttribution } from "@/server/domain/booking-directory";
+import { importBranches, importStaffAttribution, staffAttribution } from "@/server/domain/booking-directory";
 import { createRetailDraft } from "@/server/domain/retail";
 import { setSwitch } from "@/server/domain/switches";
 
@@ -24,7 +24,7 @@ const draft = async (o: { daoCode?: string; branchCode?: string } = {}) =>
 
 async function loadDirectory() {
   await importBranches(await admin(), { filename: "b.csv", data: csv("Branch code,Branch name,Region,State,Active\n0012,Allen Avenue Ikeja,South West,Lagos,yes\n0105,Wuse II Abuja,North Central,FCT,yes\n"), dryRun: false });
-  await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,DAO code,Branch codes,Default branch\nrm.bola@altbank.ng,dao-0042,0012;0105,0105\n"), dryRun: false });
+  await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,Branch codes,Default branch\nrm.bola@altbank.ng,0012;0105,0105\n"), dryRun: false });
 }
 
 beforeEach(async () => {
@@ -46,57 +46,54 @@ describe("booking directories", () => {
     await expect(importBranches(await ctxFor("rm.bola@altbank.ng"), { filename: "b.csv", data: csv("Branch code,Branch name\n0012,Allen\n"), dryRun: true })).rejects.toThrow(/Super Admin/);
   });
 
-  it("staff attribution: matches by email, checks DAO uniqueness and branch codes", async () => {
+  it("staff branches: matches by email and checks branch codes", async () => {
     await importBranches(await admin(), { filename: "b.csv", data: csv("Branch code,Branch name\n0012,Allen Avenue Ikeja\n"), dryRun: false });
     const bad = await importStaffAttribution(await admin(), {
       filename: "s.csv",
-      data: csv("Email,DAO code,Branch codes\nnobody@altbank.ng,DAO-1,0012\nrm.bola@altbank.ng,DAO-7,0999\nco1@altbank.ng,DAO-7,0012\nco2@altbank.ng,DAO-7,0012\n"),
+      data: csv("Email,Branch codes,Default branch\nnobody@altbank.ng,0012,\nrm.bola@altbank.ng,0999,\nco1@altbank.ng,0012,0777\nco2@altbank.ng,,\n"),
       dryRun: true,
     });
     expect(bad.errors.map((e) => e.message)).toEqual([
       expect.stringMatching(/not provisioned/),
       expect.stringMatching(/Unknown or closed branch/),
-      expect.stringMatching(/also given to co1@altbank.ng/),
+      expect.stringMatching(/not one of their branches/),
+      expect.stringMatching(/No branch codes/),
     ]);
-    const ok = await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,DAO code,Branch codes\nrm.bola@altbank.ng,dao-0042,0012\n"), dryRun: false });
+    const ok = await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,Branch codes\nrm.bola@altbank.ng,0012\n"), dryRun: false });
     expect(ok.updated).toBe(1);
-    const s = (await db.query("SELECT dao_code FROM staff WHERE email = 'rm.bola@altbank.ng'")).rows[0];
-    expect(s.dao_code).toBe("DAO-0042");
-    expect((await db.query("SELECT action FROM audit_events WHERE action IN ('STAFF_ATTRIBUTION_UPDATED','BOOKING_DIRECTORY_IMPORTED') ORDER BY id")).rows.map((r) => r.action)).toEqual([
-      "BOOKING_DIRECTORY_IMPORTED",
-      "STAFF_ATTRIBUTION_UPDATED",
-      "BOOKING_DIRECTORY_IMPORTED",
-    ]);
+    expect((await db.query("SELECT branch_code, is_default FROM staff_branches")).rows).toEqual([{ branch_code: "0012", is_default: true }]);
   });
 
-  it("without a directory entry the typed DAO Code is used and marked as typed", async () => {
+  it("the DAO Code is always the one the originator enters, and the next request is pre-filled with it", async () => {
     await vf();
-    const { id } = await draft({ daoCode: "dao-1001" });
-    expect((await app(id)).originator).toMatchObject({ daoCode: "DAO-1001", daoSource: "ENTERED", branchCode: null, email: "rm.bola@altbank.ng" });
+    const { id } = await draft({ daoCode: "dao-0042" });
+    expect((await app(id)).originator).toMatchObject({ daoCode: "DAO-0042", daoSource: "ENTERED", branchCode: null, email: "rm.bola@altbank.ng" });
+    expect((await staffAttribution(db, (await app(id)).initiator_id)).lastDaoCode).toBe("DAO-0042");
+    await expect(draft({ daoCode: "" })).rejects.toThrow(/DAO code/);
   });
 
-  it("with a directory entry the profile DAO Code wins and the branch must be one of the originator's", async () => {
+  it("with branches loaded, the branch must be one of the originator's; the default is used when none is chosen", async () => {
     await vf();
     await loadDirectory();
-    const { id } = await draft({ daoCode: "SOMETHING-ELSE" });
-    expect((await app(id)).originator).toMatchObject({ daoCode: "DAO-0042", daoSource: "PROFILE", branchCode: "0105", branchName: "Wuse II Abuja" });
+    const { id } = await draft({ daoCode: "DAO-0042" });
+    expect((await app(id)).originator).toMatchObject({ daoCode: "DAO-0042", branchCode: "0105", branchName: "Wuse II Abuja" });
     const chosen = await draft({ branchCode: "0012" });
     expect((await app(chosen.id)).originator).toMatchObject({ branchCode: "0012" });
     await importBranches(await admin(), { filename: "b.csv", data: csv("Branch code,Branch name\n0777,Not Mine\n"), dryRun: false });
     await expect(draft({ branchCode: "0777" })).rejects.toThrow(/one of the branches/);
   });
 
-  it("the attribution switch blocks submission until the directory has the originator; the snapshot is frozen at submission", async () => {
+  it("the branch switch blocks submission until the originator has a branch; the snapshot is frozen at submission", async () => {
     await vf();
-    await setSwitch(await admin(), "BOOKING_ATTRIBUTION_REQUIRED", true, "Directory loaded");
-    await expect(createRetailCase(CASE)).rejects.toThrow(/not in the staff directory/);
+    await setSwitch(await admin(), "BOOKING_ATTRIBUTION_REQUIRED", true, "Branch list loaded");
+    await expect(createRetailCase(CASE)).rejects.toThrow(/branch is not in the staff branch list/);
     await loadDirectory();
     const id = await createRetailCase(CASE);
     expect((await openTaskOf(id)).stage).not.toBe("DRAFT");
     const frozen = (await app(id)).originator;
-    expect(frozen).toMatchObject({ daoCode: "DAO-0042", daoSource: "PROFILE", branchCode: "0105" });
-    // A later directory change does not rewrite a submitted facility.
-    await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,DAO code\nrm.bola@altbank.ng,DAO-0099\n"), dryRun: false });
+    expect(frozen).toMatchObject({ daoCode: "DAO-1001", daoSource: "ENTERED", branchCode: "0105" });
+    // A later branch change does not rewrite a submitted facility.
+    await importStaffAttribution(await admin(), { filename: "s.csv", data: csv("Email,Branch codes\nrm.bola@altbank.ng,0012\n"), dryRun: false });
     expect((await app(id)).originator).toEqual(frozen);
   });
 });

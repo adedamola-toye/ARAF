@@ -386,7 +386,7 @@ Each phase ships behind the product's policy switch, so nothing changes for user
 | D-6 | Customer contribution: allowed for which structures; acceptable evidence; when it must be verified | Option A disabled |
 | D-7 | Unit Head bulk approval: rules and limits (feature does not exist today) | Not built |
 | D-8 | Digital acceptance: legal acceptability of e-execution, authentication (email OTP / phone OTP / BVN match), link expiry | RM-assisted only |
-| D-9 | Source files for DAO codes, branch codes and staff-to-branch mapping | DAO typed as today, checked against the directory when loaded |
+| D-9 | ~~DAO codes~~ decided 28 Nov 2026: each originator enters the DAO Code on the request (pre-filled with their last one). Still needed: branch codes and staff-to-branch mapping | No branch recorded until the branch list is loaded |
 | D-10 | Who is the Control Officer: a new role, or the Invoice Confirmation Officer and Vendor Manager merged? | Existing roles keep their duties |
 | D-11 | Operations roles: DO1/DO2 as initiator and recorder, and who independently confirms payment | DO1/DO2 as today |
 | D-12 | Single routine decision: which products and limits | Existing chain |
@@ -437,7 +437,7 @@ These are design targets, shown on the Automation Monitoring and Management Inte
 
 | Item | What was built | Migration | Tests |
 |---|---|---|---|
-| Booking directories | Branches (text codes, leading zeros kept), staff DAO Code and branches, CSV/Excel import with preview, originator attribution snapshot frozen at submission, switch `BOOKING_ATTRIBUTION_REQUIRED` (off) | 064 | `booking-directory.test.ts` |
+| Booking directories | Branches (text codes, leading zeros kept) and staff branches by CSV/Excel import with preview; DAO Code entered by the originator on each request, pre-filled with their last one; originator attribution snapshot frozen at submission; switch `BOOKING_ATTRIBUTION_REQUIRED` (off) requires a branch | 064, 067 | `booking-directory.test.ts` |
 | ARAF Autopilot | Facility events in the same transaction, durable idempotent jobs, leases, backoff, DEAD + alert, interrupted-worker recovery, stall and unassigned sweep, Super Admin restart/cancel/resolve | 065 | `autopilot.test.ts` |
 | Automation monitoring | `/admin/automation`: tasks, success rate, retries, needs-a-person, manual intervention rate, SLA breaches, integration health, bottlenecks | — | via Autopilot tests |
 | Tamper-evident audit | Hash chain with one-time sealing, daily verification job, Verify now, integrity panel | 066 | `audit-chain.test.ts` |

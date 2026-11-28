@@ -21,14 +21,13 @@ export default async function BookingDirectories() {
       <PageHeader
         eyebrow="Administration"
         title="Booking directories"
-        intro="Branch Codes and each officer's DAO Code and branches, used to attribute every facility for Core Banking booking. Codes are kept exactly as written, including leading zeros."
+        intro="Branch Codes and the branches each officer originates for, used to attribute every facility for Core Banking booking. Codes are kept exactly as written, including leading zeros. DAO Codes are not loaded here: each officer enters theirs at the start of a request."
       />
       <div className="metric-grid" style={{ marginBottom: 16 }}>
         <div className="metric"><div className="k">Branches</div><div className="v">{c.active_branches} <span className="small muted">of {c.branches}</span></div></div>
-        <div className="metric"><div className="k">Staff with DAO Code</div><div className="v">{c.staff_with_dao}</div></div>
         <div className="metric"><div className="k">Staff with branches</div><div className="v">{c.staff_with_branch}</div></div>
         <div className="metric">
-          <div className="k">Directory required at submission</div>
+          <div className="k">Branch required at submission</div>
           <div className="v" style={{ fontSize: "1rem" }}>
             {required ? "On" : "Off"} · <Link href="/admin/feature-controls">Change</Link>
           </div>
@@ -44,10 +43,10 @@ export default async function BookingDirectories() {
         </section>
         <section className="card" aria-labelledby="h-st">
           <div className="card-head">
-            <h2 id="h-st">2. Staff DAO Codes and branches</h2>
+            <h2 id="h-st">2. Staff branches</h2>
             <a className="btn btn-sm" href="/api/admin/booking-directory-template?kind=staff"><Download className="icon" aria-hidden="true" /> Template</a>
           </div>
-          <DirectoryFileForm kind="staff" hint="Columns: Email (required), DAO code, Branch codes (separate several with ;) and Default branch. Staff must already be provisioned; load branches first. A blank cell leaves that value unchanged." />
+          <DirectoryFileForm kind="staff" hint="Columns: Email and Branch codes (separate several with ;) required; Default branch optional (otherwise the first listed). Staff must already be provisioned; load branches first." />
         </section>
       </div>
       <section className="card" aria-labelledby="h-list" style={{ marginBottom: 16 }}>
@@ -67,7 +66,7 @@ export default async function BookingDirectories() {
             </table>
           </div>
         ) : (
-          <p className="muted">No branches loaded yet. Until they are, requests record the DAO Code only.</p>
+          <p className="muted">No branches loaded yet. Until they are, requests record the DAO Code the officer enters, without a branch.</p>
         )}
       </section>
       <section className="card" aria-labelledby="h-imp">
