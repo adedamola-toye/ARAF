@@ -11,7 +11,7 @@
  */
 import { assertPhotoReviewDone } from "./photo-review";
 import { assessmentGate, recordAnalystReview } from "./fi-governance";
-import { DAO_CODE_MESSAGE, normaliseDaoCode } from "@/lib/dao";
+import { normaliseDaoCode } from "@/lib/dao";
 import { resolveOriginator } from "./booking-directory";
 import type { Db, Tx } from "../db";
 import { db, withTx } from "../db";

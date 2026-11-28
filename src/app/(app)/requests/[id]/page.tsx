@@ -559,7 +559,7 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator, showEarli
         </p>
         {c.documents.length > 0 && (
           <div className="row">
-            <a className="btn btn-sm btn-dark" href={`/api/requests/${c.app.id}/documents`}><Download {...ic} />Download all (ZIP)</a>
+            <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents`}><Download {...ic} />Download all (ZIP)</a>
             {earlierCount > 0 && <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents?earlier=1`}>With earlier versions</a>}
           </div>
         )}

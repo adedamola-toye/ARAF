@@ -428,3 +428,21 @@ These are design targets, shown on the Automation Monitoring and Management Inte
 - Retired Staff Salary Advance stays retired.
 - No Core Banking connection anywhere.
 - No production deployment without explicit authorisation.
+
+---
+
+## 15. Delivery log
+
+### Phase 0: Foundations (delivered on branch `araf-2.0`)
+
+| Item | What was built | Migration | Tests |
+|---|---|---|---|
+| Booking directories | Branches (text codes, leading zeros kept), staff DAO Code and branches, CSV/Excel import with preview, originator attribution snapshot frozen at submission, switch `BOOKING_ATTRIBUTION_REQUIRED` (off) | 064 | `booking-directory.test.ts` |
+| ARAF Autopilot | Facility events in the same transaction, durable idempotent jobs, leases, backoff, DEAD + alert, interrupted-worker recovery, stall and unassigned sweep, Super Admin restart/cancel/resolve | 065 | `autopilot.test.ts` |
+| Automation monitoring | `/admin/automation`: tasks, success rate, retries, needs-a-person, manual intervention rate, SLA breaches, integration health, bottlenecks | — | via Autopilot tests |
+| Tamper-evident audit | Hash chain with one-time sealing, daily verification job, Verify now, integrity panel | 066 | `audit-chain.test.ts` |
+| Core Banking boundary | Adapter removed, status fixed to NOT_CONNECTED, manual-only payments, build-failing boundary test | — | `core-banking-boundary.test.ts` |
+| Document Centre | 13 folders, versions, audited ZIP (with or without earlier versions) | — | `document-centre.test.ts` |
+| Facility Timeline | Now / with / next / service time / reasons for delay / time per stage / counts / references | — | `facility-timeline.test.ts` |
+
+Behaviour for users is unchanged until a Super Admin loads the directory files and turns the attribution switch on. Facilities keep their current routes; ARAF 2.0 routing starts in Phase 1 behind a per-product policy.

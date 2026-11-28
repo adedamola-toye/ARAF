@@ -25,7 +25,7 @@ import { audit } from "../audit";
 import { forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "../domain/access";
 import { notifyRoleHolders } from "../domain/notifications";
-import { TERMINAL_STAGES } from "../domain/stages";
+import { STAGE_LABELS, TERMINAL_STAGES, type Stage } from "../domain/stages";
 
 export const LEASE_MS = 5 * 60_000;
 export const STALL_GRACE_MS = 15 * 60_000;
@@ -250,7 +250,8 @@ export async function sweepStalledFacilities(now: Date) {
   for (const r of rows) {
     const stalled = r.open_tasks === 0;
     const kind = stalled ? "STALLED" : "UNASSIGNED";
-    const message = stalled ? `${r.ref} is at ${r.stage} with no owner and no automated task.` : `${r.ref} has a task at ${r.stage} with nobody assigned.`;
+    const where = STAGE_LABELS[r.stage as Stage] ?? r.stage;
+    const message = stalled ? `${r.ref} is at ${where} with no owner and no automated task.` : `${r.ref} has a task at ${where} with nobody assigned.`;
     const created = await withTx(async (tx) => {
       const ok = await raiseAlert(tx, now, { kind, applicationId: r.id, stage: r.stage, message, dedupeKey: `${kind}:${r.id}:${r.stage}`, roles: ["SUPER_ADMIN"] });
       if (ok) await audit(tx, systemCtx(now), { action: "FACILITY_STALLED", applicationId: r.id, stage: r.stage, details: { kind } });
