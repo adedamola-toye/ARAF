@@ -33,6 +33,7 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
 import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
+import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 import { RecordsCard } from "./RecordsCard";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
@@ -276,7 +277,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             ))}
           </nav>
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
-          {tab === "documents" && <Documents c={c} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} />}
+          {tab === "documents" && <Documents c={c} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
           {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
           {tab === "activity" && (
@@ -535,7 +536,7 @@ function docStatus(d: DocumentRow) {
   return <span className="badge badge-green"><CheckCircle2 className="icon" aria-hidden="true" />Current</span>;
 }
 
-function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Case; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean }) {
+function Documents({ c, link, tabHref, previewId, myTask, isInitiator, showEarlier }: { c: Case; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean; showEarlier: boolean }) {
   const stage = c.app.stage as Stage;
   const uploadStage = myTask ? (myTask.stage as Stage) : isInitiator && stage === "DRAFT" ? "DRAFT" : null;
   const retail = c.app.workflow === "RETAIL";
@@ -543,17 +544,40 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
   const cats = uploadStage ? (byStage[uploadStage] ?? []).filter((x) => !(c.app.applicant_type === "INDIVIDUAL" && x === "CAC_CERTIFICATE")) : [];
   const canReview = retail && !!myTask && retailDocReviewable(myTask.stage);
   const current = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
+  const earlierCount = c.documents.filter((d) => d.superseded_at).length;
+  const folders = DOCUMENT_FOLDERS.map((f) => ({ ...f, docs: c.documents.filter((d) => folderOf(d.category) === f.code) })).filter((f) => f.docs.length);
   return (
     <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <p className="small muted" style={{ margin: 0 }}>
+          {current.length} current document(s) in {folders.length} folder(s){earlierCount ? `, ${earlierCount} earlier version(s) kept` : ""}.
+        </p>
+        {c.documents.length > 0 && (
+          <div className="row">
+            <a className="btn btn-sm btn-dark" href={`/api/requests/${c.app.id}/documents`}><Download {...ic} />Download all (ZIP)</a>
+            {earlierCount > 0 && <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents?earlier=1`}>With earlier versions</a>}
+          </div>
+        )}
+      </div>
       <div className="table-wrap">
         <table className="data responsive">
-          <caption className="sr-only">All documents retained on this request</caption>
+          <caption className="sr-only">All documents retained on this request, by folder</caption>
           <thead>
             <tr><th>Category and file</th><th>Uploaded</th><th>Version</th><th><span className="sr-only">Open</span></th></tr>
           </thead>
-          <tbody>
-            {c.documents.length === 0 && <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>}
-            {c.documents.map((d) => (
+          {c.documents.length === 0 && (
+            <tbody>
+              <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>
+            </tbody>
+          )}
+          {folders.map((f) => (
+            <tbody key={f.code}>
+              <tr className="group-row">
+                <th colSpan={4} scope="rowgroup">
+                  {f.label} <span className="muted small">· {f.docs.filter((d) => !d.superseded_at).length}</span>
+                </th>
+              </tr>
+              {f.docs.filter((d) => !d.superseded_at || previewId === d.id || showEarlier).map((d) => (
               <tr key={d.id} className={previewId === d.id ? "selected-row" : undefined}>
                 <td className="small" data-label="Document" style={{ minWidth: 200 }}>
                   <strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong>
@@ -586,10 +610,16 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
                   )}
                 </td>
               </tr>
-            ))}
-          </tbody>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
+      {earlierCount > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          <Link href={tabHref("documents", showEarlier ? {} : { earlier: "1" })}>{showEarlier ? "Hide earlier versions" : `Show ${earlierCount} earlier version(s)`}</Link>. Nothing is overwritten: a replaced document stays as an earlier version.
+        </p>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
         Every officer authorised on this request can view and download all retained versions. Links expire after 5 minutes; every view and download is audited.
       </p>

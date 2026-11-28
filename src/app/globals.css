@@ -1237,3 +1237,7 @@ button.return-head:focus-visible { outline: 2px solid var(--accent); outline-off
   .modal-actions-reach { flex-direction: column-reverse; align-items: stretch; }
   .modal-actions-reach .btn { width: 100%; justify-content: center; }
 }
+
+/* Document Centre: folder headings inside the documents table */
+table.data tr.group-row th { background: var(--surface-2); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); padding-top: 10px; padding-bottom: 10px; text-align: left; }
+table.data tbody + tbody tr.group-row th { border-top: 1px solid var(--line); }
