@@ -1,4 +1,4 @@
-import { GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, ShieldCheck, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, Radar, BookOpen } from "lucide-react";
+import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, Radar, BookOpen } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
 import { staffFinancingAccess } from "@/server/staff/permission";
@@ -32,6 +32,7 @@ import { ReturnPromptDialog } from "./ReturnPromptDialog";
 import { formatLagos } from "@/server/time";
 import { pendingReturnPrompts } from "@/server/domain/return-prompts";
 import { BottomNav, type BottomItem } from "@/components/BottomNav";
+import { SearchShortcut } from "@/components/SearchShortcut";
 import { HideAmountsButton, NavCollapseButton, ShellPrefsInit } from "@/components/ShellPrefs";
 import "./araf-theme.css";
 
@@ -106,9 +107,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="shell">
       <nav className="sidenav" id="sidenav" aria-label="Main navigation">
         <div className="brand-block desktop-only">
-          <Wordmark href="/overview" />
           <BankMark />
+          <Wordmark href="/overview" />
         </div>
+        {ws && (
+          <div className="working-as desktop-only" data-tour="workspace">
+            <span className="dot" aria-hidden="true" />
+            <span>
+              <small>Working as</small>
+              <b>{ROLE_LABELS[ws]}</b>
+            </span>
+            {roles.length > 1 && <span className="small muted switch-hint">Switch in your profile menu</span>}
+          </div>
+        )}
         <div className="nav-section">
           <span className="nav-title">Workspace</span>
           {!(roles.length === 1 && roles[0] === "STAFF_APPLICANT") && (
@@ -460,11 +471,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </NavLink>
           </div>
         )}
-        <div className="nav-section" style={{ marginTop: "auto" }}>
-          <span className="nav-title">
-            <ShieldCheck {...ic} /> {ws ? ROLE_LABELS[ws] : ""}
-          </span>
-        </div>
+        <div className="nav-foot small muted">Internal use only</div>
       </nav>
       <header className="topbar">
         <div className="topbar-left">
@@ -473,7 +480,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="mobile-only">
             <Wordmark href="/overview" />
           </span>
-          {ws && <span className="ws-indicator desktop-only">{ROLE_LABELS[ws]} workspace</span>}
+          <form className="top-search desktop-only" action="/search" role="search">
+            <Search className="icon" aria-hidden="true" />
+            <label htmlFor="top-q" className="sr-only">Find a request, customer or reference</label>
+            <input id="top-q" name="q" type="search" placeholder="Find a request, customer or reference" autoComplete="off" />
+            <kbd aria-hidden="true">/</kbd>
+          </form>
         </div>
         <div className="topbar-right">
           <HideAmountsButton />
@@ -524,6 +536,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         )}
       </main>
       <Footer />
+      <SearchShortcut />
       <BottomNav items={bottom} />
       <ShellPrefsInit />
       <IdleWatcher idleSeconds={config.sessionIdleSeconds} expiresAt={session.idleExpiresAt.toISOString()} />

@@ -289,3 +289,34 @@
 .shell .config-tile .badge { white-space: normal; max-width: 100%; }
 /* Sort buttons in report tables: a usable tap area on phones. */
 @media (max-width: 640px) { .shell .po-sort { min-height: 36px; padding: 6px 4px; } }
+
+/* ------------------------------------------------------------------ redesign (approved preview, Nov 2026) */
+/* Brand: the approved Alternative Bank logo first, then the product name under a hairline. */
+.shell .sidenav .brand-block { gap: 10px; padding: 4px var(--space-2) var(--space-4); }
+.shell .sidenav .brand-block .bank-mark { width: 132px; height: 66px; }
+.shell .sidenav .brand-block .wordmark { border-top: 1px solid var(--line); padding-top: 10px; width: 100%; }
+.shell .sidenav .brand-block .wordmark-text { font-size: 17px; }
+/* "Working as": the role the person is acting in, always visible in the menu. */
+.shell .working-as { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 10px; margin: var(--space-3) var(--space-1) var(--space-2); padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.shell .working-as .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--action); box-shadow: 0 0 0 3px var(--accent-soft); }
+.shell .working-as small { display: block; font-size: 11.5px; color: var(--muted); }
+.shell .working-as b { display: block; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell .working-as .switch-hint { grid-column: 2; font-size: 11px; }
+.shell .sidenav .nav-foot { margin-top: auto; padding: var(--space-4) var(--space-3) var(--space-2); }
+.shell[data-nav="rail"] .working-as, .shell[data-nav="rail"] .nav-foot { display: none; }
+/* Top bar search. */
+.shell .top-search { position: relative; display: flex; align-items: center; width: min(420px, 40vw); }
+.shell .top-search .icon { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
+.shell .top-search input { width: 100%; height: 38px; padding: 0 36px 0 36px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: 13.5px; }
+.shell .top-search input:focus { border-color: var(--ink); outline: 2px solid var(--focus); outline-offset: 1px; }
+.shell .top-search kbd { position: absolute; right: 10px; font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; line-height: 17px; }
+/* Search results. */
+.shell .hit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.shell .hit { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "who stage amt" "who when when"; align-items: center; gap: 4px 16px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); text-decoration: none; color: inherit; box-shadow: var(--shadow-sm); }
+.shell .hit:hover { border-color: var(--line-strong); }
+.shell .hit .who { grid-area: who; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.shell .hit .who span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell .hit .badge { grid-area: stage; }
+.shell .hit .amt { grid-area: amt; font-family: var(--font-figure); font-weight: 700; text-align: right; }
+.shell .hit .when { grid-area: when; text-align: right; }
+@media (max-width: 640px) { .shell .hit { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who amt" "stage when"; } .shell .hit .badge { justify-self: start; } }
