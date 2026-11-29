@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, Info } from "lucide-react";
+import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { db } from "@/server/db";
 import type { getCase } from "@/server/domain/views";
 import { analysisStatements, currentAnalysis, CREDIT_ANALYSIS_STAGES, CREDIT_DETAIL_ROLES, type AnalysisRow, type StatementRow } from "@/server/domain/statement-analysis";
@@ -274,6 +275,39 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
         </div>
       </header>
 
+      <div className={rs.sysband}>
+        <span className={rs.sysIcon} aria-hidden="true">
+          <Cpu />
+        </span>
+        <div>
+          <p className={rs.sysTitle}>
+            Assessed by ARAF <span className="badge badge-green">Complete</span>
+            {a.source === "FIXTURE" && <span className="badge badge-warn">Test data</span>}
+          </p>
+          <p className={rs.sysText}>
+            ARAF analysed {fi ? `${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"} from ${fi.uniqueAccounts} account${fi.uniqueAccounts === 1 ? "" : "s"}${fi.assessmentMonths.length ? ` covering ${fi.assessmentMonths.length} month${fi.assessmentMonths.length === 1 ? "" : "s"}` : ""}` : "the statements"}, worked out the figures, checked them against its risk thresholds and wrote this report. No one on the request typed in or changed these figures; any adjustment an officer makes is recorded separately, next to the original.
+          </p>
+          <p className={rs.sysMeta}>
+            <span>
+              Started by <b>{ROLE_LABELS[a.initiated_role as Role] ?? a.initiated_role}</b> {formatLagos(a.created_at)}
+            </span>
+            {a.completed_at && (
+              <span>
+                Completed <b>{formatLagos(a.completed_at)}</b>
+              </span>
+            )}
+            <span>
+              Analysis <b>version {a.version}</b>
+            </span>
+            {report && (
+              <span>
+                Report PDF <b>in Documents</b>
+              </span>
+            )}
+          </p>
+        </div>
+      </div>
+
       <div className={rs.panel}>
         <div className={rs.verdict}>
           <span className={rs.grade} data-level={gradeLevel}>
@@ -380,6 +414,51 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
             Thresholds {risk.thresholdsStatus.toLowerCase()}. {risk.version} · decision support only: the credit decision stays with the approvers and the 30% DSR rule.
           </p>
         </details>
+      </div>
+
+      <div className={rs.how}>
+        <h3 className={rs.sub}>How ARAF reached this</h3>
+        <ol className={rs.flow}>
+          <li>
+            <b>Analysis started</b>
+            <span>
+              {formatLagos(a.created_at)} · {fi ? `${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"} from the request` : "statements from the request"}
+            </span>
+          </li>
+          <li>
+            <b>Statements analysed</b>
+            <span>{a.completed_at ? formatLagos(a.completed_at) : "—"} · {a.source === "FIXTURE" ? "simulated (test data)" : "Automatic Statement Analysis"}</span>
+          </li>
+          <li>
+            <b>Checked against thresholds</b>
+            <span>
+              {risk.indicators.length} checks, {risk.counts.high + risk.counts.watch} to look at
+            </span>
+          </li>
+          <li>
+            <b>Report written</b>
+            <span>{report ? `${formatLagos(report.uploaded_at)} · Credit Risk Report v${report.version_no}` : "not yet"}</span>
+          </li>
+        </ol>
+      </div>
+
+      <div className={rs.did}>
+        <div>
+          <p className={rs.didHead}>ARAF did</p>
+          <ul>
+            <li>Worked out the figures from the request&apos;s own statements</li>
+            <li>Checked them against its risk thresholds ({risk.thresholdsStatus.charAt(0).toLowerCase() + risk.thresholdsStatus.slice(1)})</li>
+            <li>Recommended an outcome and flagged what to look at</li>
+          </ul>
+        </div>
+        <div>
+          <p className={rs.didHead}>ARAF did not</p>
+          <ul>
+            <li>Approve or decline the facility: that decision stays with the approvers</li>
+            <li>Change any policy limit or make an exception</li>
+            <li>Use anything other than the request&apos;s own documents</li>
+          </ul>
+        </div>
       </div>
     </section>
   );

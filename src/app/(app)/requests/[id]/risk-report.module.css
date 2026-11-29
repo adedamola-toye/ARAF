@@ -84,3 +84,32 @@
   .check > :first-child { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .more > summary::after { transition: none; } }
+
+/* Assessed by ARAF: where the figures came from. */
+.sysband { display: flex; gap: 14px; align-items: flex-start; border: 1px solid var(--line); border-left: 4px solid var(--ink); border-radius: 14px; background: var(--surface); padding: 16px 20px; }
+.sysIcon { width: 38px; height: 38px; border-radius: 10px; background: var(--ink); color: var(--action); display: grid; place-items: center; flex: none; }
+.sysIcon svg { width: 20px; height: 20px; }
+.sysTitle { margin: 0 0 4px; font-family: var(--font-display); font-size: 16px; font-weight: 800; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sysText { margin: 0; font-size: 14px; color: var(--ink-2); max-width: 75ch; }
+.sysMeta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.sysMeta b { color: var(--ink); font-weight: 600; }
+/* How ARAF reached this. */
+.how { border-top: 1px solid var(--line); padding-top: 16px; }
+.flow { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.flow li { position: relative; padding-top: 18px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; }
+.flow li::before { content: ""; position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-bg); }
+.flow li::after { content: ""; position: absolute; top: 5px; left: 18px; right: -6px; height: 2px; background: var(--success-bg); }
+.flow li:last-child::after { display: none; }
+.flow b { font-weight: 600; }
+.flow span { color: var(--muted); }
+/* What ARAF did and did not decide. */
+.did { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
+.didHead { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.did ul { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 760px) {
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li { padding: 0 0 0 24px; }
+  .flow li::after { display: none; }
+  .did { grid-template-columns: minmax(0, 1fr); }
+  .sysband { flex-direction: column; }
+}

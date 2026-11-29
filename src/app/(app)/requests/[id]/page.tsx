@@ -54,7 +54,7 @@ const TABS = [
   ["overview", "Overview"],
   ["documents", "Documents"],
   ["assessment", "Assessment"],
-  ["intelligence", "Financial intelligence"],
+  ["intelligence", "ARAF Intelligence"],
   ["activity", "Activity"],
 ] as const;
 const TAB_ALIASES: Record<string, string> = { summary: "overview", history: "activity", audit: "activity", analysis: "intelligence", statements: "intelligence" };
@@ -181,15 +181,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             {app.product_label && <span className="badge badge-yellow">{app.product_label}</span>}
             {app.suspended_at && <span className="badge badge-red">Suspended</span>}
           </div>
+          <p className="case-customer">{app.customer_name || "Customer not entered yet"}</p>
           <dl className="case-facts">
-            <div>
-              <dt>Customer</dt>
-              <dd>{app.customer_name || "Draft"}</dd>
-            </div>
-            <div>
-              <dt>Amount</dt>
-              <dd className="tnum">{formatKobo(app.requested_amount_kobo)}</dd>
-            </div>
             <div>
               <dt>Applicant</dt>
               <dd>{APPLICANT_TYPE_LABELS[app.applicant_type as keyof typeof APPLICANT_TYPE_LABELS]}</dd>
@@ -203,7 +196,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </div>
           </dl>
         </div>
-        <div className="row">
+        <div className="case-side">
+          <div className="case-amount">
+            <span className="eyebrow">Requested</span>
+            <span className="v tnum" data-private="">{formatKobo(app.requested_amount_kobo)}</span>
+          </div>
+          <div className="row">
           {roles.includes("SUPER_ADMIN") && c.openTask && (
             <Link className="btn btn-ghost" href={`/admin/exceptions?ref=${encodeURIComponent(app.ref)}`}>
               Reroute case
@@ -225,6 +223,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               {app.stage === "DRAFT" ? "Continue draft" : "Edit and resubmit"}
             </Link>
           )}
+          </div>
         </div>
       </div>
 
