@@ -87,7 +87,7 @@
 
 /* Assessed by ARAF: where the figures came from. */
 .sysband { display: flex; gap: 14px; align-items: flex-start; border: 1px solid var(--line); border-left: 4px solid var(--ink); border-radius: 14px; background: var(--surface); padding: 16px 20px; }
-.sysIcon { width: 38px; height: 38px; border-radius: 10px; background: var(--ink); color: var(--action); display: grid; place-items: center; flex: none; }
+.sysIcon { width: 38px; height: 38px; border-radius: 10px; background: #1c1d20; border: 1px solid var(--line); color: #ffc928; display: grid; place-items: center; flex: none; }
 .sysIcon svg { width: 20px; height: 20px; }
 .sysTitle { margin: 0 0 4px; font-family: var(--font-display); font-size: 16px; font-weight: 800; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sysText { margin: 0; font-size: 14px; color: var(--ink-2); max-width: 75ch; }
