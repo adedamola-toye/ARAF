@@ -62,7 +62,7 @@ How generation behaves:
   - The Super Admin is alerted in-app and by email.
   - The document is prepared as soon as a template is approved.
 - **Repayment account:** the initiator records the customer's repayment account on the case page. GSI and Remita are then (re)prepared, and earlier versions are kept.
-- **Limited companies:** ARAF does not generate the corporate GSI form. The case marks the GSI as *Manual form* and tells the initiator to download the bank's corporate GSI mandate, have it signed and upload it as *GSI form*. No Administration configuration is needed.
+- **Limited companies:** a Super Admin uploads the bank's corporate GSI mandate form once under *Administration → Document settings*. ARAF copies it into every limited-company case automatically; the customer signs the printed copy and the initiator uploads the signed copy. Cases already waiting are prepared immediately when the form is uploaded. Until then the case marks the GSI as *Manual form* and alerts the Super Admin.
 - **Signing:** no tablet signing. Download the document, have the customer sign, then upload the signed copy:
   - *Signed offer letter*;
   - *GSI form*;
@@ -72,6 +72,7 @@ How generation behaves:
   - Remita beneficiary name, bank, account, email and phone;
   - charge per debit;
   - VAT %;
+  - the corporate GSI mandate form for limited companies;
   - a list of documents still waiting.
 
 ## 5. Invoice confirmation
@@ -122,6 +123,6 @@ How generation behaves:
     - With no customer e-mail on the request, the RM is told to hand them over.
     - Only documents prepared after the switch is turned on are e-mailed.
     - The case page shows when each document was sent.
-- **Corporate GSI mandate form:** upload it when available.
+- **Corporate GSI mandate form:** a Super Admin uploads it once under Document settings; ARAF prepares it for every limited-company case and re-prepares any case that is waiting.
 - **Remita API:** not integrated. ARAF prepares the set-up sheet; the RRR and QR code come from Remita.
 - **Invoice Confirmation Officer account:** create Olamilekan Gaji's account and assign the *Invoice Confirmation Officer* role. Their email is already the configured primary.

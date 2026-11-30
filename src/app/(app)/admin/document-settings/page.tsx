@@ -2,8 +2,9 @@ import { requireSuperAdmin } from "../guard";
 import { db } from "@/server/db";
 import { documentSettings } from "@/server/domain/document-settings";
 import { formatKobo } from "@/server/money";
+import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
-import { DocumentSettingsForm } from "./Form";
+import { CorporateGsiForm, DocumentSettingsForm } from "./Form";
 
 export const metadata = { title: "Document settings" };
 
@@ -39,6 +40,20 @@ export default async function DocumentSettings() {
             vatPercent: d.remita_vat_percent === null ? "" : String(Number(d.remita_vat_percent)),
           }}
         />
+      </section>
+      <section className="card" aria-labelledby="cgs-h" style={{ marginTop: "var(--space-5)" }}>
+        <h2 id="cgs-h">Corporate GSI form (limited companies)</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Upload the bank&apos;s corporate GSI mandate form once. ARAF copies it into every limited-company case after final approval; the customer signs the printed copy and the initiator uploads the signed copy. Uploading a new form re-prepares any limited-company case that is still waiting.
+        </p>
+        {d.corporate_gsi_filename ? (
+          <p className="small">
+            Current form: <strong>{d.corporate_gsi_filename}</strong> · uploaded {formatLagos(d.corporate_gsi_uploaded_at)}
+          </p>
+        ) : (
+          <p className="small" style={{ color: "var(--danger)" }}>No corporate GSI form has been uploaded yet.</p>
+        )}
+        <CorporateGsiForm />
       </section>
       <section className="card" aria-labelledby="ds-w" style={{ marginTop: "var(--space-5)" }}>
         <h2 id="ds-w">Documents not yet prepared</h2>

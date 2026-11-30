@@ -15,6 +15,7 @@ import { lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
 import { notify } from "./notifications";
 import { storeGeneratedDocument } from "./documents";
+import { objectStore } from "../storage";
 import { buildGsiPdf, buildRemitaSetupPdf, type GsiValues, type RemitaValues } from "./closing-pdfs";
 import { renderRetailOffer, retailTemplate } from "./retail-offer";
 import { activeTemplate, renderWakeelOffer } from "./offer";
@@ -224,7 +225,7 @@ async function generateOne(tx: Tx, appId: string, kind: ClosingKind, now: Date):
         [appId, kind, app.current_version_id, `${e.reason}: ${e.message}`, e.reason === "CORPORATE_GSI", MAX_ATTEMPTS, now],
       );
       if (e.reason === "TEMPLATE") await alertAdmins(tx, ctx, app, kind, e.message, row, "Upload and approve the bank template under Administration → Offer templates; ARAF will prepare it automatically.");
-      else if (e.reason === "CORPORATE_GSI") await notifyCorporateGsi(tx, ctx, app, kind);
+      else if (e.reason === "CORPORATE_GSI") await alertAdmins(tx, ctx, app, kind, e.message, row, "Upload the bank's corporate GSI form under Administration → Document settings; ARAF will prepare it for every limited-company case.");
       return false;
     }
     const msg = e instanceof Error ? e.message : String(e);
@@ -264,34 +265,13 @@ async function alertAdmins(tx: Tx, ctx: Ctx, app: Record<string, any>, kind: Clo
   await audit(tx, ctx, { action: "CLOSING_DOCUMENT_ADMIN_ALERTED", applicationId: app.id, details: { kind, message } });
 }
 
-/**
- * A limited company uses the bank's corporate GSI mandate form, which ARAF does not generate.
- * Tell the initiator what to do; no Super Admin configuration is needed.
- */
+/** Copy the Super Admin's corporate GSI form into the case. The signed copy is uploaded separately. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function notifyCorporateGsi(tx: Tx, ctx: Ctx, app: Record<string, any>, kind: ClosingKind) {
-  const body = "This limited company uses the bank's corporate GSI mandate form, which ARAF does not generate. Download the corporate form, have it completed and signed, then upload the signed copy as “GSI form” under Documents. Nothing needs to be configured in Administration.";
-  await notify(tx, ctx.now, {
-    recipientId: app.initiator_id,
-    kind: "CORPORATE_GSI_MANUAL",
-    title: `${CLOSING_LABELS[kind]} — use the corporate form — ${app.ref}`,
-    body,
-    applicationId: app.id,
-    link: `/requests/${app.id}#closing-documents`,
-    dedupeKey: `corporate-gsi:${app.id}:${kind}:${app.current_version_id}`,
-  });
-  const s = (await tx.query<{ email: string }>("SELECT email FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
-  if (s?.email) {
-    await enqueueEmail(tx, ctx.now, {
-      kind: "CORPORATE_GSI_MANUAL",
-      dedupeKey: `corporate-gsi:${app.id}:${kind}:${app.current_version_id}`,
-      applicationId: app.id,
-      to: [s.email],
-      subject: `ARAF — ${CLOSING_LABELS[kind]} for ${app.ref}: use the corporate form`,
-      text: `${body}\n\nReference: ${app.ref}\nProduct: ${app.product_label ?? app.product_code ?? ""}\n`,
-    });
-  }
-  await audit(tx, ctx, { action: "CORPORATE_GSI_MANUAL_NOTICE", applicationId: app.id, details: { kind } });
+async function produceCorporateGsi(tx: Tx, ctx: Ctx, app: Record<string, any>): Promise<string> {
+  const settings = (await tx.query<{ corporate_gsi_storage_key: string | null }>("SELECT corporate_gsi_storage_key FROM document_settings WHERE id = 1")).rows[0];
+  if (!settings?.corporate_gsi_storage_key) throw new Waiting("CORPORATE_GSI", "No corporate GSI form has been uploaded for limited companies yet.");
+  const pdf = await objectStore().get(settings.corporate_gsi_storage_key);
+  return store(tx, ctx, app, "GENERATED_GSI", `Corporate-GSI-Mandate-${app.ref}.pdf`, pdf);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -299,7 +279,7 @@ async function produce(tx: Tx, ctx: Ctx, app: Record<string, any>, kind: Closing
   if (kind === "OFFER") return produceOffer(tx, ctx, app);
   const s = await closingSource(tx, app);
   if (kind === "GSI") {
-    if (s.applicantType === "LIMITED") throw new Waiting("CORPORATE_GSI", "This limited company uses the bank's corporate GSI mandate form, which ARAF does not generate.");
+    if (s.applicantType === "LIMITED") return produceCorporateGsi(tx, ctx, app);
     if (!s.account) throw new Waiting("REPAYMENT_ACCOUNT", "Add the customer's repayment account to prepare the GSI form.");
     const pdf = await buildGsiPdf(gsiValues(s));
     return store(tx, ctx, app, "GENERATED_GSI", `GSI-Mandate-${app.ref}.pdf`, pdf);
@@ -528,12 +508,16 @@ export async function closingStatus(q: Db, appId: string): Promise<{ items: Clos
   if (!app) return null;
   const rows = (await q.query("SELECT * FROM document_generation WHERE application_id = $1 AND version_id = $2", [appId, app.current_version_id])).rows;
   if (!rows.length) return null;
+  const corporateForm = (await q.query<{ corporate_gsi_storage_key: string | null }>("SELECT corporate_gsi_storage_key FROM document_settings WHERE id = 1")).rows[0]?.corporate_gsi_storage_key ?? null;
   const items = CLOSING_KINDS.map((k): ClosingStatus => {
     const r = rows.find((x: { kind: string }) => x.kind === k);
     const detail = String(r?.detail ?? "");
     if (r?.status === "GENERATED") return { kind: k, label: CLOSING_LABELS[k], state: "READY", note: null, documentId: r.document_id, sentAt: r.customer_sent_at ?? null };
     if (detail.startsWith("REPAYMENT_ACCOUNT")) return { kind: k, label: CLOSING_LABELS[k], state: "NEEDS_ACCOUNT", note: "Add the customer's repayment account below.", documentId: null, sentAt: null };
-    if (detail.startsWith("CORPORATE_GSI")) return { kind: k, label: CLOSING_LABELS[k], state: "MANUAL", note: "Use the bank's corporate GSI mandate form for this company and upload the signed copy under Documents. No Administration setup is required.", documentId: null, sentAt: null };
+    if (detail.startsWith("CORPORATE_GSI"))
+      return corporateForm
+        ? { kind: k, label: CLOSING_LABELS[k], state: "PREPARING", note: "ARAF is preparing this document from the bank's corporate GSI form.", documentId: null, sentAt: null }
+        : { kind: k, label: CLOSING_LABELS[k], state: "MANUAL", note: "The bank's corporate GSI form has not been uploaded in Document settings yet. Upload a completed signed copy under Documents, or ask a Super Admin to upload the form so ARAF prepares it automatically.", documentId: null, sentAt: null };
     return { kind: k, label: CLOSING_LABELS[k], state: "PREPARING", note: "ARAF is preparing this document.", documentId: null, sentAt: null };
   });
   return { items, account: app.repayment_account ?? null };
