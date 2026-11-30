@@ -1,8 +1,9 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
-import { executiveAccess, executiveOverview } from "@/server/executive";
-import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
+import { executiveAccess, executiveOpenTasks, executiveOverview } from "@/server/executive";
+import { STAGES, STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { formatKobo } from "@/server/money";
 import { formatLagos, formatDuration } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
@@ -19,10 +20,19 @@ function Csv({ dataset }: { dataset: string }) {
   );
 }
 
-export default async function Executive() {
+export default async function Executive({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const { session } = await requireUser();
   if (!(await executiveAccess(db, session.staffId))) redirect("/forbidden");
-  const o = await executiveOverview(db, new Date());
+  const sp = await searchParams;
+  const stage = (STAGES as readonly string[]).includes(sp.stage ?? "") ? sp.stage! : null;
+  const now = new Date();
+  const o = await executiveOverview(db, now);
+  // A stage link filters the bottleneck and approval-queue rows to that stage, like the Wakeel oversight view,
+  // and lists the open tasks in that stage so the link leads somewhere useful.
+  const bottlenecks = stage ? o.bottlenecks.filter((b) => b.stage === stage) : o.bottlenecks;
+  const queues = stage ? o.queues.filter((q) => q.stage === stage) : o.queues;
+  const openTasks = stage ? await executiveOpenTasks(db, now, { stage }) : [];
+  const stageHref = (s: string) => `/executive?stage=${encodeURIComponent(s)}`;
   const metric = (k: string, v: string, sub?: string) => (
     <div key={k} className="metric">
       <div className="k">{k}</div>
@@ -48,14 +58,19 @@ export default async function Executive() {
       <section className="card" aria-labelledby="h-bn" style={{ marginTop: "var(--space-4)" }}>
         <div className="card-head"><h2 id="h-bn">Bottlenecks by stage</h2><Csv dataset="bottlenecks" /></div>
         <p className="small muted" style={{ marginTop: 0 }}>Open ARAF tasks ranked by average time in the stage, compared with the service targets set in Administration.</p>
-        {o.bottlenecks.length ? (
+        {stage && (
+          <p className="small" style={{ marginTop: 0 }}>
+            Showing only <strong>{STAGE_LABELS[stage as Stage] ?? stage}</strong>.
+          </p>
+        )}
+        {bottlenecks.length ? (
           <div className="table-wrap">
             <table className="data">
               <thead><tr><th scope="col">Stage</th><th scope="col" className="num">Open</th><th scope="col" className="num">Average wait</th><th scope="col" className="num">Longest wait</th><th scope="col" className="num">Target</th><th scope="col" className="num">Over target</th></tr></thead>
               <tbody>
-                {o.bottlenecks.map((b) => (
+                {bottlenecks.map((b) => (
                   <tr key={b.stage}>
-                    <td>{STAGE_LABELS[b.stage as Stage] ?? b.stage}</td>
+                    <td><Link href={stageHref(b.stage)} aria-current={stage === b.stage ? "page" : undefined}>{STAGE_LABELS[b.stage as Stage] ?? b.stage}</Link></td>
                     <td className="num">{n(b.n)}</td>
                     <td>{formatDuration(b.avg_secs * 1000)}</td>
                     <td>{formatDuration(b.max_secs * 1000)}</td>
@@ -66,8 +81,42 @@ export default async function Executive() {
               </tbody>
             </table>
           </div>
-        ) : <p className="small muted">No open tasks.</p>}
+        ) : <p className="small muted">{stage ? "No open tasks at this stage." : "No open tasks."}</p>}
       </section>
+
+      {stage && (
+        <section className="card" aria-labelledby="h-tasks" style={{ marginTop: "var(--space-4)" }}>
+          <div className="card-head">
+            <h2 id="h-tasks">Open tasks at {STAGE_LABELS[stage as Stage] ?? stage}</h2>
+            <Link className="btn btn-ghost btn-sm" href="/executive">Clear stage filter</Link>
+          </div>
+          <p className="small muted" style={{ marginTop: 0 }}>Institution-wide open tasks in this stage, oldest first.</p>
+          {openTasks.length ? (
+            <div className="table-wrap">
+              <table className="data responsive">
+                <thead><tr><th scope="col">Request</th><th scope="col" className="num">Requested</th><th scope="col">Required next action</th><th scope="col">Held by</th><th scope="col">Waiting</th></tr></thead>
+                <tbody>
+                  {openTasks.map((t) => {
+                    const late = t.target_hours !== null && t.waiting_secs > t.target_hours * 3600;
+                    return (
+                      <tr key={t.task_id}>
+                        <td data-label="Request"><span className="mono">{t.ref}</span></td>
+                        <td className="num" data-label="Requested">{t.requested_amount_kobo ? formatKobo(Number(t.requested_amount_kobo)) : "—"}</td>
+                        <td data-label="Required next action">{t.required_action}</td>
+                        <td data-label="Held by">{t.holder ?? <span className="badge badge-red">Unassigned</span>}</td>
+                        <td data-label="Waiting">
+                          {formatDuration(t.waiting_secs * 1000)}
+                          {late && <div><span className="badge badge-red">Over {t.target_hours} h target</span></div>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="small muted">No open tasks at this stage.</p>}
+        </section>
+      )}
 
       <div className="grid-2" style={{ marginTop: "var(--space-4)" }}>
         <section className="card" aria-labelledby="h-q">
@@ -76,9 +125,9 @@ export default async function Executive() {
             <table className="data">
               <thead><tr><th scope="col">Stage</th><th scope="col" className="num">Open</th><th scope="col" className="num">Unassigned</th><th scope="col">Oldest since</th></tr></thead>
               <tbody>
-                {o.queues.map((q) => <tr key={q.stage}><td>{STAGE_LABELS[q.stage as Stage] ?? q.stage}</td><td className="num">{n(q.n)}</td><td className="num">{n(q.unassigned)}</td><td className="small">{formatLagos(q.oldest)}</td></tr>)}
+                {queues.map((q) => <tr key={q.stage}><td><Link href={stageHref(q.stage)} aria-current={stage === q.stage ? "page" : undefined}>{STAGE_LABELS[q.stage as Stage] ?? q.stage}</Link></td><td className="num">{n(q.n)}</td><td className="num">{n(q.unassigned)}</td><td className="small">{formatLagos(q.oldest)}</td></tr>)}
                 {o.altQueues.map((q) => <tr key={q.status}><td>{ALT_STATUS[q.status] ?? q.status}</td><td className="num">{n(q.n)}</td><td className="num">—</td><td>—</td></tr>)}
-                {!o.queues.length && !o.altQueues.length && <tr><td colSpan={4} className="muted">Nothing waiting.</td></tr>}
+                {!queues.length && !o.altQueues.length && <tr><td colSpan={4} className="muted">{stage ? "Nothing waiting at this stage." : "Nothing waiting."}</td></tr>}
               </tbody>
             </table>
           </div>

@@ -135,6 +135,54 @@ export async function executiveOverview(q: Db, now: Date) {
   };
 }
 
+export interface ExecutiveOpenTask {
+  task_id: string;
+  application_id: string;
+  ref: string;
+  stage: string;
+  assignee_role: string;
+  holder: string | null;
+  requested_amount_kobo: string | null;
+  required_action: string;
+  entered_at: Date;
+  waiting_secs: number;
+  target_hours: number | null;
+}
+
+/**
+ * Every open task institution-wide (optionally for one stage), oldest first, for the God's Eye
+ * bottleneck drill-down. Read-only; no sensitive customer identifiers are returned.
+ */
+export async function executiveOpenTasks(q: Db, now: Date, opts: { stage?: string | null } = {}): Promise<ExecutiveOpenTask[]> {
+  const rows = (
+    await q.query<{
+      task_id: string;
+      application_id: string;
+      ref: string;
+      stage: string;
+      assignee_role: string;
+      holder: string | null;
+      requested_amount_kobo: string | null;
+      required_action: string;
+      entered_at: Date;
+      waiting_secs: string;
+      target_hours: number | null;
+    }>(
+      `SELECT t.id AS task_id, t.application_id, a.ref, t.stage, t.assignee_role, s.full_name AS holder,
+              a.requested_amount_kobo, t.required_action, t.entered_at,
+              extract(epoch FROM ($1::timestamptz - t.entered_at))::text AS waiting_secs, st.target_hours
+         FROM tasks t JOIN applications a ON a.id = t.application_id
+         LEFT JOIN staff s ON s.id = t.assignee_id
+         LEFT JOIN service_targets st ON st.stage = t.stage
+        WHERE t.status = 'OPEN' AND ($2::text IS NULL OR t.stage = $2)
+        ORDER BY t.entered_at ASC
+        LIMIT 500`,
+      [now, opts.stage ?? null],
+    )
+  ).rows;
+  return rows.map((r) => ({ ...r, waiting_secs: num(r.waiting_secs), target_hours: r.target_hours === null ? null : Number(r.target_hours) }));
+}
+
 /** Altphones operations for the Product Manager and the Unit Head. */
 export async function altphonesOperations(q: Db, now: Date) {
   const since = new Date(now.getTime() - 30 * 86_400_000);
