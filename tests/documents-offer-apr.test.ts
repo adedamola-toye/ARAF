@@ -9,6 +9,7 @@ import { devIllustrativeCalculator } from "@/server/domain/apr/dev-illustrative"
 import { listCalculators } from "@/server/domain/apr/registry";
 import { sniffAllowedType } from "@/server/storage/scanner";
 import { act, approveFirstReview, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, preparePack } from "@/server/demo/scenario";
+import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
 import { draftDataSchema } from "@/server/domain/application-data";
 import JSZip from "jszip";
 
@@ -44,6 +45,28 @@ describe("shared case documents", () => {
     }
     expect((await audits("DOCUMENT_DOWNLOAD")).filter((a) => a.outcome === "DENIED")).toHaveLength(2);
     expect((await audits("DOCUMENT_VIEW")).filter((a) => a.outcome === "SUCCESS").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("the CX credit reviewer assigned to a retail request can download its bank statement", async () => {
+    await applyConfig(
+      "VENDOR_FINANCING",
+      syntheticConfig("VENDOR_FINANCING", (c) => {
+        c.approvalPolicy = "RETAIL_CX_V1";
+        for (const r of Object.values(c.profiles)) {
+          if (!r) continue;
+          r.dsr.maxPercent = "30";
+          r.minTenorMonths = 12;
+          r.maxTenorMonths = 36;
+        }
+      }),
+    );
+    const cx = (await db.query("INSERT INTO staff (email, full_name, region, business_unit, status) VALUES ('cx.docs@altbank.ng','CX Docs','LAGOS','Credit','ACTIVE') RETURNING id")).rows[0].id;
+    await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1,'CX_CREDIT_REVIEWER',true)", [cx]);
+    const id = await createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: NAIRA(2_000_000), tenorMonths: 12, incomeBasisKobo: NAIRA(10_000_000), proposedMonthlyKobo: NAIRA(200_000) });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.docs@altbank.ng" });
+    const statement = (await listDocuments(db, id)).find((d) => d.category === "BANK_STATEMENT")!;
+    const read = await readDocumentForActor(await ctxFor("cx.docs@altbank.ng"), statement.id, "download");
+    expect(read.doc.id).toBe(statement.id);
   });
 
   it("replacement preserves prior versions with current/superseded labels", async () => {

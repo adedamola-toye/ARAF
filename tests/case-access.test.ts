@@ -5,6 +5,7 @@ import { createSubmittedCase, ctxFor } from "@/server/demo/scenario";
 import { createDraft } from "@/server/domain/workflow";
 import { getCase } from "@/server/domain/views";
 import { caseAccess } from "@/server/domain/access";
+import { listDocuments, readDocumentForActor } from "@/server/domain/documents";
 import { setOrgLink } from "@/server/domain/org";
 import { setRmClassification } from "@/server/domain/rm-routing";
 import { financingFacts, reportScope } from "@/server/performance-report";
@@ -114,6 +115,25 @@ describe("Who can open a request", () => {
     }
     await adminAssignTask(await ctxFor(ADMIN), t.id, others[0].staff_id, "Rebalancing the credit queue for leave.");
     expect(await view(first, id)).toContain("APPROVER");
+  });
+
+  it("the assigned CX reviewer and CX oversight roles can download documents on a WakeelBoost CX-reviewed request", async () => {
+    const admin = await ctxFor(ADMIN);
+    await setRmClassification(admin, { staffId: await sid("rm.ade@altbank.ng"), segment: "NON_DBC", rbeId: await sid("rbe.abuja@altbank.ng"), reason: REASON });
+    await staff("cx.wb@altbank.ng", "CX Wakeel", "CX_CREDIT_REVIEWER");
+    await staff("cx.group@altbank.ng", "CX Group", "CX_GROUP_HEAD");
+    const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
+    await act(id, "ENDORSE", { reason: "RBE review complete." });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "CX_CREDIT_REVIEW", email: "cx.wb@altbank.ng" });
+    const statement = (await listDocuments(db, id)).find((d) => d.category === "BANK_STATEMENT")!;
+    // The assigned reviewer can download before deciding.
+    expect((await readDocumentForActor(await ctxFor("cx.wb@altbank.ng"), statement.id, "download")).doc.id).toBe(statement.id);
+    await act(id, "RECOMMEND", { reason: "Eligibility, assessment and documents reviewed; recommend." });
+    // Credit Leads, the Merchant Officer Head and the CX Group Head can follow what the CX reviewer did.
+    for (const email of ["lead1@altbank.ng", "mo.head@altbank.ng", "cx.group@altbank.ng"]) {
+      expect(await view(await sid(email), id)).toContain("CX_OVERSIGHT");
+      expect((await readDocumentForActor(await ctxFor(email), statement.id, "download")).doc.id).toBe(statement.id);
+    }
   });
 
   it("a Unit Head or RBE sees requests whose initiator is in their region, with nothing configured", async () => {
