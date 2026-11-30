@@ -6,7 +6,7 @@ import { config } from "../config";
 import { DomainError, conflict, forbidden, invalid, notFound } from "../errors";
 import { revokeAllSessions } from "../auth/session";
 import { holdsRole } from "./access";
-import { type AppRow, type EligibleStaff, assignmentSpec, chooseAssignee, eligibleStaff, notifyAdminsUnassigned, notifyAssignment, refreshInitiatorScope, STAGE_REVIEWER_COLUMN } from "./assignment";
+import { type AppRow, type AssignmentSpec, type EligibleStaff, assignmentSpec, chooseAssignee, eligibleStaff, notifyAdminsUnassigned, notifyAssignment, refreshInitiatorScope, STAGE_REVIEWER_COLUMN } from "./assignment";
 import { notifyExceptionReviewer } from "./credit-exception";
 import { notify } from "./notifications";
 import { REGION_REQUIRED_ROLES, SINGLE_HOLDER_ROLES, isRegion, isRole, normaliseNigerianState, type Role } from "./roles";
@@ -282,16 +282,34 @@ async function rerouteOpenTasksForInitiator(tx: Tx, ctx: Ctx, staffId: string, r
 /** Eligible assignees for an open task, using the same rules as automatic routing. */
 const uuidRe = /^[0-9a-f-]{36}$/i;
 
-export async function eligibleForTask(taskId: string) {
+async function eligibleForTaskMatching(taskId: string, specFor: (tx: Tx, app: AppRow, stage: Stage) => Promise<AssignmentSpec>) {
   if (!uuidRe.test(taskId)) throw notFound();
   return withTx(async (tx) => {
     const t = (await tx.query("SELECT * FROM tasks WHERE id = $1", [taskId])).rows[0];
     if (!t) throw notFound();
     const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1", [t.application_id])).rows[0];
-    const spec = await assignmentSpec(tx, app, t.stage as Stage);
+    const spec = await specFor(tx, app, t.stage as Stage);
     if (spec.only && spec.only.filter(Boolean).length === 0) return [];
     return eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
   });
+}
+
+export async function eligibleForTask(taskId: string) {
+  return eligibleForTaskMatching(taskId, (tx, app, stage) => assignmentSpec(tx, app, stage));
+}
+
+/** Credit review stages a Super Admin may reroute to any credit officer or CX reviewer, regardless of the band. */
+const CREDIT_REVIEW_STAGES: readonly Stage[] = ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW"];
+const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CX_CREDIT_REVIEWER"];
+
+/**
+ * Reroute-only spec: automatic routing still follows the amount-band rules, but a Super Admin rerouting a
+ * credit review may choose any Credit Officer 1/2/3 or CX Credit Reviewer. The stage's separation-of-duties
+ * exclusions (initiator, earlier approvers, prior reviewer) are kept unchanged.
+ */
+async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec> {
+  const spec = await assignmentSpec(tx, app, stage);
+  return CREDIT_REVIEW_STAGES.includes(stage) ? { ...spec, roles: [...REROUTE_CREDIT_ROLES] } : spec;
 }
 
 export interface RerouteOption extends EligibleStaff {
@@ -301,10 +319,11 @@ export interface RerouteOption extends EligibleStaff {
 
 /**
  * Choices for the Super Admin's reroute dropdown. A Team Lead review may only go to a Team Lead in the
- * request's state, and every other stage keeps its own role and separation-of-duties rules.
+ * request's state, and every other stage keeps its own separation-of-duties rules. Credit reviews may go to
+ * any Credit Officer 1/2/3 or CX Credit Reviewer even when automatic routing would use the amount-band roles.
  */
 export async function rerouteOptionsForTask(taskId: string): Promise<RerouteOption[]> {
-  return (await eligibleForTask(taskId)).map((p) => ({ ...p, in_scope: true }));
+  return (await eligibleForTaskMatching(taskId, rerouteAssignmentSpec)).map((p) => ({ ...p, in_scope: true }));
 }
 
 /** Super Admin resolves a missing assignee (or hands over an assignment) to an eligible officer. */
@@ -319,7 +338,7 @@ export async function adminAssignTask(ctx: Ctx, taskId: string, staffId: string,
     const task = (await tx.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [taskId])).rows[0];
     if (task.status !== "OPEN") throw conflict("This task is no longer open.");
     if (task.assignee_id === staffId) throw conflict("This task is already assigned to that officer. Choose another eligible officer to reroute it.");
-    const spec = await assignmentSpec(tx, app, task.stage as Stage);
+    const spec = await rerouteAssignmentSpec(tx, app, task.stage as Stage);
     const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
     const pick = pool.find((p) => p.staff_id === staffId);
     if (!pick) throw invalid("The selected officer is not eligible for this stage (role, state/team scope or separation of duties).");
