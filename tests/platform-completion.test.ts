@@ -8,10 +8,9 @@ import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_
 import { CREDIT_PERSON, TestBureau } from "@/server/demo/altphones-scenario";
 import { applyConfig, approveRetailTemplates, completeAll, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, passRetailCreditChecks, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
-import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-credit";
+import { runRetailCreditCheck } from "@/server/domain/retail-credit";
 import { submitApplication } from "@/server/domain/workflow";
 import { retailReadiness } from "@/server/domain/retail";
-import { acknowledgeCreditException, creditExceptionFor, meaningfulReason, proceedWithReason } from "@/server/domain/credit-exception";
 import { runSlaReminders, slaDeadline, slaPolicy } from "@/server/domain/sla-reminders";
 import { closingStatus, generateClosingDocuments, remitaValues, saveRepaymentAccount, splitName } from "@/server/domain/closing-docs";
 import { buildGsiPdf, GSI_DECLARATIONS } from "@/server/domain/closing-pdfs";
@@ -70,8 +69,8 @@ describe("1. WakeelBoost is offered to Relationship Managers", () => {
   });
 });
 
-describe("2–5. SeedFi low score: Proceed with Reason", () => {
-  it("a low score keeps the draft open; submission needs a meaningful reason", async () => {
+describe("2–5. SeedFi Fair/Fail: continue offline", () => {
+  it("a low score is kept on record, cannot be submitted online, and directs the customer offline", async () => {
     const id = await vf({ submit: false });
     const rm = await ctxFor(RM);
     bureau.score = 500;
@@ -79,49 +78,8 @@ describe("2–5. SeedFi low score: Proceed with Reason", () => {
     expect((await app(id)).stage).toBe("DRAFT");
     expect((await audits("CREDIT_CHECK_LOW_SCORE")).length).toBe(1);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Proceed with Reason/);
-    expect(meaningfulReason("ok ok ok ok ok ok ok ok")).toBeTruthy();
-    expect(meaningfulReason("aaaaaaaaaaaaaaaaaaaaaaaaa")).toBeTruthy();
-    await fails(proceedWithReason(rm, id, "please approve", (q) => currentLowScores(q, id, rm.now)), "VALIDATION");
-    await fails(proceedWithReason(await ctxFor("tl.lagos@altbank.ng"), id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now)));
-    await proceedWithReason(rm, id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now));
-    await submitApplication(rm, id, randomUUID());
-    expect((await app(id)).stage).not.toBe("DRAFT");
-    const e = await creditExceptionFor(db, id);
-    expect(e?.status).toBe("PENDING_REVIEW");
-    // the original SeedFi result is unchanged
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/must continue offline/);
     expect((await db.query("SELECT outcome FROM credit_checks WHERE application_id = $1", [id])).rows[0].outcome).toBe("FAIL");
-  });
-
-  it("the Team Lead must acknowledge before deciding; the RM cannot acknowledge; approval settles it", async () => {
-    const id = await vf({ submit: false });
-    const rm = await ctxFor(RM);
-    bureau.score = 500;
-    await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
-    await proceedWithReason(rm, id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now));
-    await submitApplication(rm, id, randomUUID());
-    const t = await openTaskOf(id);
-    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
-    await expect(act(id, "RECOMMEND", { reason: "Viable proposal; DSR within threshold.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true })).rejects.toThrow(/acknowledge/i);
-    await fails(acknowledgeCreditException(rm, id, { acknowledged: true, recommendation: "PROCEED", remarks: "I vouch for this customer." }), "FORBIDDEN");
-    const n = (await db.query("SELECT count(*)::int AS n FROM notifications WHERE application_id = $1 AND title ILIKE '%exception%'", [id])).rows[0].n;
-    expect(n).toBeGreaterThan(0);
-    await acknowledgeCreditException(await ctxFor(t.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Reviewed statements; arrears were settled." });
-    await driveBusinessReview(id);
-    for (let i = 0; i < 6; i++) {
-      const s = await openTaskOf(id);
-      if (s?.stage === "UNIT_HEAD_REVIEW") {
-        await acknowledgeCreditException(await ctxFor(s.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Acceptable as an exception." });
-        break;
-      }
-      if (!s || s.stage === "OFFER_PREPARATION") break;
-      if (s.stage === "FIRST_CREDIT_REVIEW") {
-        const { recordFinal } = await import("@/server/demo/retail-scenario");
-        await recordFinal(id);
-      }
-      await act(id, s.stage === "SECOND_CREDIT_REVIEW" ? ((await app(id)).route === 1 ? "APPROVE" : "PROCEED") : "APPROVE");
-    }
-    expect((await creditExceptionFor(db, id))?.uh_ack_at).toBeTruthy();
   });
 });
 

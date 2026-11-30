@@ -85,7 +85,7 @@ export interface Supervision {
  * states on their Unit Head role assignment.
  */
 export async function supervision(q: Db, staffId: string): Promise<Supervision> {
-  const roles = (await q.query<{ role: string; region: string | null; team: string | null }>("SELECT role, region, team FROM role_assignments WHERE staff_id = $1 AND active", [staffId])).rows;
+  const roles = (await q.query<{ role: string; region: string | null; regions: string[] | null; team: string | null }>("SELECT role, region, regions, team FROM role_assignments WHERE staff_id = $1 AND active", [staffId])).rows;
   const has = (r: string) => roles.some((x) => x.role === r);
   const ids = new Set<string>();
   const teams = new Set<string>();
@@ -112,7 +112,7 @@ export async function supervision(q: Db, staffId: string): Promise<Supervision> 
   if (has("UNIT_HEAD") || has("RBE")) {
     const { expandRegions } = await import("./roles");
     const own = (await q.query<{ region: string | null }>("SELECT region FROM staff WHERE id = $1", [staffId])).rows[0]?.region ?? null;
-    const fromRoles = roles.filter((x) => (x.role === "UNIT_HEAD" || x.role === "RBE") && x.region).map((x) => x.region!);
+    const fromRoles = roles.filter((x) => x.role === "UNIT_HEAD" || x.role === "RBE").flatMap((x) => [...(x.regions ?? []), ...(x.region ? [x.region] : [])]);
     for (const r of expandRegions(fromRoles.length ? fromRoles : own ? [own] : [])) regions.add(r);
   }
   if (has("UNIT_HEAD")) {

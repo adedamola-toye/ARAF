@@ -32,6 +32,13 @@ const booking = (ref: string, amount = NAIRA(3_000_000)) => ({
   disbursedOn: today,
   transactionRef: ref,
   schedule: [{ dueDate: addDaysToDateString(today, 3), amountKobo: NAIRA(1_700_000) }, { dueDate: addDaysToDateString(today, 33), amountKobo: NAIRA(1_700_000) }],
+  branchName: "Synthetic Branch",
+  branchCode: "BR001",
+  rmName: "Synthetic RM",
+  daoCode: "DAO001",
+  disbursementLedgerAccount: "Disbursement ledger",
+  ledgerAccountNumber: "0123456789",
+  repaymentMethod: "MONTHLY" as const,
 });
 
 describe("disbursement booking", () => {
@@ -74,6 +81,8 @@ describe("disbursement booking", () => {
     expect(booked).toHaveLength(1);
     expect(booked[0].schedule).toHaveLength(2);
     expect(booked[0].vendor_confirmed_at).toBeNull();
+    const bd = (await db.query("SELECT branch_name, branch_code, rm_name, dao_code, disbursement_ledger_account, ledger_account_number, repayment_method FROM booking_details WHERE application_id = $1", [id])).rows[0];
+    expect(bd).toEqual({ branch_name: "Synthetic Branch", branch_code: "BR001", rm_name: "Synthetic RM", dao_code: "DAO001", disbursement_ledger_account: "Disbursement ledger", ledger_account_number: "0123456789", repayment_method: "MONTHLY" });
   });
 });
 

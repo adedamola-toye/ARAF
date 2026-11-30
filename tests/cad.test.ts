@@ -23,7 +23,7 @@ async function toCheck() {
 
 function booking(ref: string) {
   const today = lagosDate(new Date());
-  return { amountKobo: 100_000_000, disbursedOn: today, transactionRef: ref, schedule: [{ dueDate: addDaysToDateString(today, 30), amountKobo: 100_000_000 }] };
+  return { amountKobo: 100_000_000, disbursedOn: today, transactionRef: ref, schedule: [{ dueDate: addDaysToDateString(today, 30), amountKobo: 100_000_000 }], branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" as const };
 }
 
 describe("CAD disbursement controls", () => {

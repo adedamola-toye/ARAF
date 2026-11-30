@@ -155,7 +155,7 @@ describe("scheduled emails", () => {
     await act(id, "FORWARD", {}, disbAt);
     await act(id, "OKAY", { crmsLogged: true }, disbAt);
     await act(id, "DISBURSED", {
-      booking: { amountKobo: NAIRA(1_000_000), disbursedOn: lagosDate(disbAt), transactionRef: "WK-1", schedule: [{ dueDate: "2026-06-10", amountKobo: NAIRA(600_000) }, { dueDate: "2026-07-10", amountKobo: NAIRA(600_000) }] },
+      booking: { amountKobo: NAIRA(1_000_000), disbursedOn: lagosDate(disbAt), transactionRef: "WK-1", schedule: [{ dueDate: "2026-06-10", amountKobo: NAIRA(600_000) }, { dueDate: "2026-07-10", amountKobo: NAIRA(600_000) }], branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" },
     }, disbAt);
     await act(id, "COMPLETE_PROCESS", {}, disbAt);
 

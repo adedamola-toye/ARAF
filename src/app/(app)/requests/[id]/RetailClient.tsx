@@ -186,6 +186,25 @@ export function BookFacilityForm({ hidden, principal, defaultDue, doneHref }: { 
         <label htmlFor="bk-due">First repayment date</label>
         <input id="bk-due" name="firstDueDate" type="date" defaultValue={defaultDue} required />
       </div>
+      <fieldset className="subfield">
+        <legend>Booking details</legend>
+        <div className="grid-2">
+          <div className="field"><label htmlFor="bk-branch">Branch name</label><input id="bk-branch" name="branchName" required /></div>
+          <div className="field"><label htmlFor="bk-branch-code">Branch code</label><input id="bk-branch-code" name="branchCode" required /></div>
+          <div className="field"><label htmlFor="bk-rm">RM name</label><input id="bk-rm" name="rmName" required /></div>
+          <div className="field"><label htmlFor="bk-dao">DAO code</label><input id="bk-dao" name="daoCode" required /></div>
+          <div className="field"><label htmlFor="bk-ledger">Disbursement ledger account</label><input id="bk-ledger" name="disbursementLedgerAccount" required /></div>
+          <div className="field"><label htmlFor="bk-ledger-no">Account number (current &amp; active)</label><input id="bk-ledger-no" name="ledgerAccountNumber" inputMode="numeric" required /></div>
+          <div className="field">
+            <label htmlFor="bk-method">Repayment method</label>
+            <select id="bk-method" name="repaymentMethod" defaultValue="MONTHLY">
+              <option value="MONTHLY">Monthly</option>
+              <option value="QUARTERLY">Quarterly</option>
+              <option value="WEEKLY">Weekly</option>
+            </select>
+          </div>
+        </div>
+      </fieldset>
       <div>
         <SubmitButton>Book facility</SubmitButton>
       </div>

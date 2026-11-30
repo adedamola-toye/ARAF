@@ -163,7 +163,7 @@ export async function eligibleStaff(
         AND NOT (ra.staff_id = ANY($2::uuid[]))
         AND ($3::text IS NULL OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper($3), '[^A-Z0-9]', '', 'g'))
         AND ($4::uuid[] IS NULL OR ra.staff_id = ANY($4::uuid[]))
-        AND ($5::text[] IS NULL OR ra.region = ANY($5::text[]))
+        AND ($5::text[] IS NULL OR ra.region = ANY($5::text[]) OR coalesce(ra.regions, '{}') && $5::text[])
       ORDER BY ra.role, s.full_name`,
     [roles, ex, scope.team ?? null, only, regions],
   );

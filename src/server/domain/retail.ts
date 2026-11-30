@@ -869,12 +869,13 @@ async function enterCredit(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
   app.business_approved_at = ctx.now;
   await tx.query("UPDATE applications SET business_approved_at = $2 WHERE id = $1", [app.id, ctx.now]);
   app.endorser_id = app.hrs_id ?? app.team_lead_id ?? app.endorser_id;
-  if (app.route !== route.route) {
+  const routeChanged = app.route !== route.route;
+  if (routeChanged) {
     app.route = route.route;
-    app.first_reviewer_id = null;
     app.second_reviewer_id = null;
   }
-  const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !!app.first_reviewer_id });
+  // Keep the officer who started the analysis for rework when the new route still allows them.
+  const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !routeChanged && !!app.first_reviewer_id });
   app.first_reviewer_id = chosen.staffId;
   await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen);
   return `Business approval complete. Routed to credit appraisal (Route ${route.route}).`;

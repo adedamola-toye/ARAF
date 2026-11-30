@@ -529,7 +529,19 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
 
 // ------------------------------------------------------------------ task actions
 
-export interface BookingInput {
+export type RepaymentMethod = "MONTHLY" | "QUARTERLY" | "WEEKLY";
+
+export interface BookingDetailsInput {
+  branchName: string;
+  branchCode: string;
+  rmName: string;
+  daoCode: string;
+  disbursementLedgerAccount: string;
+  ledgerAccountNumber: string;
+  repaymentMethod: RepaymentMethod;
+}
+
+export interface BookingInput extends BookingDetailsInput {
   amountKobo: number;
   disbursedOn: string; // YYYY-MM-DD
   transactionRef: string;
@@ -553,7 +565,7 @@ export interface TaskActionInput {
   /** Retail: reviewer confirms a photograph shows the responsible RM with the business (visual confirmation by a person). */
   rmPhotoConfirmed?: boolean;
   /** Retail: facility booking details (no payment is implied). */
-  facilityBooking?: { bookingRef: string; principalKobo: number; firstDueDate: string } | null;
+  facilityBooking?: (BookingDetailsInput & { bookingRef: string; principalKobo: number; firstDueDate: string }) | null;
   /** Retail: offer/contract sequence steps confirmed with evidence. */
   contractStepsConfirmed?: boolean;
   /** Approval verification checklist acknowledgement (required for positive approval decisions). */
@@ -1077,13 +1089,15 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
     // them ineligible and the reviewer pool is refreshed below.
     if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
     const route = await creditBandForApp(tx, app, Number(app.requested_amount_kobo));
-    if (route.route !== prevRoute) {
+    const routeChanged = route.route !== prevRoute;
+    if (routeChanged) {
       await audit(tx, ctx, { action: "ROUTE_RECALCULATED", applicationId: app.id, stage: "FIRST_CREDIT_REVIEW", details: { from: prevRoute, to: route.route } });
       app.route = route.route;
-      app.first_reviewer_id = null;
       app.second_reviewer_id = null;
     }
-    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !!app.first_reviewer_id });
+    // Keep the credit officer who started the analysis for the rework where the new route still allows them;
+    // otherwise fall back to an eligible officer for the new amount.
+    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !routeChanged && !!app.first_reviewer_id });
     app.first_reviewer_id = chosen.staffId;
     await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Fresh credit review: material change");
     return `Material change detected: fresh credit review required (Route ${route.route}).`;
@@ -1097,6 +1111,44 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
   await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
   return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
+}
+
+export function validateBookingDetails(d: Partial<BookingDetailsInput> | null | undefined): BookingDetailsInput {
+  const errors: Record<string, string> = {};
+  const text = (v: unknown, key: string, label: string, min: number, max: number) => {
+    const s = String(v ?? "").trim();
+    if (s.length < min) errors[key] = `Enter ${label}.`;
+    else if (s.length > max) errors[key] = `${label} is too long.`;
+    return s;
+  };
+  const pattern = (v: unknown, key: string, label: string) => {
+    const s = String(v ?? "").trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9 _/-]{1,39}$/.test(s)) errors[key] = `Enter a valid ${label}.`;
+    return s;
+  };
+  const branchName = text(d?.branchName, "branchName", "the branch name", 2, 120);
+  const branchCode = pattern(d?.branchCode, "branchCode", "branch code");
+  const rmName = text(d?.rmName, "rmName", "the Relationship Manager's name", 3, 120);
+  const daoCode = pattern(d?.daoCode, "daoCode", "DAO code");
+  const disbursementLedgerAccount = text(d?.disbursementLedgerAccount, "disbursementLedgerAccount", "the disbursement ledger account", 2, 120);
+  const ledgerAccountNumber = String(d?.ledgerAccountNumber ?? "").replace(/\s+/g, "");
+  if (!/^\d{10,20}$/.test(ledgerAccountNumber)) errors.ledgerAccountNumber = "Enter the current and active ledger account number (10–20 digits).";
+  const method = String(d?.repaymentMethod ?? "").toUpperCase();
+  if (!["MONTHLY", "QUARTERLY", "WEEKLY"].includes(method)) errors.repaymentMethod = "Choose the repayment method.";
+  if (Object.keys(errors).length) throw invalid("Check the booking details.", errors);
+  return { branchName, branchCode, rmName, daoCode, disbursementLedgerAccount, ledgerAccountNumber, repaymentMethod: method as RepaymentMethod };
+}
+
+/** Store the booking details once per request (the booking itself is idempotent). */
+export async function recordBookingDetails(tx: Tx, ctx: Ctx, appId: string, d: BookingDetailsInput) {
+  await tx.query(
+    `INSERT INTO booking_details (application_id, branch_name, branch_code, rm_name, dao_code, disbursement_ledger_account, ledger_account_number, repayment_method, recorded_by, recorded_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     ON CONFLICT (application_id) DO UPDATE SET branch_name = EXCLUDED.branch_name, branch_code = EXCLUDED.branch_code, rm_name = EXCLUDED.rm_name,
+       dao_code = EXCLUDED.dao_code, disbursement_ledger_account = EXCLUDED.disbursement_ledger_account, ledger_account_number = EXCLUDED.ledger_account_number,
+       repayment_method = EXCLUDED.repayment_method, recorded_by = EXCLUDED.recorded_by, recorded_at = EXCLUDED.recorded_at`,
+    [appId, d.branchName, d.branchCode, d.rmName, d.daoCode, d.disbursementLedgerAccount, d.ledgerAccountNumber, d.repaymentMethod, ctx.actor?.staffId ?? null, ctx.now],
+  );
 }
 
 export function validateBooking(b: BookingInput | undefined, approvedKobo: number): BookingInput {
@@ -1117,8 +1169,15 @@ export function validateBooking(b: BookingInput | undefined, approvedKobo: numbe
       if (!Number.isSafeInteger(s.amountKobo) || s.amountKobo <= 0) errors[`schedule.${i}.amount`] = "Enter the instalment amount.";
     });
   }
+  let details: BookingDetailsInput | null = null;
+  try {
+    details = validateBookingDetails(b);
+  } catch (e) {
+    if (e instanceof DomainError && e.fields) Object.assign(errors, e.fields);
+    else throw e;
+  }
   if (Object.keys(errors).length) throw invalid("Check the disbursement details.", errors);
-  return { ...b, transactionRef: ref };
+  return { ...b, ...details!, transactionRef: ref };
 }
 
 async function book(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, booking: BookingInput | undefined): Promise<string> {
@@ -1143,6 +1202,7 @@ async function book(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, booking: Booki
     await tx.query(`INSERT INTO repayment_instalments (application_id, disbursement_id, seq, due_date, amount_kobo) VALUES ($1,$2,$3,$4,$5)`, [app.id, d.rows[0].id, i + 1, s.dueDate, s.amountKobo]);
   }
   await tx.query("UPDATE applications SET disbursed_at = $2 WHERE id = $1", [app.id, ctx.now]);
+  await recordBookingDetails(tx, ctx, app.id, b);
   app.status = "BOOKED";
   await audit(tx, ctx, {
     action: "DISBURSEMENT_RECORDED",

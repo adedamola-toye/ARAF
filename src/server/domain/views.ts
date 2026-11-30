@@ -217,6 +217,7 @@ export async function getCase(ctx: Ctx, appId: string) {
   const assessments = (await db.query("SELECT a.*, s.full_name AS assessor_name FROM credit_assessments a JOIN staff s ON s.id = a.assessor_id WHERE application_id = $1 ORDER BY created_at DESC", [appId])).rows;
   const documents = await listDocuments(db, appId);
   const disbursement = (await db.query("SELECT d.*, s.full_name AS recorded_by_name FROM disbursements d JOIN staff s ON s.id = d.recorded_by WHERE application_id = $1", [appId])).rows[0] ?? null;
+  const bookingDetails = (await db.query("SELECT bd.*, s.full_name AS recorded_by_name FROM booking_details bd LEFT JOIN staff s ON s.id = bd.recorded_by WHERE bd.application_id = $1", [appId])).rows[0] ?? null;
   const instalments = (await db.query("SELECT * FROM repayment_instalments WHERE application_id = $1 ORDER BY seq", [appId])).rows;
   const closure = (await db.query("SELECT c.*, o.status AS delivery_status, o.attempts, o.last_error, o.sent_at FROM closure_events c LEFT JOIN notification_outbox o ON o.id = c.outbox_id WHERE c.application_id = $1", [appId])).rows[0] ?? null;
   const people = (
@@ -246,6 +247,7 @@ export async function getCase(ctx: Ctx, appId: string) {
     assessments,
     documents,
     disbursement,
+    bookingDetails,
     instalments,
     closure,
     people: Object.fromEntries(people.map((p: { id: string; full_name: string }) => [p.id, p.full_name])) as Record<string, string>,

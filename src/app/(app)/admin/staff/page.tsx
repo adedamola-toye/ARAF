@@ -14,7 +14,7 @@ export default async function StaffList({ searchParams }: { searchParams: Promis
   const show = ["noroles", "recent"].includes(sp.show ?? "") ? sp.show! : "all";
   const rows = (
     await db.query(
-      `SELECT s.*, coalesce(json_agg(json_build_object('role', ra.role, 'region', ra.region, 'businessUnit', ra.business_unit) ORDER BY ra.role) FILTER (WHERE ra.id IS NOT NULL), '[]') AS roles
+      `SELECT s.*, coalesce(json_agg(json_build_object('role', ra.role, 'region', ra.region, 'regions', ra.regions, 'businessUnit', ra.business_unit) ORDER BY ra.role) FILTER (WHERE ra.id IS NOT NULL), '[]') AS roles
          FROM staff s LEFT JOIN role_assignments ra ON ra.staff_id = s.id AND ra.active
         WHERE ($1 = '' OR lower(s.full_name) LIKE '%' || $1 || '%' OR s.email LIKE '%' || $1 || '%' OR lower(coalesce(s.business_unit, '')) LIKE '%' || $1 || '%')
           AND ($2 <> 'recent' OR s.created_at > now() - interval '7 days')
@@ -78,8 +78,8 @@ export default async function StaffList({ searchParams }: { searchParams: Promis
                 <td className="small">{region ?? "—"} {businessUnit && `· ${businessUnit}`}</td>
                 <td>
                   <div className="row" style={{ gap: 4 }}>
-                    {r.roles.map((x: { role: Role; region: string | null }) => (
-                      <span key={x.role} className="badge">{ROLE_LABELS[x.role] ?? x.role}{x.region ? ` · ${x.region}` : ""}</span>
+                    {r.roles.map((x: { role: Role; region: string | null; regions?: string[] | null }) => (
+                      <span key={x.role} className="badge">{ROLE_LABELS[x.role] ?? x.role}{(x.regions?.length ? ` · ${x.regions.join(", ")}` : x.region ? ` · ${x.region}` : "")}</span>
                     ))}
                     {r.roles.length === 0 && <span className="small muted">No roles</span>}
                   </div>

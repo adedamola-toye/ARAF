@@ -277,7 +277,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
           {tab === "activity" && (
             <>
-              <History c={c} />
+              <History c={c} link={link} />
               <CaseAudit
                 appId={app.id}
                 showAll={sp.audit === "all"}
@@ -512,6 +512,14 @@ function ClosureCard({ c, compact = false }: { c: Case; compact?: boolean }) {
       {!compact && (
         <table className="kv">
           <tbody>
+            {c.bookingDetails && (
+              <>
+                <tr><th>Branch</th><td>{c.bookingDetails.branch_name} · <span className="mono">{c.bookingDetails.branch_code}</span></td></tr>
+                <tr><th>RM / DAO code</th><td>{c.bookingDetails.rm_name} · <span className="mono">{c.bookingDetails.dao_code}</span></td></tr>
+                <tr><th>Disbursement ledger account</th><td>{c.bookingDetails.disbursement_ledger_account} · <span className="mono">{c.bookingDetails.ledger_account_number}</span></td></tr>
+                <tr><th>Repayment method</th><td>{c.bookingDetails.repayment_method.charAt(0) + c.bookingDetails.repayment_method.slice(1).toLowerCase()}</td></tr>
+              </>
+            )}
             <tr><th>Approved / disbursed</th><td className="tnum">{formatKobo(d.approved_amount_kobo)} / <strong>{formatKobo(d.amount_kobo)}</strong></td></tr>
             <tr><th>Repayment schedule</th><td>{c.instalments.map((i: { seq: number; due_date: string; amount_kobo: string }) => <div key={i.seq} className="tnum">{formatDateOnly(i.due_date)} · {formatKobo(i.amount_kobo)}</div>)}</td></tr>
           </tbody>
@@ -699,7 +707,7 @@ function Assessment({ c }: { c: Case }) {
 
 // ------------------------------------------------------------------ activity
 
-function History({ c }: { c: Case }) {
+function History({ c, link }: { c: Case; link: (id: string, mode: "view" | "download") => string }) {
   const decisionByTask = new Map(c.decisions.map((d: { task_id: string }) => [d.task_id, d]));
   return (
     <div className="stack" style={{ marginBottom: 16 }}>
@@ -714,7 +722,7 @@ function History({ c }: { c: Case }) {
                 <div className="row" style={{ gap: 8 }}>
                   <strong>{stageLabel(t.stage as Stage, c.app.approval_policy)}</strong>
                   {t.status === "OPEN" ? <span className="badge badge-yellow">Current</span> : d ? <span className={`badge ${d.action === "REJECT" ? "badge-red" : ["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"].includes(d.action) ? "badge-warn" : "badge-green"}`}>{ACTION_LABELS[d.action as TaskAction] ?? d.action}</span> : null}
-                  {d?.invalidated_at && <span className="badge badge-red" title={d.invalidated_reason}><AlertTriangle className="icon" aria-hidden="true" />Invalidated</span>}
+                  {d?.invalidated_at && <span className="badge badge-red" title={d.invalidated_reason ?? "Superseded by a later change"}><AlertTriangle className="icon" aria-hidden="true" />Invalidated</span>}
                 </div>
                 <div className="small">{t.assignee_name ?? "Unassigned"} · {ROLE_LABELS[t.assignee_role as Role] ?? t.assignee_role}</div>
                 <div className="small muted">
@@ -722,11 +730,41 @@ function History({ c }: { c: Case }) {
                   {t.last_reminder_at && ` · last reminder ${formatLagos(t.last_reminder_at)}`}
                 </div>
                 {d?.reason && <div className="small">Reason: {d.reason}</div>}
-                {d && <div className="small muted">Reviewed application v{d.version_no ?? "—"} with {(d.reviewed_documents as unknown[]).length} document(s){d.invalidated_reason ? ` · ${d.invalidated_reason}` : ""}</div>}
+                {d && <div className="small muted">Reviewed application v{d.version_no ?? "—"} with {(d.reviewed_documents as unknown[]).length} document(s){d.invalidated_at ? ` · Invalidated: ${d.invalidated_reason ?? "superseded by a later change"}` : ""}</div>}
               </li>
             );
           })}
         </ol>
+      </div>
+      <div className="card">
+        <h2>Documents uploaded</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>Every document uploaded on this request, with the stage it was uploaded at. Earlier versions are kept and marked superseded.</p>
+        {c.documents.length === 0 ? <p className="small muted">No documents uploaded.</p> : (
+          <div className="table-wrap">
+            <table className="data responsive">
+              <thead><tr><th>Document</th><th>Stage</th><th>Uploaded by</th><th>Uploaded</th><th>Status</th><th><span className="sr-only">Open</span></th></tr></thead>
+              <tbody>
+                {c.documents.map((d: Case["documents"][number]) => (
+                  <tr key={d.id}>
+                    <td data-label="Document"><strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong><div className="small">{d.filename} <span className="muted">· v{d.version_no}</span></div></td>
+                    <td className="small" data-label="Stage">{d.stage ? stageLabel(d.stage as Stage, c.app.approval_policy) : "—"}</td>
+                    <td className="small" data-label="Uploaded by">{d.uploader_name ?? "—"}{d.uploaded_role ? <div className="muted">{ROLE_LABELS[d.uploaded_role as Role] ?? d.uploaded_role}</div> : null}</td>
+                    <td className="small" data-label="Uploaded">{formatLagos(d.uploaded_at)}</td>
+                    <td data-label="Status">{docStatus(d)}</td>
+                    <td className="row-actions">
+                      {d.scan_status === "CLEAN" && !d.purged_at && (
+                        <div className="row">
+                          <a className="btn btn-sm" href={link(d.id, "view")} target="_blank" rel="noopener noreferrer"><Eye className="icon" aria-hidden="true" />Preview</a>
+                          <a className="btn btn-sm" href={link(d.id, "download")}><Download className="icon" aria-hidden="true" />Download</a>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       {c.corrections.length > 0 && (
         <div className="card">
