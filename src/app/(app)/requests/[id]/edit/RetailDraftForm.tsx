@@ -22,7 +22,7 @@ export interface RetailFormProps {
   lockVersion: number;
   savedAt: string;
   structure: string | null;
-  structures: { code: string; label: string; rate: string; insurance: string; convention: string }[];
+  structures: { code: string; label: string; rate: string; ratePercent: string | null; insurance: string; convention: string; conventionCode: string | null }[];
   limits: { maxAmountKobo: number | null; maxTenorMonths: number | null; minTenorMonths?: number | null; fromAnnual?: boolean; recognitionPercent?: string; ratePercent?: string | null; dsrMax: string | null; denominator: string | null; statementMonths: number | null; payslipMonths: number | null; equityApplies: boolean | null; equityMin: string | null; assetCriteria: string | null; capApplies?: boolean; capMaxPercent?: string | null };
   assetProduct: boolean;
   beneficiaryRequired: boolean;
@@ -235,12 +235,14 @@ export function RetailDraftForm(props: RetailFormProps) {
   });
 
   const r = props.readiness;
+  const dsrCheck = r.preliminary?.checks.find((c) => c.rule.startsWith("DSR within"));
+  const dsrPass = dsrCheck?.pass;
   return (
     <div className="form-layout">
       <nav className="form-steps" aria-label="Application sections">
         <ol>
           {SECTIONS.filter((s) => s.id !== "origination" || isDo || isRmChannel || props.privacyConsents.length > 0).map((s) => {
-            const n = sectionErrors(errors, s.keys);
+            const n = s.id === "review" ? (r.ready ? 0 : Object.keys(errors).length + r.blockers.length) : sectionErrors(errors, s.keys);
             const done = s.id === "review" ? r.ready : n === 0;
             return (
               <li key={s.id}>
@@ -589,15 +591,19 @@ export function RetailDraftForm(props: RetailFormProps) {
             requestedKobo={amountKobo}
             tenor={Number.parseInt(tenor, 10) || null}
             minTenor={props.limits.minTenorMonths ?? null}
-            ratePercent={props.limits.ratePercent ?? null}
+            ratePercent={st?.ratePercent ?? null}
+            rateConvention={st?.conventionCode ?? null}
             dsrMax={props.limits.dsrMax}
+            capApplies={!!props.limits.capApplies}
+            capMaxPercent={props.limits.capMaxPercent ?? null}
+            turnoverForCapKobo={amountToKobo(money.turnoverForCapKobo ?? "")}
           />
           {r.preliminary && (
-            <div className={`dsr-box ${r.preliminary.result === "PASS" ? "pass" : r.preliminary.result === "FAIL" ? "fail" : "blocked"}`} role="status">
+            <div className={`dsr-box ${r.preliminary.result === "BLOCKED" && dsrPass === undefined ? "blocked" : dsrPass ? "pass" : "fail"}`} role="status">
               <div className="dsr-figure">
                 <span className="small muted">Preliminary DSR (last saved)</span>
                 <strong className="tnum">{r.preliminary.dsr ? `${r.preliminary.dsr}%` : "—"}</strong>
-                <span className="small">threshold {r.preliminary.maxPercent ?? "not configured"}% · {r.preliminary.result}</span>
+                <span className="small">threshold {r.preliminary.maxPercent ?? "not configured"}% · DSR {dsrPass === undefined ? r.preliminary.result : dsrPass ? "PASS" : "FAIL"}</span>
               </div>
               <ul className="small">
                 {r.preliminary.formula.map((f) => (
@@ -820,17 +826,43 @@ function LiveAffordability(p: {
   tenor: number | null;
   minTenor: number | null;
   ratePercent: string | null;
+  rateConvention: string | null;
   dsrMax: string | null;
+  capApplies: boolean;
+  capMaxPercent: string | null;
+  turnoverForCapKobo: number | null;
 }) {
   const rec = Number(p.recognitionPercent) || 0;
   const monthlyInflow = p.fromAnnual ? (p.annualInflowKobo ? (p.annualInflowKobo * rec) / 100 / 12 : null) : p.incomeBasisKobo;
   const max = p.dsrMax !== null ? Number(p.dsrMax) : null;
   const allowed = monthlyInflow !== null && max !== null ? (monthlyInflow * max) / 100 : null;
-  const total = p.proposedKobo !== null ? p.existingKobo + p.proposedKobo : null;
+  const rate = p.ratePercent !== null ? Number(p.ratePercent) : null;
+  const termsConfigured = rate !== null && Number.isFinite(rate) && p.rateConvention !== null && p.requestedKobo !== null && p.tenor !== null && p.tenor > 0;
+  const computedMonthly = termsConfigured
+    ? (() => {
+        const profit =
+          p.rateConvention === "FLAT_PER_ANNUM"
+            ? p.requestedKobo! * (rate! / 100) * (p.tenor! / 12)
+            : p.rateConvention === "FLAT_PER_MONTH"
+              ? p.requestedKobo! * (rate! / 100) * p.tenor!
+              : p.requestedKobo! * (rate! / 100);
+        return (p.requestedKobo! + profit) / p.tenor!;
+      })()
+    : null;
+  const monthlyObligation = computedMonthly ?? p.proposedKobo;
+  const total = monthlyObligation !== null ? p.existingKobo + monthlyObligation : null;
   const dsr = total !== null && monthlyInflow ? (total / monthlyInflow) * 100 : null;
   const tenorShort = p.tenor !== null && p.minTenor !== null && p.tenor < p.minTenor;
-  const status: "INCOMPLETE" | "WITHIN" | "EXCEEDS" = dsr === null || max === null ? "INCOMPLETE" : dsr <= max && !tenorShort ? "WITHIN" : "EXCEEDS";
-  const label = { INCOMPLETE: "Incomplete assessment", WITHIN: "Within approved threshold", EXCEEDS: tenorShort && dsr !== null && max !== null && dsr <= max ? "Below the minimum repayment period" : "Exceeds approved threshold" }[status];
+  const capMax = p.capMaxPercent !== null ? Number(p.capMaxPercent) : null;
+  const capPercent = p.capApplies && p.turnoverForCapKobo && p.requestedKobo ? (p.requestedKobo / p.turnoverForCapKobo) * 100 : null;
+  const capIncomplete = p.capApplies && (capPercent === null || capMax === null);
+  const capExceeded = p.capApplies && capPercent !== null && capMax !== null && capPercent > capMax;
+  const status: "INCOMPLETE" | "WITHIN" | "EXCEEDS" = dsr === null || max === null || capIncomplete ? "INCOMPLETE" : dsr <= max && !tenorShort && !capExceeded ? "WITHIN" : "EXCEEDS";
+  const label = {
+    INCOMPLETE: capIncomplete ? "Enter the turnover for the principal cap" : "Incomplete assessment",
+    WITHIN: "Within approved thresholds",
+    EXCEEDS: capExceeded ? `Exceeds the principal-to-turnover cap${capMax !== null ? ` (${capMax}%)` : ""}` : tenorShort && dsr !== null && max !== null && dsr <= max ? "Below the minimum repayment period" : "Exceeds approved threshold",
+  }[status];
   const rows: [string, string][] = [
     ...(p.fromAnnual
       ? ([
@@ -843,8 +875,9 @@ function LiveAffordability(p: {
     ["Requested financing", formatNaira(p.requestedKobo)],
     ["Tenor", p.tenor ? `${p.tenor} months${p.minTenor ? ` (minimum ${p.minTenor})` : ""}` : "—"],
     ["Pricing", p.ratePercent ? `${p.ratePercent}%` : "Not configured"],
-    ["Proposed monthly repayment", formatNaira(p.proposedKobo)],
+    ["Proposed monthly repayment", monthlyObligation !== null ? `${formatNaira(Math.round(monthlyObligation))}${computedMonthly !== null ? " (from terms)" : " (estimate)"}` : "—"],
     ["Allowable monthly obligations", allowed !== null ? `${formatNaira(Math.round(allowed))} (${p.dsrMax}% of inflow)` : "—"],
+    ...(p.capApplies ? ([["Principal-to-turnover", capPercent !== null ? `${capPercent.toFixed(2)}%${capMax !== null ? ` (maximum ${capMax}%)` : ""}` : "Enter the turnover for the cap"]] as [string, string][]) : []),
   ];
   return (
     <div className={`dsr-box ${status === "WITHIN" ? "pass" : status === "EXCEEDS" ? "fail" : "blocked"}`} role="status" aria-live="polite">

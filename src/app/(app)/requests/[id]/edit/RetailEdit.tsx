@@ -133,7 +133,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         lockVersion={app.lock_version}
         savedAt={formatLagos(app.updated_at)}
         structure={app.financing_structure}
-        structures={(rules?.structures ?? []).map((s) => ({ code: s.code, label: structureLabel(s.code, s.label), rate: s.ratePercent ? `${s.ratePercent}%` : "rate not configured", insurance: s.insuranceBearer ? INSURANCE_LABELS[s.insuranceBearer] : "Insurance treatment not configured", convention: s.rateConvention ? RATE_CONVENTION_LABELS[s.rateConvention] : "Rate convention not configured (final calculation blocked)" }))}
+        structures={(rules?.structures ?? []).map((s) => ({ code: s.code, label: structureLabel(s.code, s.label), rate: s.ratePercent ? `${s.ratePercent}%` : "rate not configured", ratePercent: s.ratePercent ?? null, insurance: s.insuranceBearer ? INSURANCE_LABELS[s.insuranceBearer] : "Insurance treatment not configured", convention: s.rateConvention ? RATE_CONVENTION_LABELS[s.rateConvention] : "Rate convention not configured (final calculation blocked)", conventionCode: s.rateConvention ?? null }))}
         limits={{
           maxAmountKobo: rules?.maxAmountKobo ?? null,
           maxTenorMonths: rules?.maxTenorMonths ?? null,
