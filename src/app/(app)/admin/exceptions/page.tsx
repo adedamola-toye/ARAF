@@ -32,7 +32,7 @@ export default async function Exceptions({ searchParams }: { searchParams: Promi
       <div className="page-head">
         <div>
           <h1>Assignment exceptions</h1>
-          <p>Stages with no active, eligible assignee. A stage can never be skipped: provision or grant the role, then assign. Only eligible officers (role, state/team scope, separation of duties) are offered. A Team Lead review goes only to a Team Lead in the request&apos;s state.</p>
+          <p>Stages with no active, eligible assignee. A stage can never be skipped: provision or grant the role, then assign. Only eligible officers (role, state/team scope, separation of duties) are offered. A Team Lead review goes only to a Team Lead in the request&apos;s state. A credit review can be rerouted to any Credit Officer 1, 2 or 3 or a CX Credit Reviewer; automatic routing still follows the amount-band rules.</p>
         </div>
       </div>
       {rows.length === 0 && <div className="card"><p className="muted" style={{ margin: 0 }}>No unassigned stages.</p></div>}
@@ -53,7 +53,7 @@ export default async function Exceptions({ searchParams }: { searchParams: Promi
       <div className="card">
         <h2>Reroute any open case</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
-          Enter the request ID to hand an assigned or waiting case to another eligible officer in the request&apos;s state/team. A Team Lead review can only go to a Team Lead in that state.
+          Enter the request ID to hand an assigned or waiting case to another eligible officer in the request&apos;s state/team. A Team Lead review can only go to a Team Lead in that state. A credit review can go to any Credit Officer 1, 2 or 3 or a CX Credit Reviewer.
         </p>
         <form method="get" className="row" style={{ alignItems: "end" }}>
           <div className="field"><label htmlFor="ref">Request ID</label><input id="ref" name="ref" defaultValue={sp.ref ?? ""} placeholder="ARAF-2026-001001" /></div>
@@ -68,7 +68,7 @@ export default async function Exceptions({ searchParams }: { searchParams: Promi
               <Link className="muted" href={`/admin/audit?ref=${lookup.ref}`}>audit trail</Link>
             </p>
             <h3 style={{ fontSize: 15, margin: 0 }}>Reroute to an officer</h3>
-            <p className="small muted" style={{ margin: 0 }}>The officer must hold the role required by this stage and be in the request&apos;s state/team. The current assignee is shown separately, not offered again.</p>
+            <p className="small muted" style={{ margin: 0 }}>The officer must hold a role eligible for this stage and be in the request&apos;s state/team. A credit review can go to any Credit Officer 1, 2 or 3 or a CX Credit Reviewer. The current assignee is shown separately, not offered again.</p>
             <AssignForm
               taskId={lookup.id}
               actionLabel="Reroute"

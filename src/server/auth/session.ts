@@ -6,7 +6,7 @@ import { config } from "../config";
 import { hmac, randomToken } from "../crypto";
 import { forbidden } from "../errors";
 import { activeRoles } from "../domain/access";
-import { INITIATOR_ROLES, type Role } from "../domain/roles";
+import { INITIATOR_ROLES, ROLE_LABELS, type Role } from "../domain/roles";
 
 export const SESSION_COOKIE = "wb_session";
 
@@ -36,6 +36,14 @@ export function pickWorkspace(held: Role[], requested: string | null): Role | nu
 export async function createSession(tx: Tx, ctx: Ctx, staffId: string, preferredRole: string | null) {
   const roles = (await activeRoles(tx, staffId)).map((r) => r.role);
   if (!roles.length) throw forbidden("No active role assignments.");
+  const holdsRequested =
+    !!preferredRole &&
+    (roles.includes(preferredRole as Role) || (preferredRole === "DELIGHT_OFFICER" && roles.includes("SMILE_ASSOCIATE")));
+  if (preferredRole && !holdsRequested) {
+    throw forbidden(
+      `You chose the ${ROLE_LABELS[preferredRole as Role] ?? preferredRole} workspace, but your account does not hold that role. Choose the staff option (or a workspace you are assigned) and try again.`,
+    );
+  }
   const activeRole = pickWorkspace(roles, preferredRole);
   const token = randomToken(32);
   const r = await tx.query<{ id: string }>(

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { NAIRA } from "@/server/money";
 import { actionQueue } from "@/server/domain/views";
-import { adminAssignTask, grantRole, revokeRole, eligibleForTask } from "@/server/domain/admin";
+import { adminAssignTask, grantRole, revokeRole, eligibleForTask, rerouteOptionsForTask } from "@/server/domain/admin";
 import { act, appRow, approveFirstReview, createSubmittedCase, ctxFor, driveToClosed, driveToOffer, openTaskOf } from "@/server/demo/scenario";
 import { key, resetDb, staffId } from "./helpers";
 
@@ -114,6 +114,18 @@ describe("business endorsement paths", () => {
     expect((await openTaskOf(n)).email).toBe("anm.lead.north@altbank.ng");
     expect((await openTaskOf(s)).email).toBe("anm.lead.south@altbank.ng");
   });
+  it("follows an ANM's current state when their role assignment moves, including an open endorsement", async () => {
+    const id = await createSubmittedCase({ initiator: "ANM_NORTH", amountKobo: NAIRA(1_000) });
+    expect((await openTaskOf(id)).email).toBe("anm.lead.north@altbank.ng");
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const anm = await staffId("anm.north@altbank.ng");
+    await revokeRole(admin, { staffId: anm, role: "ANM" });
+    await grantRole(admin, { staffId: anm, role: "ANM", region: "LAGOS" });
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("BUSINESS_ENDORSEMENT");
+    expect(t.email).toBe("anm.lead.south@altbank.ng");
+    expect((await appRow(id)).region).toBe("LAGOS");
+  });
   it("credit routing cannot start before endorsement", async () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: NAIRA(1_000) });
     const app = await appRow(id);
@@ -142,6 +154,32 @@ describe("random assignment eligibility and separation of duties", () => {
       expect(pool.eligible_pool.map((p: { id: string }) => p.id)).not.toContain(await staffId("co1@altbank.ng"));
     }
     expect(seen.size).toBe(2); // both eligible roles were selected across runs (p(fail) ≈ 2^-11)
+  });
+
+  it("a reroute offers any credit officer or CX reviewer for a credit review, never the credit leads", async () => {
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const cx = await staffId("reports@altbank.ng");
+    await grantRole(admin, { staffId: cx, role: "CX_CREDIT_REVIEWER" });
+    const id = await createSubmittedCase({ initiator: "MERCHANT_OFFICER", amountKobo: 500_000_001 });
+    await act(id, "ENDORSE");
+    await act(id, "ENDORSE", { reason: "Merchant Officer Head review completed." });
+    await approveFirstReview(id);
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("SECOND_CREDIT_REVIEW");
+    const emails = (await rerouteOptionsForTask(t.id)).map((o) => o.email);
+    // The amount band's leads are not offered by a manual reroute.
+    expect(emails).not.toContain("lead1@altbank.ng");
+    expect(emails).not.toContain("lead2@altbank.ng");
+    // Cross-role officers and CX reviewers are; the first reviewer (CO2) stays excluded.
+    expect(emails).toEqual(expect.arrayContaining(["co1@altbank.ng", "co3@altbank.ng", "reports@altbank.ng"]));
+    expect(emails).not.toContain("co2@altbank.ng");
+    const co1 = await staffId("co1@altbank.ng");
+    await adminAssignTask(admin, t.id, co1, "Cross-role cover for the concurrence queue.");
+    const assigned = await openTaskOf(id);
+    expect(assigned.assignee_id).toBe(co1);
+    expect(assigned.assignee_role).toBe("CREDIT_OFFICER_1");
+    // A credit lead cannot be forced onto the stage through the admin form either.
+    await expect(adminAssignTask(admin, t.id, await staffId("lead1@altbank.ng"), "Lead cover")).rejects.toThrow(/not eligible/);
   });
 
   it("an unstaffed stage creates an unassigned task surfaced to Super Admin and cannot be skipped", async () => {

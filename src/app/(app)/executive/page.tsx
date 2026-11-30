@@ -4,7 +4,7 @@ import { db } from "@/server/db";
 import { executiveAccess, executiveOverview } from "@/server/executive";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { formatKobo } from "@/server/money";
-import { formatLagos } from "@/server/time";
+import { formatLagos, formatDuration } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
 
 export const metadata = { title: "God's Eye" };
@@ -43,6 +43,30 @@ export default async function Executive() {
           {metric("Repayments recorded", formatKobo(o.repayments.retailKobo), `Altphones historical: ${formatKobo(o.repayments.historicalKobo)}`)}
           {metric("Outstanding facilities", n(o.outstanding.facilities), `${formatKobo(o.outstanding.kobo)} · historical Altphones ${formatKobo(o.outstanding.historicalKobo)}`)}
         </div>
+      </section>
+
+      <section className="card" aria-labelledby="h-bn" style={{ marginTop: "var(--space-4)" }}>
+        <div className="card-head"><h2 id="h-bn">Bottlenecks by stage</h2><Csv dataset="bottlenecks" /></div>
+        <p className="small muted" style={{ marginTop: 0 }}>Open ARAF tasks ranked by average time in the stage, compared with the service targets set in Administration.</p>
+        {o.bottlenecks.length ? (
+          <div className="table-wrap">
+            <table className="data">
+              <thead><tr><th scope="col">Stage</th><th scope="col" className="num">Open</th><th scope="col" className="num">Average wait</th><th scope="col" className="num">Longest wait</th><th scope="col" className="num">Target</th><th scope="col" className="num">Over target</th></tr></thead>
+              <tbody>
+                {o.bottlenecks.map((b) => (
+                  <tr key={b.stage}>
+                    <td>{STAGE_LABELS[b.stage as Stage] ?? b.stage}</td>
+                    <td className="num">{n(b.n)}</td>
+                    <td>{formatDuration(b.avg_secs * 1000)}</td>
+                    <td>{formatDuration(b.max_secs * 1000)}</td>
+                    <td className="num">{b.target_hours === null ? "—" : `${b.target_hours} h`}</td>
+                    <td className="num">{b.target_hours === null ? "—" : n(b.overdue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="small muted">No open tasks.</p>}
       </section>
 
       <div className="grid-2" style={{ marginTop: "var(--space-4)" }}>

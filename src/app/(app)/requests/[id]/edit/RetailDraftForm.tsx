@@ -22,8 +22,8 @@ export interface RetailFormProps {
   lockVersion: number;
   savedAt: string;
   structure: string | null;
-  structures: { code: string; label: string; rate: string; insurance: string; convention: string }[];
-  limits: { maxAmountKobo: number | null; maxTenorMonths: number | null; minTenorMonths?: number | null; fromAnnual?: boolean; recognitionPercent?: string; ratePercent?: string | null; dsrMax: string | null; denominator: string | null; statementMonths: number | null; payslipMonths: number | null; equityApplies: boolean | null; equityMin: string | null; assetCriteria: string | null };
+  structures: { code: string; label: string; rate: string; ratePercent: string | null; insurance: string; convention: string; conventionCode: string | null }[];
+  limits: { maxAmountKobo: number | null; maxTenorMonths: number | null; minTenorMonths?: number | null; fromAnnual?: boolean; recognitionPercent?: string; ratePercent?: string | null; dsrMax: string | null; denominator: string | null; statementMonths: number | null; payslipMonths: number | null; equityApplies: boolean | null; equityMin: string | null; assetCriteria: string | null; capApplies?: boolean; capMaxPercent?: string | null };
   assetProduct: boolean;
   beneficiaryRequired: boolean;
   data: {
@@ -38,6 +38,8 @@ export interface RetailFormProps {
   maskedBvn: string | null;
   maskedTin: string | null;
   directors: { id: string; fullName: string; masked: string }[];
+  /** The customer's repayment account, captured at origination (used for the direct-debit mandate later). */
+  repayment: { bankName: string; accountNumber: string; accountName: string; branch: string; townCity: string } | null;
   vendors: { vendorId: string; vendorName: string; vendorEmail: string | null; accounts: { id: string; label: string; status: string; bank: string; number: string }[] }[];
   locations: { id: string; state: string; city: string; outletType: string; name: string; oss: string | null }[];
   rms: { id: string; label: string }[];
@@ -58,9 +60,10 @@ export interface RetailFormProps {
 
 const SECTIONS = [
   { id: "customer", label: "Customer", keys: ["customerName", "businessName", "companyName", "registrationNumber", "phone", "email", "businessAddress", "bvn", "tin", "directors", "applicantType"] },
+  { id: "repayment", label: "Repayment account", keys: ["repaymentBankName", "repaymentAccountNumber", "repaymentAccountName", "repaymentBranch", "repaymentTownCity"] },
   { id: "work", label: "Employment or business", keys: ["employerName", "statedMonthlySalaryKobo", "salaryHistory", "businessSector", "statedMonthlyTurnoverKobo"] },
   { id: "facility", label: "Facility", keys: ["requestedAmountKobo", "tenorMonths", "structure", "purpose", "assetDescription", "assetCostKobo", "deliveryAddress", "equityContributionKobo"] },
-  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "proposedMonthlyObligationKobo", "obligations"] },
+  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "proposedMonthlyObligationKobo", "turnoverForCapKobo", "obligations"] },
   { id: "beneficiary", label: "Vendor and beneficiary", keys: ["vendorId", "vendorAccountId"] },
   { id: "origination", label: "Origination", keys: ["outletLocationId", "originationLocationId", "assignedRmId", "consent_"] },
   { id: "documents", label: "Documents", keys: ["doc_", "photos"] },
@@ -117,6 +120,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const [obligations, setObligations] = useState(props.data.obligations);
   const [salary, setSalary] = useState(props.data.salaryHistory);
   const [consents, setConsents] = useState(props.data.consents);
+  const [rep, setRep] = useState({ bankName: props.repayment?.bankName ?? "", accountNumber: props.repayment?.accountNumber ?? "", accountName: props.repayment?.accountName ?? "", branch: props.repayment?.branch ?? "", townCity: props.repayment?.townCity ?? "" });
   const [directors, setDirectors] = useState(props.directors.length ? props.directors.map((d) => ({ id: d.id as string | null, fullName: d.fullName, bvn: "", masked: d.masked })) : [{ id: null as string | null, fullName: "", bvn: "", masked: "" }]);
   const [bvn, setBvn] = useState("");
   const [tin, setTin] = useState("");
@@ -139,7 +143,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const isRmChannel = !isDo;
   const locationRequired = props.initiatorRole === "RM";
 
-  const snapshot = JSON.stringify({ t, money, tenor, years, structure, obligations, salary, consents, directors: directors.map((d) => [d.fullName, d.bvn]), bvn, tin });
+  const snapshot = JSON.stringify({ t, money, tenor, years, structure, obligations, salary, consents, rep, directors: directors.map((d) => [d.fullName, d.bvn]), bvn, tin });
   const [baseline, setBaseline] = useState(snapshot);
   const dirty = snapshot !== baseline;
   useEffect(() => {
@@ -159,7 +163,7 @@ export function RetailDraftForm(props: RetailFormProps) {
       setTin("");
       const d = state.data as { savedAt?: string } | undefined;
       if (d?.savedAt) setSavedAt(d.savedAt);
-      setBaseline(JSON.stringify({ t, money, tenor, years, structure, obligations, salary, consents, directors: directors.map((x) => [x.fullName, ""]), bvn: "", tin: "" }));
+      setBaseline(JSON.stringify({ t, money, tenor, years, structure, obligations, salary, consents, rep, directors: directors.map((x) => [x.fullName, ""]), bvn: "", tin: "" }));
       router.refresh();
     }
     if (state.error) formRef.current?.querySelector<HTMLElement>(".alert-error")?.focus();
@@ -172,6 +176,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const fe = (k: string) => (state.fields ?? {})[k] ?? (attempted ? props.readiness.fieldErrors[k] : undefined);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setT({ ...t, [k]: e.target.value });
   const setM = (k: string) => (v: string) => setMoney({ ...money, [k]: v });
+  const setR = (k: keyof typeof rep) => (e: React.ChangeEvent<HTMLInputElement>) => setRep({ ...rep, [k]: e.target.value });
 
   // Dependent location dropdowns: State → Town/City → Outlet type → Outlet
   const selectedLoc = props.locations.find((l) => l.id === t.outletLocationId);
@@ -225,16 +230,19 @@ export function RetailDraftForm(props: RetailFormProps) {
     structure,
     tenor,
     yearsInOperation: years,
+    repayment: rep,
     expectedLockVersion: props.lockVersion,
   });
 
   const r = props.readiness;
+  const dsrCheck = r.preliminary?.checks.find((c) => c.rule.startsWith("DSR within"));
+  const dsrPass = dsrCheck?.pass;
   return (
     <div className="form-layout">
       <nav className="form-steps" aria-label="Application sections">
         <ol>
           {SECTIONS.filter((s) => s.id !== "origination" || isDo || isRmChannel || props.privacyConsents.length > 0).map((s) => {
-            const n = sectionErrors(errors, s.keys);
+            const n = s.id === "review" ? (r.ready ? 0 : Object.keys(errors).length + r.blockers.length) : sectionErrors(errors, s.keys);
             const done = s.id === "review" ? r.ready : n === 0;
             return (
               <li key={s.id}>
@@ -340,6 +348,39 @@ export function RetailDraftForm(props: RetailFormProps) {
               </div>
             </fieldset>
           )}
+        </section>
+
+        {/* ------------------------------------------------ repayment account */}
+        <section className="card" id="repayment" aria-labelledby="h-repayment">
+          <h2 id="h-repayment">Customer repayment account</h2>
+          <p className="small muted">
+            The customer&apos;s bank account for repayments. It is used to prepare the direct-debit mandate and Remita set-up. Enter the 10-digit account number now,
+            or add it before the offer is prepared.
+          </p>
+          <div className="grid-2">
+            <Field id="repaymentBankName" label="Customer's bank" error={fe("repaymentBankName")}>
+              <input id="repaymentBankName" value={rep.bankName} onChange={setR("bankName")} aria-invalid={!!fe("repaymentBankName")} autoComplete="off" />
+            </Field>
+            <Field id="repaymentAccountNumber" label="Account number" hint="10 digits" error={fe("repaymentAccountNumber")}>
+              <input
+                id="repaymentAccountNumber"
+                inputMode="numeric"
+                value={rep.accountNumber}
+                onChange={(e) => setRep({ ...rep, accountNumber: e.target.value.replace(/\D/g, "").slice(0, 10) })}
+                aria-invalid={!!fe("repaymentAccountNumber")}
+                autoComplete="off"
+              />
+            </Field>
+            <Field id="repaymentAccountName" label="Account name" error={fe("repaymentAccountName")}>
+              <input id="repaymentAccountName" value={rep.accountName} onChange={setR("accountName")} aria-invalid={!!fe("repaymentAccountName")} autoComplete="off" />
+            </Field>
+            <Field id="repaymentBranch" label="Branch (optional)">
+              <input id="repaymentBranch" value={rep.branch} onChange={setR("branch")} autoComplete="off" />
+            </Field>
+            <Field id="repaymentTownCity" label="Town / city (optional)">
+              <input id="repaymentTownCity" value={rep.townCity} onChange={setR("townCity")} autoComplete="off" />
+            </Field>
+          </div>
         </section>
 
         {/* ------------------------------------------------ employment / business */}
@@ -528,6 +569,17 @@ export function RetailDraftForm(props: RetailFormProps) {
             <Field id="incomeBasisNote" label="How the income basis was derived">
               <input id="incomeBasisNote" value={t.incomeBasisNote} onChange={set("incomeBasisNote")} placeholder="e.g. average of last 6 months' salary credits" />
             </Field>
+            {props.limits.capApplies && (
+              <Field
+                id="turnoverForCapKobo"
+                label="Turnover for principal cap"
+                hint={props.limits.capMaxPercent ? `The principal must be within ${props.limits.capMaxPercent}% of this turnover (separate from DSR).` : "The turnover the principal is measured against (separate from DSR)."}
+                required
+                error={fe("turnoverForCapKobo")}
+              >
+                <AmountInput id="turnoverForCapKobo" value={money.turnoverForCapKobo ?? ""} onChange={setM("turnoverForCapKobo")} invalid={!!fe("turnoverForCapKobo")} />
+              </Field>
+            )}
           </div>
           <LiveAffordability
             annualInflowKobo={amountToKobo(money.annualInflowKobo ?? "")}
@@ -539,15 +591,19 @@ export function RetailDraftForm(props: RetailFormProps) {
             requestedKobo={amountKobo}
             tenor={Number.parseInt(tenor, 10) || null}
             minTenor={props.limits.minTenorMonths ?? null}
-            ratePercent={props.limits.ratePercent ?? null}
+            ratePercent={st?.ratePercent ?? null}
+            rateConvention={st?.conventionCode ?? null}
             dsrMax={props.limits.dsrMax}
+            capApplies={!!props.limits.capApplies}
+            capMaxPercent={props.limits.capMaxPercent ?? null}
+            turnoverForCapKobo={amountToKobo(money.turnoverForCapKobo ?? "")}
           />
           {r.preliminary && (
-            <div className={`dsr-box ${r.preliminary.result === "PASS" ? "pass" : r.preliminary.result === "FAIL" ? "fail" : "blocked"}`} role="status">
+            <div className={`dsr-box ${r.preliminary.result === "BLOCKED" && dsrPass === undefined ? "blocked" : dsrPass ? "pass" : "fail"}`} role="status">
               <div className="dsr-figure">
                 <span className="small muted">Preliminary DSR (last saved)</span>
                 <strong className="tnum">{r.preliminary.dsr ? `${r.preliminary.dsr}%` : "—"}</strong>
-                <span className="small">threshold {r.preliminary.maxPercent ?? "not configured"}% · {r.preliminary.result}</span>
+                <span className="small">threshold {r.preliminary.maxPercent ?? "not configured"}% · DSR {dsrPass === undefined ? r.preliminary.result : dsrPass ? "PASS" : "FAIL"}</span>
               </div>
               <ul className="small">
                 {r.preliminary.formula.map((f) => (
@@ -723,6 +779,7 @@ export function RetailDraftForm(props: RetailFormProps) {
             <div><dt>Customer</dt><dd>{T === "LIMITED" ? t.companyName : t.customerName}{t.businessName ? ` trading as ${t.businessName}` : ""} · {t.phone || "no phone"} <a href="#customer">Edit</a></dd></div>
             <div><dt>Facility</dt><dd>{money.requestedAmountKobo ? `₦${groupAmount(money.requestedAmountKobo)}` : "amount missing"} over {tenor || "?"} months{st ? ` · ${st.label} ${st.rate}` : ""} <a href="#facility">Edit</a></dd></div>
             <div><dt>DSR</dt><dd>{r.preliminary?.dsr ? `${r.preliminary.dsr}% (threshold ${r.preliminary.maxPercent ?? "?"}%)` : "not calculated yet"} <a href="#affordability">Edit</a></dd></div>
+            <div><dt>Repayment account</dt><dd>{rep.accountNumber ? `${rep.bankName} · ${rep.accountNumber}` : "not entered (can be added before the offer is prepared)"} <a href="#repayment">Edit</a></dd></div>
             {props.beneficiaryRequired && <div><dt>Beneficiary</dt><dd>{account ? `${vendor?.vendorName} · ${account.bank} · ${account.number}` : "not selected"} <a href="#beneficiary">Edit</a></dd></div>}
             {isRmChannel && <div><dt>Location</dt><dd>{props.rmLocations.find((l) => l.id === t.originationLocationId)?.label ?? "not selected"} <a href="#origination">Edit</a></dd></div>}
             {isDo && <div><dt>Outlet / RM</dt><dd>{props.locations.find((l) => l.id === t.outletLocationId)?.name ?? "outlet not selected"} · {props.rms.find((x) => x.id === t.assignedRmId)?.label ?? "RM not assigned"} <a href="#origination">Edit</a></dd></div>}
@@ -769,17 +826,43 @@ function LiveAffordability(p: {
   tenor: number | null;
   minTenor: number | null;
   ratePercent: string | null;
+  rateConvention: string | null;
   dsrMax: string | null;
+  capApplies: boolean;
+  capMaxPercent: string | null;
+  turnoverForCapKobo: number | null;
 }) {
   const rec = Number(p.recognitionPercent) || 0;
   const monthlyInflow = p.fromAnnual ? (p.annualInflowKobo ? (p.annualInflowKobo * rec) / 100 / 12 : null) : p.incomeBasisKobo;
   const max = p.dsrMax !== null ? Number(p.dsrMax) : null;
   const allowed = monthlyInflow !== null && max !== null ? (monthlyInflow * max) / 100 : null;
-  const total = p.proposedKobo !== null ? p.existingKobo + p.proposedKobo : null;
+  const rate = p.ratePercent !== null ? Number(p.ratePercent) : null;
+  const termsConfigured = rate !== null && Number.isFinite(rate) && p.rateConvention !== null && p.requestedKobo !== null && p.tenor !== null && p.tenor > 0;
+  const computedMonthly = termsConfigured
+    ? (() => {
+        const profit =
+          p.rateConvention === "FLAT_PER_ANNUM"
+            ? p.requestedKobo! * (rate! / 100) * (p.tenor! / 12)
+            : p.rateConvention === "FLAT_PER_MONTH"
+              ? p.requestedKobo! * (rate! / 100) * p.tenor!
+              : p.requestedKobo! * (rate! / 100);
+        return (p.requestedKobo! + profit) / p.tenor!;
+      })()
+    : null;
+  const monthlyObligation = computedMonthly ?? p.proposedKobo;
+  const total = monthlyObligation !== null ? p.existingKobo + monthlyObligation : null;
   const dsr = total !== null && monthlyInflow ? (total / monthlyInflow) * 100 : null;
   const tenorShort = p.tenor !== null && p.minTenor !== null && p.tenor < p.minTenor;
-  const status: "INCOMPLETE" | "WITHIN" | "EXCEEDS" = dsr === null || max === null ? "INCOMPLETE" : dsr <= max && !tenorShort ? "WITHIN" : "EXCEEDS";
-  const label = { INCOMPLETE: "Incomplete assessment", WITHIN: "Within approved threshold", EXCEEDS: tenorShort && dsr !== null && max !== null && dsr <= max ? "Below the minimum repayment period" : "Exceeds approved threshold" }[status];
+  const capMax = p.capMaxPercent !== null ? Number(p.capMaxPercent) : null;
+  const capPercent = p.capApplies && p.turnoverForCapKobo && p.requestedKobo ? (p.requestedKobo / p.turnoverForCapKobo) * 100 : null;
+  const capIncomplete = p.capApplies && (capPercent === null || capMax === null);
+  const capExceeded = p.capApplies && capPercent !== null && capMax !== null && capPercent > capMax;
+  const status: "INCOMPLETE" | "WITHIN" | "EXCEEDS" = dsr === null || max === null || capIncomplete ? "INCOMPLETE" : dsr <= max && !tenorShort && !capExceeded ? "WITHIN" : "EXCEEDS";
+  const label = {
+    INCOMPLETE: capIncomplete ? "Enter the turnover for the principal cap" : "Incomplete assessment",
+    WITHIN: "Within approved thresholds",
+    EXCEEDS: capExceeded ? `Exceeds the principal-to-turnover cap${capMax !== null ? ` (${capMax}%)` : ""}` : tenorShort && dsr !== null && max !== null && dsr <= max ? "Below the minimum repayment period" : "Exceeds approved threshold",
+  }[status];
   const rows: [string, string][] = [
     ...(p.fromAnnual
       ? ([
@@ -792,8 +875,9 @@ function LiveAffordability(p: {
     ["Requested financing", formatNaira(p.requestedKobo)],
     ["Tenor", p.tenor ? `${p.tenor} months${p.minTenor ? ` (minimum ${p.minTenor})` : ""}` : "—"],
     ["Pricing", p.ratePercent ? `${p.ratePercent}%` : "Not configured"],
-    ["Proposed monthly repayment", formatNaira(p.proposedKobo)],
+    ["Proposed monthly repayment", monthlyObligation !== null ? `${formatNaira(Math.round(monthlyObligation))}${computedMonthly !== null ? " (from terms)" : " (estimate)"}` : "—"],
     ["Allowable monthly obligations", allowed !== null ? `${formatNaira(Math.round(allowed))} (${p.dsrMax}% of inflow)` : "—"],
+    ...(p.capApplies ? ([["Principal-to-turnover", capPercent !== null ? `${capPercent.toFixed(2)}%${capMax !== null ? ` (maximum ${capMax}%)` : ""}` : "Enter the turnover for the cap"]] as [string, string][]) : []),
   ];
   return (
     <div className={`dsr-box ${status === "WITHIN" ? "pass" : status === "EXCEEDS" ? "fail" : "blocked"}`} role="status" aria-live="polite">

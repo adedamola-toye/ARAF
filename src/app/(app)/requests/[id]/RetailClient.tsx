@@ -64,14 +64,14 @@ export function FinalAssessmentForm({
   defaults,
 }: {
   applicationId: string;
-  defaults: { incomeBasis: string; annualInflow?: string; fromAnnual?: boolean; recognitionPercent?: string; principal: string; tenor: string; statementFrom: string; statementTo: string; obligations: { lender: string; monthly: string }[]; denominatorLabel: string; capApplies: boolean };
+  defaults: { incomeBasis: string; annualInflow?: string; fromAnnual?: boolean; recognitionPercent?: string; principal: string; tenor: string; statementFrom: string; statementTo: string; obligations: { lender: string; monthly: string }[]; denominatorLabel: string; capApplies: boolean; turnoverForCap?: string };
 }) {
   const [income, setIncome] = useState(defaults.incomeBasis);
   const [annual, setAnnual] = useState(defaults.annualInflow ?? "");
   const [principal, setPrincipal] = useState(defaults.principal);
   const [obl, setObl] = useState(defaults.obligations.length ? defaults.obligations : [{ lender: "", monthly: "" }]);
   const [charges, setCharges] = useState<{ label: string; amount: string }[]>([]);
-  const [turnover, setTurnover] = useState("");
+  const [turnover, setTurnover] = useState(defaults.turnoverForCap ?? "");
   return (
     <ActionForm action={finalAssessmentAction}>
       <input type="hidden" name="applicationId" value={applicationId} />

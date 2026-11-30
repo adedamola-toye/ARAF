@@ -133,7 +133,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         lockVersion={app.lock_version}
         savedAt={formatLagos(app.updated_at)}
         structure={app.financing_structure}
-        structures={(rules?.structures ?? []).map((s) => ({ code: s.code, label: structureLabel(s.code, s.label), rate: s.ratePercent ? `${s.ratePercent}%` : "rate not configured", insurance: s.insuranceBearer ? INSURANCE_LABELS[s.insuranceBearer] : "Insurance treatment not configured", convention: s.rateConvention ? RATE_CONVENTION_LABELS[s.rateConvention] : "Rate convention not configured (final calculation blocked)" }))}
+        structures={(rules?.structures ?? []).map((s) => ({ code: s.code, label: structureLabel(s.code, s.label), rate: s.ratePercent ? `${s.ratePercent}%` : "rate not configured", ratePercent: s.ratePercent ?? null, insurance: s.insuranceBearer ? INSURANCE_LABELS[s.insuranceBearer] : "Insurance treatment not configured", convention: s.rateConvention ? RATE_CONVENTION_LABELS[s.rateConvention] : "Rate convention not configured (final calculation blocked)", conventionCode: s.rateConvention ?? null }))}
         limits={{
           maxAmountKobo: rules?.maxAmountKobo ?? null,
           maxTenorMonths: rules?.maxTenorMonths ?? null,
@@ -148,6 +148,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
           equityApplies: rules?.equityContribution.applies ?? null,
           equityMin: rules?.equityContribution.minPercent ?? null,
           assetCriteria: rules?.assetEligibility.criteria ?? null,
+          capApplies: !!rules?.principalTurnoverCap.applies,
+          capMaxPercent: rules?.principalTurnoverCap.maxPercent ?? null,
         }}
         assetProduct={!!readiness.config?.config.fulfilmentSteps.some((s) => s !== "POS_DEPLOYMENT")}
         beneficiaryRequired={!!readiness.config?.config.beneficiaryRequired}
@@ -197,6 +199,13 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         maskedBvn={version?.bvn_last4 ? maskWithLast4(version.bvn_last4) : null}
         maskedTin={version?.tin_last4 ? maskWithLast4(version.tin_last4, 10) : null}
         directors={(c.working ? (await db.query("SELECT id, full_name, bvn_last4 FROM application_directors WHERE version_id = $1 ORDER BY position", [c.working.id])).rows : c.directors).map((d: { id: string; full_name: string; bvn_last4: string }) => ({ id: d.id, fullName: d.full_name, masked: maskWithLast4(d.bvn_last4) }))}
+        repayment={(app.repayment_account as { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null) ? {
+          bankName: (app.repayment_account as { bankName?: string }).bankName ?? "",
+          accountNumber: (app.repayment_account as { accountNumber?: string }).accountNumber ?? "",
+          accountName: (app.repayment_account as { accountName?: string }).accountName ?? "",
+          branch: (app.repayment_account as { branch?: string }).branch ?? "",
+          townCity: (app.repayment_account as { townCity?: string }).townCity ?? "",
+        } : null}
         vendors={[...vendorMap.values()]}
         locations={locations.map((l) => ({ id: l.id, state: l.state, city: l.city, outletType: l.outlet_type, name: l.name, oss: l.oss_name ?? null }))}
         rmLocations={rmLocations.map((l) => ({ id: l.id, label: `${l.name} · ${OUTLET_TYPE_LABELS[l.outlet_type]} · ${l.city}, ${l.state}` }))}

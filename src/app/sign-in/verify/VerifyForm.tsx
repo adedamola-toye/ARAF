@@ -59,7 +59,7 @@ export function VerifyForm({ next, as, expiresAt, ttlMs }: { next: string; as: s
           {msg}
         </p>
         <p className="auth-feedback" style={{ marginTop: 0 }}>
-          Permissions come from your role assignments; the workspace choice only opens a view you already hold.
+          Permissions come from your role assignments; the workspace choice only opens a view you already hold. If your role is not listed, choose the staff option.
         </p>
       </form>
       <form action={resendAction} className="auth-form" style={{ marginTop: 4 }}>

@@ -24,7 +24,7 @@ import { caseLink, simpleEmail } from "../notify/templates";
 import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
-import { chooseAssignee, type AppRow } from "./assignment";
+import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -120,12 +120,22 @@ export async function createRetailDraft(ctx: Ctx, p: { initiatorRole: string; pr
   });
 }
 
+export interface RepaymentAccountInput {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  branch?: string;
+  townCity?: string;
+}
+
 export interface RetailDraftInput {
   data: Partial<RetailData>;
   structure?: string | null;
   bvn?: string | null;
   tin?: string | null;
   directors?: DirectorFormRow[];
+  /** Customer's repayment account (bank, account number and name) captured at origination. */
+  repaymentAccount?: RepaymentAccountInput | null;
   expectedLockVersion?: number | null;
 }
 
@@ -227,6 +237,23 @@ export async function saveRetailDraft(ctx: Ctx, appId: string, input: RetailDraf
         }
       });
     }
+    // Customer's repayment account (captured at origination; used for GSI and Remita later).
+    let repaymentAccount: { bankName: string; accountNumber: string; accountName: string; branch: string; townCity: string } | null = null;
+    if (input.repaymentAccount) {
+      const clean = {
+        bankName: (input.repaymentAccount.bankName ?? "").trim().slice(0, 120),
+        accountNumber: (input.repaymentAccount.accountNumber ?? "").trim(),
+        accountName: (input.repaymentAccount.accountName ?? "").trim().slice(0, 160),
+        branch: (input.repaymentAccount.branch ?? "").trim().slice(0, 120),
+        townCity: (input.repaymentAccount.townCity ?? "").trim().slice(0, 120),
+      };
+      if (clean.bankName || clean.accountNumber || clean.accountName || clean.branch || clean.townCity) {
+        if (!clean.bankName) errors.repaymentBankName = "Enter the customer's bank.";
+        if (!/^\d{10}$/.test(clean.accountNumber)) errors.repaymentAccountNumber = "Enter the 10-digit account number.";
+        if (clean.accountName.length < 3) errors.repaymentAccountName = "Enter the account name.";
+        repaymentAccount = clean;
+      }
+    }
     if (Object.keys(errors).length) throw invalid("Some fields are not valid.", errors);
     await tx.query(`UPDATE application_versions SET data=$2, bvn_enc=$3, bvn_last4=$4, tin_enc=$5, tin_last4=$6, requested_amount_kobo=$7 WHERE id=$1`, [
       v.id, JSON.stringify(data), bvnEnc, bvnL4, tinEnc, tinL4, data.requestedAmountKobo,
@@ -243,6 +270,13 @@ export async function saveRetailDraft(ctx: Ctx, appId: string, input: RetailDraf
       if (cfgRow) app.product_config_id = cfgRow.id;
     }
     await persistApp(tx, app, ctx.now);
+    if (repaymentAccount) {
+      const before = (app as AppRow & { repayment_account?: unknown }).repayment_account;
+      if (JSON.stringify(before ?? null) !== JSON.stringify(repaymentAccount)) {
+        await tx.query("UPDATE applications SET repayment_account = $2 WHERE id = $1", [app.id, JSON.stringify(repaymentAccount)]);
+        await audit(tx, ctx, { action: "REPAYMENT_ACCOUNT_RECORDED", applicationId: app.id, stage: app.stage, details: { bank: repaymentAccount.bankName, accountLast4: repaymentAccount.accountNumber.slice(-4), changed: !!before } });
+      }
+    }
     if (app.assigned_rm_id && app.assigned_rm_id !== previousRm) {
       const email = await staffEmail(tx, app.assigned_rm_id);
       if (email)
@@ -393,7 +427,9 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   if (!data.tenorMonths || data.tenorMonths < 1) e.tenorMonths = "Enter the tenor in months.";
   else if (rules?.maxTenorMonths != null && data.tenorMonths > rules.maxTenorMonths) e.tenorMonths = `The maximum tenor for this product is ${rules.maxTenorMonths} months.`;
   else if (rules?.minTenorMonths != null && data.tenorMonths < rules.minTenorMonths) e.tenorMonths = `The minimum repayment period for this product is ${rules.minTenorMonths} months.`;
-  if (!structure) e.structure = "Choose the financing structure.";
+  // Only ask the initiator to choose when at least one structure is configured; otherwise the missing
+  // configuration is already reported as a submission blocker (there is no control to choose).
+  if (!structure && (rules?.structures.length ?? 0) > 0) e.structure = "Choose the financing structure.";
   if (!data.purpose) e.purpose = "Describe the purpose of the financing.";
   const assetProduct = cfg?.config.fulfilmentSteps.some((s) => s !== "POS_DEPLOYMENT") ?? false;
   if (assetProduct) {
@@ -478,6 +514,8 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     preliminary = computeAffordability(snap, preliminaryInput(app.applicant_type, data, docs));
   }
   const dsrEx = exceptions.find((x: { type: string; status: string }) => x.type === "DSR" && x.status === "APPROVED") ?? null;
+  const capMissingTurnover = !!rules?.principalTurnoverCap.applies && !data.turnoverForCapKobo;
+  if (capMissingTurnover) e.turnoverForCapKobo = "Enter the turnover used for the principal cap.";
   if (preliminary) {
     if (preliminary.result === "BLOCKED") for (const b of preliminary.blockedReasons) if (!blockers.includes(b)) blockers.push(b);
     if (preliminary.result === "FAIL") {
@@ -486,7 +524,11 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
       if (onlyDsr && dsrEx) {
         /* authorised exception */
       } else {
-        for (const c of failing) blockers.push(`${c.rule}: ${c.detail.replace(/\.$/, "")}.${c.rule.startsWith("DSR within") ? (rules?.dsr.exceptionAllowed ? " An exception may be requested from the configured authority." : " No exception route is configured for this product.") : ""}`);
+        for (const c of failing) {
+          // The missing turnover is reported against the field itself; do not duplicate it as a blocker.
+          if (capMissingTurnover && c.rule === "Turnover for principal cap entered") continue;
+          blockers.push(`${c.rule}: ${c.detail.replace(/\.$/, "")}.${c.rule.startsWith("DSR within") ? (rules?.dsr.exceptionAllowed ? " An exception may be requested from the configured authority." : " No exception route is configured for this product.") : ""}`);
+        }
       }
     }
   }
@@ -646,14 +688,15 @@ async function businessStages(tx: Tx, app: AppRow, now: Date): Promise<Stage[]> 
  * (RETAIL KANO / RETAIL-KANO), so compare them with every non-alphanumeric character removed.
  */
 async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
-  if (!app.region) return null;
-  const teamKey = app.team ? app.team.toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
+  const scope = await currentInitiatorScope(tx, app);
+  if (!scope.region) return null;
+  const teamKey = scope.team ? scope.team.toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
   const r = await tx.query<{ staff_id: string }>(
     `SELECT ra.staff_id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
       WHERE ra.active AND s.status = 'ACTIVE' AND ra.role = 'TEAM_LEAD' AND ra.region = ANY($1::text[])
         AND ($2::text IS NULL OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = $2)
       ORDER BY s.full_name LIMIT 1`,
-    [regionScopeValues(app.region), teamKey],
+    [regionScopeValues(scope.region), teamKey],
   );
   return r.rows[0]?.staff_id ?? null;
 }
@@ -727,6 +770,8 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   await recordRequestLedger(tx, app, ctx.now);
   if ((app.initiator_role === "TEAM_LEAD" || app.initiator_role === "UNIT_HEAD") && cfg.config.approvalPolicy !== "RETAIL_CX_V1")
     throw gate("Team Leads and Unit Heads can submit only products on the CX approval policy, which routes their requests to independent reviewers.");
+  // Use the initiator's current state/team so a draft created before a role move is routed correctly.
+  await refreshInitiatorScope(tx, app);
   // The approval policy and the approval workflow version are pinned at first submission and kept for the life of the request.
   // Non-DBC RMs follow the confirmed route (RBE → CX → Credit Officer by amount → E-commerce Unit Head → Divisional
   // Head), so credit is routed by amount (the standard credit bands) whatever the product's business policy.
@@ -760,7 +805,10 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
   // A correction raised by the first credit reviewer returns to that same reviewer when the case reaches
   // credit again, even if the correction restarts an earlier stage. Never silently hand it to a different one.
-  const returningFirstReviewer = corr.from_stage === "FIRST_CREDIT_REVIEW" ? corr.from_assignee_id : null;
+  const returningFirstReviewer = corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION" ? corr.from_assignee_id : null;
+  // Follow the initiator's current state/team: a move during the correction must not send the case back to
+  // the reviewer who held it in the previous state.
+  await refreshInitiatorScope(tx, app);
   const prevData = retailDataSchema.parse((await tx.query("SELECT data FROM application_versions WHERE id = $1", [app.current_version_id])).rows[0]?.data ?? {});
   const { material, cfg, rules, data } = await finaliseRetailVersion(tx, ctx, app);
   await recordDecision(tx, ctx, app, task, "RESUBMIT", null);
@@ -783,10 +831,17 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
   // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
-  // does not exclude them from their own correction.
-  if (corr.from_stage === "FIRST_CREDIT_REVIEW" && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
-  const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: true });
-  if (corr.from_stage === "FIRST_CREDIT_REVIEW" && chosen.staffId) app.first_reviewer_id = chosen.staffId;
+  // does not exclude them from their own correction (a first-review or credit-correction return).
+  if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
+  // The CX reviewer who raised the correction must be exempt from separation-of-duties for their own case.
+  if (corr.from_stage === "CX_CREDIT_REVIEW" && corr.from_assignee_id) await setCxReviewer(tx, app, corr.from_assignee_id);
+  // Credit reviews return to the same reviewer strictly (four-eyes). Business reviews return to the same
+  // reviewer when they are still in scope, but fall back to the current scope's reviewer rather than leaving
+  // the case unassigned when the initiator's state/team has moved.
+  const creditReturn = ["FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "CREDIT_CORRECTION", "CX_CREDIT_REVIEW"].includes(corr.from_stage);
+  const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: creditReturn });
+  if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
+  if (corr.from_stage === "CX_CREDIT_REVIEW" && chosen.staffId) await setCxReviewer(tx, app, chosen.staffId);
   await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
   return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
 }

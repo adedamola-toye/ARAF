@@ -72,9 +72,10 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
          EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role IN ('HEAD_OF_RETAIL_SALES','HEAD_OF_UNIT'))) AS leadership,
          EXISTS (SELECT 1 FROM policy_exceptions pe WHERE pe.application_id = $2 AND pe.approver_role IN (SELECT role FROM mine)) AS exception,
          EXISTS (SELECT 1 FROM facilities f WHERE f.application_id = $2 AND EXISTS (SELECT 1 FROM mine WHERE role = 'COLLECTIONS_OFFICER')) AS collections,
-         EXISTS (SELECT 1 FROM a
-                  WHERE EXISTS (SELECT 1 FROM mine WHERE role IN ('CREDIT_LEAD_1','CREDIT_LEAD_2','MERCHANT_OFFICER_HEAD','CX_GROUP_HEAD'))
-                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight`,
+         EXISTS (SELECT 1 FROM applications cxapp
+                  WHERE cxapp.id = $2
+                    AND EXISTS (SELECT 1 FROM mine WHERE role IN ('CREDIT_LEAD_1','CREDIT_LEAD_2','MERCHANT_OFFICER_HEAD','CX_GROUP_HEAD'))
+                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = cxapp.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight`,
       [staffId, appId],
     )
   ).rows[0];
