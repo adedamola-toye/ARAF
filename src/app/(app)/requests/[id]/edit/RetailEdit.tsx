@@ -148,6 +148,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
           equityApplies: rules?.equityContribution.applies ?? null,
           equityMin: rules?.equityContribution.minPercent ?? null,
           assetCriteria: rules?.assetEligibility.criteria ?? null,
+          capApplies: !!rules?.principalTurnoverCap.applies,
+          capMaxPercent: rules?.principalTurnoverCap.maxPercent ?? null,
         }}
         assetProduct={!!readiness.config?.config.fulfilmentSteps.some((s) => s !== "POS_DEPLOYMENT")}
         beneficiaryRequired={!!readiness.config?.config.beneficiaryRequired}

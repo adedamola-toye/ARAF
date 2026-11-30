@@ -516,6 +516,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
                 obligations: (inputs?.existingObligations ?? b.data.existingObligations).map((o) => ({ lender: o.lender, monthly: k2s(o.monthlyRepaymentKobo) })),
                 denominatorLabel: rules?.dsr.denominator ? DSR_DENOMINATOR_LABELS[rules.dsr.denominator].toLowerCase() : "income basis",
                 capApplies: !!rules?.principalTurnoverCap.applies,
+                turnoverForCap: k2s(inputs?.turnoverForCapKobo),
               }}
             />
           </div>

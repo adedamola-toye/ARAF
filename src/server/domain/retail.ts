@@ -514,6 +514,8 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     preliminary = computeAffordability(snap, preliminaryInput(app.applicant_type, data, docs));
   }
   const dsrEx = exceptions.find((x: { type: string; status: string }) => x.type === "DSR" && x.status === "APPROVED") ?? null;
+  const capMissingTurnover = !!rules?.principalTurnoverCap.applies && !data.turnoverForCapKobo;
+  if (capMissingTurnover) e.turnoverForCapKobo = "Enter the turnover used for the principal cap.";
   if (preliminary) {
     if (preliminary.result === "BLOCKED") for (const b of preliminary.blockedReasons) if (!blockers.includes(b)) blockers.push(b);
     if (preliminary.result === "FAIL") {
@@ -522,7 +524,11 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
       if (onlyDsr && dsrEx) {
         /* authorised exception */
       } else {
-        for (const c of failing) blockers.push(`${c.rule}: ${c.detail.replace(/\.$/, "")}.${c.rule.startsWith("DSR within") ? (rules?.dsr.exceptionAllowed ? " An exception may be requested from the configured authority." : " No exception route is configured for this product.") : ""}`);
+        for (const c of failing) {
+          // The missing turnover is reported against the field itself; do not duplicate it as a blocker.
+          if (capMissingTurnover && c.rule === "Turnover for principal cap entered") continue;
+          blockers.push(`${c.rule}: ${c.detail.replace(/\.$/, "")}.${c.rule.startsWith("DSR within") ? (rules?.dsr.exceptionAllowed ? " An exception may be requested from the configured authority." : " No exception route is configured for this product.") : ""}`);
+        }
       }
     }
   }

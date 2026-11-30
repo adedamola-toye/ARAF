@@ -23,7 +23,7 @@ export interface RetailFormProps {
   savedAt: string;
   structure: string | null;
   structures: { code: string; label: string; rate: string; insurance: string; convention: string }[];
-  limits: { maxAmountKobo: number | null; maxTenorMonths: number | null; minTenorMonths?: number | null; fromAnnual?: boolean; recognitionPercent?: string; ratePercent?: string | null; dsrMax: string | null; denominator: string | null; statementMonths: number | null; payslipMonths: number | null; equityApplies: boolean | null; equityMin: string | null; assetCriteria: string | null };
+  limits: { maxAmountKobo: number | null; maxTenorMonths: number | null; minTenorMonths?: number | null; fromAnnual?: boolean; recognitionPercent?: string; ratePercent?: string | null; dsrMax: string | null; denominator: string | null; statementMonths: number | null; payslipMonths: number | null; equityApplies: boolean | null; equityMin: string | null; assetCriteria: string | null; capApplies?: boolean; capMaxPercent?: string | null };
   assetProduct: boolean;
   beneficiaryRequired: boolean;
   data: {
@@ -63,7 +63,7 @@ const SECTIONS = [
   { id: "repayment", label: "Repayment account", keys: ["repaymentBankName", "repaymentAccountNumber", "repaymentAccountName", "repaymentBranch", "repaymentTownCity"] },
   { id: "work", label: "Employment or business", keys: ["employerName", "statedMonthlySalaryKobo", "salaryHistory", "businessSector", "statedMonthlyTurnoverKobo"] },
   { id: "facility", label: "Facility", keys: ["requestedAmountKobo", "tenorMonths", "structure", "purpose", "assetDescription", "assetCostKobo", "deliveryAddress", "equityContributionKobo"] },
-  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "proposedMonthlyObligationKobo", "obligations"] },
+  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "proposedMonthlyObligationKobo", "turnoverForCapKobo", "obligations"] },
   { id: "beneficiary", label: "Vendor and beneficiary", keys: ["vendorId", "vendorAccountId"] },
   { id: "origination", label: "Origination", keys: ["outletLocationId", "originationLocationId", "assignedRmId", "consent_"] },
   { id: "documents", label: "Documents", keys: ["doc_", "photos"] },
@@ -567,6 +567,17 @@ export function RetailDraftForm(props: RetailFormProps) {
             <Field id="incomeBasisNote" label="How the income basis was derived">
               <input id="incomeBasisNote" value={t.incomeBasisNote} onChange={set("incomeBasisNote")} placeholder="e.g. average of last 6 months' salary credits" />
             </Field>
+            {props.limits.capApplies && (
+              <Field
+                id="turnoverForCapKobo"
+                label="Turnover for principal cap"
+                hint={props.limits.capMaxPercent ? `The principal must be within ${props.limits.capMaxPercent}% of this turnover (separate from DSR).` : "The turnover the principal is measured against (separate from DSR)."}
+                required
+                error={fe("turnoverForCapKobo")}
+              >
+                <AmountInput id="turnoverForCapKobo" value={money.turnoverForCapKobo ?? ""} onChange={setM("turnoverForCapKobo")} invalid={!!fe("turnoverForCapKobo")} />
+              </Field>
+            )}
           </div>
           <LiveAffordability
             annualInflowKobo={amountToKobo(money.annualInflowKobo ?? "")}
