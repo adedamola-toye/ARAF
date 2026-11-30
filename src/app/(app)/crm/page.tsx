@@ -13,8 +13,17 @@ export default async function CrmHome() {
   const p = await crmPrincipal(db, session.staffId);
   const counts = await crmNavCounts(db, p);
   const mine = await listTickets(db, { kind: "CREATOR", staffId: session.staffId }, {}, new Date(), 8);
-  const myOpen = mine.filter((t) => OPEN_STATUSES.includes(t.status)).length;
-  const awaitingMe = mine.filter((t) => t.status === "RESOLVED" || t.status === "PENDING_INFO").length;
+  // Count the user's whole book, not just the eight preview rows.
+  const myCounts = (
+    await db.query<{ open: number; action: number }>(
+      `SELECT count(*) FILTER (WHERE status = ANY($2))::int AS open,
+              count(*) FILTER (WHERE status IN ('RESOLVED','PENDING_INFO'))::int AS action
+         FROM crm_tickets WHERE creator_id = $1`,
+      [session.staffId, OPEN_STATUSES],
+    )
+  ).rows[0];
+  const myOpen = myCounts?.open ?? 0;
+  const awaitingMe = myCounts?.action ?? 0;
   return (
     <>
       <PageHeader
@@ -32,7 +41,7 @@ export default async function CrmHome() {
         <Metric k="Waiting for my reply" v={awaitingMe} note="Information requested or resolution to confirm" />
         {p.officerTeams.length > 0 && <Metric k="Assigned to me" v={<Link href="/crm/work">{counts.assigned}</Link>} />}
         {p.leadTeams.length > 0 && <Metric k="Unassigned in my teams" v={<Link href="/crm/team?view=unassigned">{counts.unassigned}</Link>} />}
-        {isOversight(p) && <Metric k="Escalated (all teams)" v={<Link href="/crm/all?escalated=1">{counts.escalated}</Link>} />}
+        {isOversight(p) && <Metric k="Escalated (all teams)" v={<Link href="/crm/escalations">{counts.escalated}</Link>} />}
       </div>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
         <h2 style={{ fontSize: 17 }}>My recent complaints</h2>

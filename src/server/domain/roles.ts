@@ -26,6 +26,7 @@ export const ROLES = [
   "TEAM_LEAD",
   "HEAD_OF_RETAIL_SALES",
   "HEAD_OF_UNIT",
+  "HEAD_OF_CORPORATE_BANKING",
   "PRODUCT_CONFIG_APPROVER",
   "VENDOR_MANAGER",
   "COLLECTIONS_OFFICER",
@@ -38,6 +39,8 @@ export const ROLES = [
   "ALTPHONES_PRODUCT_MANAGER",
   // Retail approval policy RETAIL_CX_V1
   "CX_CREDIT_REVIEWER",
+  // Retail CX oversight: sees the CX credit reviewers' activity; never approves or edits a request
+  "CX_GROUP_HEAD",
   // Read-only institution-wide reporting (never approves or edits)
   "EXECUTIVE_VIEW",
   // Confirms supplier / vehicle invoices with the issuer after final approval (one queue, all products)
@@ -46,6 +49,8 @@ export const ROLES = [
   "CX_HEAD",
   // CRM only: lets staff who have no other ARAF role sign in to work complaints (no financing or admin rights)
   "CRM_AGENT",
+  // Staff Salary Advance: maintains the confidential salary register and records confirmed repayments
+  "SALARY_REGISTER_ADMIN",
 ] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -89,6 +94,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   TEAM_LEAD: "Team Lead",
   HEAD_OF_RETAIL_SALES: "Head of Retail Sales",
   HEAD_OF_UNIT: "Head of Unit (business approval)",
+  HEAD_OF_CORPORATE_BANKING: "Head of Corporate Banking",
   PRODUCT_CONFIG_APPROVER: "Product configuration approver",
   VENDOR_MANAGER: "Vendor register officer",
   COLLECTIONS_OFFICER: "Collections and servicing officer",
@@ -98,10 +104,12 @@ export const ROLE_LABELS: Record<Role, string> = {
   BUSINESS_PERFORMANCE_MANAGER: "Business Performance Manager (Altphones)",
   ALTPHONES_PRODUCT_MANAGER: "Altphones Product Manager",
   CX_CREDIT_REVIEWER: "CX Credit Reviewer (retail)",
+  CX_GROUP_HEAD: "Group Head, Customer Experience (retail CX oversight)",
   EXECUTIVE_VIEW: "Executive View (God's Eye, read-only)",
   INVOICE_CONFIRMATION_OFFICER: "Invoice Confirmation Officer",
   CX_HEAD: "CX Head (complaints oversight)",
   CRM_AGENT: "CRM team member (complaints only)",
+  SALARY_REGISTER_ADMIN: "Salary Register Administrator",
 };
 
 /** The Delight Officer / Smile Associate channel originates Altphones only. */
@@ -189,13 +197,26 @@ export function expandRegions(regions: readonly string[]): string[] {
   return [...new Set(regions.flatMap((r) => (r === "NORTH" || r === "SOUTH" ? [r, ...statesForZone(r)] : [r])))];
 }
 
+/**
+ * Every region value that may match a request in `region`: a state also matches a role scoped to its zone
+ * (a legacy record can hold SOUTH/NORTH while the request holds LAGOS, or the reverse), and a zone matches
+ * all its states.
+ */
+export function regionScopeValues(region: string): string[] {
+  const r = region.trim().toUpperCase();
+  const out = new Set<string>(expandRegions([r]));
+  const zone = zoneForRegion(r);
+  if (zone) out.add(zone);
+  return [...out];
+}
+
 /** Accepts the state list plus legacy NORTH/SOUTH values already stored in older records. */
 export function isRegion(v: unknown): v is string {
   return typeof v === "string" && ((REGIONS as readonly string[]).includes(v) || v === "NORTH" || v === "SOUTH");
 }
 
 /** Roles that require a region scope on assignment. */
-export const REGION_REQUIRED_ROLES: readonly Role[] = ["ANM"];
+export const REGION_REQUIRED_ROLES: readonly Role[] = ["ANM", "TEAM_LEAD"];
 
 export function isRole(v: unknown): v is Role {
   return typeof v === "string" && (ROLES as readonly string[]).includes(v);

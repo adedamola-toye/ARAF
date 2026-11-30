@@ -37,6 +37,7 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
     return (
       <>
         <PageHeader eyebrow="Work" title="New Financing Request" intro="Who is the customer? This decides which products and documents apply." />
+        <div className="new-grid">
         <form method="get" className="customer-step" data-tour="new-request">
           <fieldset>
             <legend className="step-title">
@@ -61,6 +62,17 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
             </button>
           </div>
         </form>
+        <aside className="card have-ready" aria-labelledby="h-ready">
+          <h2 id="h-ready">Have these ready</h2>
+          <ul>
+            <li>Your DAO Code and Branch Code</li>
+            <li>The customer&apos;s name, phone number and BVN</li>
+            <li>The amount and tenor the customer wants</li>
+            <li>The customer&apos;s documents for the product you choose</li>
+          </ul>
+          <p className="small muted">The exact documents depend on the product. ARAF lists them on the request and checks nothing is missing before you submit. You can save a draft at any point.</p>
+        </aside>
+        </div>
       </>
     );
   }

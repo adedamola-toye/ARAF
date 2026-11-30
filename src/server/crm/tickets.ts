@@ -412,7 +412,9 @@ export async function assignTicket(ctx: Ctx, id: string, officerId: string, reas
   return withTx(async (tx) => {
     const p = await principalFor(tx, ctx);
     const t = await lockTicket(tx, id, lockVersion);
-    if (!canManage(p, t)) throw forbidden("Only the Team Lead of this ticket's team, the CX Head or a Super Admin can assign it.");
+    // Team Lead / CX Head assign and reassign; the assigned officer may hand the ticket to a colleague in the same team.
+    const handOn = !canManage(p, t) && t.assignee_id === p.staffId;
+    if (!canManage(p, t) && !handOn) throw forbidden("Only the Team Lead of this ticket's team, the CX Head, a Super Admin or the assigned officer can reassign it.");
     if (CLOSED_OR_RESOLVED.includes(t.status)) throw conflict(`This ticket is ${STATUS_LABELS[t.status].toLowerCase()}.`);
     if (!uuidRe.test(officerId) || !(await activeMember(tx, t.team_id, officerId))) throw invalid("Choose an active member of this team.", { officerId: "Not a member of this team." });
     if (officerId === t.creator_id) throw invalid("A complaint cannot be assigned to the person who raised it.", { officerId: "Choose someone else." });
@@ -428,6 +430,36 @@ export async function assignTicket(ctx: Ctx, id: string, officerId: string, reas
     if (why) await event(tx, t.id, ctx.now, p.staffId, "ASSIGNMENT_NOTE", "INTERNAL", why, {});
     await crmAudit(tx, ctx, isReassign ? "CRM_TICKET_REASSIGNED" : "CRM_TICKET_ASSIGNED", t, { reason: why, from: t.assignee_id, to: officerId });
     if (officer) await tell(tx, ctx.now, [officer], { kind: "CRM_TICKET_ASSIGNED", title: `Complaint ${t.ref} assigned to you`, body: `${PRIORITY_LABELS[t.priority]} priority · ${t.category_name} — ${t.subcategory_name}: “${t.subject}”.`, ticketId: t.id, dedupe: `crm-assigned:${t.id}:${ctx.now.getTime()}`, email: true });
+  });
+}
+
+/**
+ * CX Head / Super Admin reroute: move the ticket straight to an officer in any team (no separate transfer step).
+ * The previous segment is closed so handling time stays with the team that spent it.
+ */
+export async function rerouteTicket(ctx: Ctx, id: string, teamId: string, officerId: string, reason: string, lockVersion?: number | null) {
+  const why = reasonOk(reason);
+  return withTx(async (tx) => {
+    const p = await principalFor(tx, ctx);
+    if (!isOversight(p)) throw forbidden("Only the CX Head or a Super Admin can reroute a ticket to another team.");
+    const t = await lockTicket(tx, id, lockVersion);
+    if (CLOSED_OR_RESOLVED.includes(t.status)) throw conflict(`This ticket is ${STATUS_LABELS[t.status].toLowerCase()}.`);
+    if (!uuidRe.test(teamId) || !uuidRe.test(officerId)) throw invalid("Choose a team and an officer.", { target: "Choose an officer." });
+    const team = (await tx.query<{ id: string; name: string }>("SELECT id, name FROM crm_teams WHERE id = $1 AND active", [teamId])).rows[0];
+    if (!team) throw invalid("Choose an active team.", { target: "Not available." });
+    if (!(await activeMember(tx, team.id, officerId))) throw invalid("Choose an active member of that team.", { target: "Not a member of that team." });
+    if (officerId === t.creator_id) throw invalid("A complaint cannot be assigned to the person who raised it.", { target: "Choose someone else." });
+    if (officerId === t.assignee_id && team.id === t.team_id) throw conflict("The ticket is already with this officer in this team.");
+    const isReassign = !!t.assignee_id;
+    await endSegment(tx, t.id, ctx.now, isReassign ? "REASSIGNED" : "ASSIGNED");
+    await openSegment(tx, { ticketId: t.id, teamId: team.id, officerId, now: ctx.now, by: p.staffId, reason: why });
+    const nextStatus: TicketStatus = t.status === "PENDING_INFO" ? "PENDING_INFO" : "ASSIGNED";
+    await touch(tx, t.id, ctx.now, `team_id = $3, assignee_id = $4, status = $5, first_assigned_at = coalesce(first_assigned_at, $2)${isReassign ? ", reassign_count = reassign_count + 1" : ""}`, [team.id, officerId, nextStatus]);
+    const officer = await staffById(tx, officerId);
+    await event(tx, t.id, ctx.now, p.staffId, "REROUTED", "PUBLIC", `Rerouted to ${officer?.full_name ?? "an officer"} in ${team.name}.`, { fromTeam: t.team_id, toTeam: team.id, officerId, from: t.assignee_id });
+    await event(tx, t.id, ctx.now, p.staffId, "TRANSFER_REASON", "INTERNAL", why, { override: true });
+    await crmAudit(tx, ctx, "CRM_TICKET_REROUTED", t, { reason: why, from: t.team_id, to: team.id, details: { officerId } });
+    if (officer) await tell(tx, ctx.now, [officer], { kind: "CRM_TICKET_ASSIGNED", title: `Complaint ${t.ref} assigned to you`, body: `${PRIORITY_LABELS[t.priority]} priority · ${t.category_name} — ${t.subcategory_name}: “${t.subject}”.`, ticketId: t.id, dedupe: `crm-rerouted:${t.id}:${ctx.now.getTime()}`, email: true });
   });
 }
 
@@ -608,8 +640,10 @@ export async function reopenTicket(ctx: Ctx, id: string, reason: string) {
     if (t.creator_id !== p.staffId && !isOversight(p)) throw forbidden("Only the person who raised the complaint, the CX Head or a Super Admin can reopen it.");
     if (!["RESOLVED", "CLOSED"].includes(t.status)) throw conflict("Only a resolved or closed ticket can be reopened.");
     const officerBack = t.assignee_id && (await activeMember(tx, t.team_id, t.assignee_id)) ? t.assignee_id : null;
+    // A ticket closed while waiting for information must not stay paused after it is reopened.
+    if (t.paused_at) await resumeClock(tx, t, ctx.now, await crmSettings(tx));
     await openSegment(tx, { ticketId: t.id, teamId: t.team_id, officerId: officerBack, now: ctx.now, by: p.staffId, reason: `Reopened: ${why}` });
-    await touch(tx, t.id, ctx.now, "status = $3, assignee_id = $4, reopen_count = reopen_count + 1, resolved_at = NULL, closed_at = NULL, closed_by = NULL, closed_how = NULL", [officerBack ? "REOPENED" : "UNASSIGNED", officerBack]);
+    await touch(tx, t.id, ctx.now, "status = $3, assignee_id = $4, reopen_count = reopen_count + 1, resolved_at = NULL, resolved_by = NULL, resolution_summary = NULL, closed_at = NULL, closed_by = NULL, closed_how = NULL", [officerBack ? "REOPENED" : "UNASSIGNED", officerBack]);
     await event(tx, t.id, ctx.now, p.staffId, "REOPENED", "PUBLIC", why);
     await crmAudit(tx, ctx, "CRM_TICKET_REOPENED", t, { reason: why });
     const to = officerBack ? [(await staffById(tx, officerBack))!] : await queueManagers(tx, t.team_id);
@@ -631,6 +665,8 @@ export async function cxCloseTicket(ctx: Ctx, id: string, reason: string) {
     await event(tx, t.id, ctx.now, p.staffId, "CLOSED", "PUBLIC", `Closed by the ${by}.`, {});
     await event(tx, t.id, ctx.now, p.staffId, "CLOSE_REASON", "INTERNAL", why);
     await crmAudit(tx, ctx, "CRM_TICKET_CLOSED", t, { reason: why, details: { how: "OVERSIGHT", by } });
+    const people = [await staffById(tx, t.creator_id), await staffById(tx, t.assignee_id)].filter((r): r is Recipient => !!r);
+    await tell(tx, ctx.now, people, { kind: "CRM_CLOSED", title: `${t.ref} was closed`, body: `Closed by the ${by}. Reason: ${why}. You can ask for it to be reopened if the issue persists.`, ticketId: t.id, dedupe: `crm-cxclosed:${t.id}:${ctx.now.getTime()}`, email: true });
   });
 }
 

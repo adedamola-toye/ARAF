@@ -114,6 +114,18 @@ describe("business endorsement paths", () => {
     expect((await openTaskOf(n)).email).toBe("anm.lead.north@altbank.ng");
     expect((await openTaskOf(s)).email).toBe("anm.lead.south@altbank.ng");
   });
+  it("follows an ANM's current state when their role assignment moves, including an open endorsement", async () => {
+    const id = await createSubmittedCase({ initiator: "ANM_NORTH", amountKobo: NAIRA(1_000) });
+    expect((await openTaskOf(id)).email).toBe("anm.lead.north@altbank.ng");
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const anm = await staffId("anm.north@altbank.ng");
+    await revokeRole(admin, { staffId: anm, role: "ANM" });
+    await grantRole(admin, { staffId: anm, role: "ANM", region: "LAGOS" });
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("BUSINESS_ENDORSEMENT");
+    expect(t.email).toBe("anm.lead.south@altbank.ng");
+    expect((await appRow(id)).region).toBe("LAGOS");
+  });
   it("credit routing cannot start before endorsement", async () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: NAIRA(1_000) });
     const app = await appRow(id);
@@ -179,6 +191,8 @@ describe("random assignment eligibility and separation of duties", () => {
     await expect(adminAssignTask(admin, t.id, await staffId("co1@altbank.ng"), "cover")).rejects.toThrow(/not eligible/);
     await adminAssignTask(admin, t.id, await staffId("lead2@altbank.ng"), "Covering Unit Head");
     expect((await openTaskOf(id)).email).toBe("lead2@altbank.ng");
+    // A credit Unit Head review does not overwrite the business Head of Unit on the application.
+    expect((await appRow(id)).hou_id).toBeNull();
     await act(id, "APPROVE");
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
   });

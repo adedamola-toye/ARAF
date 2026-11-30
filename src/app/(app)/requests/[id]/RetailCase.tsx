@@ -14,7 +14,7 @@ import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
 import { db } from "@/server/db";
 import type { getCase } from "@/server/domain/views";
 import { CATEGORY_LABEL } from "@/server/domain/documents";
-import { STAGE_LABELS, stageLabel, type Stage } from "@/server/domain/stages";
+import { ACTION_LABELS, STAGE_LABELS, stageLabel, type Stage, type TaskAction } from "@/server/domain/stages";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, structureRules, PROFILE_LABELS, STRUCTURE_LABELS, INSURANCE_LABELS, DSR_DENOMINATOR_LABELS, ANNUAL_DENOMINATORS, FULFILMENT_LABELS, roleLabel, type CustomerProfile, type StructureCode, type FulfilmentKind } from "@/server/domain/products";
 import { retailDataSchema } from "@/server/domain/retail-data";
@@ -29,6 +29,11 @@ import { formatKobo, koboToNairaString } from "@/server/money";
 import { formatLagos, lagosDate, addDaysToDateString } from "@/server/time";
 import { maskWithLast4 } from "@/server/mask";
 import { UploadPanel } from "@/components/UploadPanel";
+import { currentAnalysis } from "@/server/domain/statement-analysis";
+import { savedIntelligence } from "@/server/domain/financial-intelligence";
+import { savedRecommendation } from "@/server/domain/credit-recommendation";
+import { verifiedDefaults } from "./FinancialIntelligence";
+import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 import { ContractSubmit, BookFacilityForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ReasonForm, ServicingForms } from "./RetailClient";
 
@@ -61,6 +66,7 @@ async function KycReview({ c, b }: { c: Case; b: Awaited<ReturnType<typeof retai
         <div><dt>Business address</dt><dd>{data.businessAddress || "—"}</dd></div>
         <div><dt>Sector</dt><dd>{data.businessSector || "—"}</dd></div>
         <div><dt>Vendor / supplier</dt><dd>{vendor ?? "—"}</dd></div>
+        <div><dt>DAO code</dt><dd>{data.daoCode || "—"}</dd></div>
         <div><dt>Relationship Manager</dt><dd>{rm} · {formatKobo(Number(app.requested_amount_kobo ?? 0))}{data.tenorMonths ? ` over ${data.tenorMonths} months` : ""}{data.purpose ? ` · ${data.purpose}` : ""}</dd></div>
         <div><dt>Supporting documents</dt><dd>{docs.length} on file (see Documents)</dd></div>
       </dl>
@@ -137,6 +143,41 @@ function AssessmentSummary({ out, title, meta }: { out: AffordabilityOutput; tit
   );
 }
 
+/** The CX Credit Reviewer's recorded recommendation/decision comments, shown on the request for everyone with access. */
+export function CxReviewComments({ c }: { c: Case }) {
+  const comments = c.decisions.filter(
+    (d: { stage: string; actor_role?: string | null; action: string; reason: string | null; invalidated_at: Date | null }) =>
+      (d.stage === "CX_CREDIT_REVIEW" || d.actor_role === "CX_CREDIT_REVIEWER") && !!d.reason?.trim() && !d.invalidated_at,
+  );
+  if (!comments.length) return null;
+  return (
+    <div className="card">
+      <h2>CX credit review comments</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Comments recorded by the CX Credit Reviewer when the request was reviewed.
+      </p>
+      <ul className="closing-list">
+        {comments.map((d: { id: string; action: string; reason: string; actor_name: string; created_at: Date }) => {
+          const positive = d.action === "RECOMMEND" || d.action === "APPROVE" || d.action === "ENDORSE";
+          const correction = ["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"].includes(d.action);
+          return (
+            <li key={d.id}>
+              <span className="closing-body">
+                <span>
+                  <strong>{d.actor_name}</strong>{" "}
+                  <span className={`badge ${positive ? "badge-green" : correction ? "badge-warn" : "badge-red"}`}>{ACTION_LABELS[d.action as TaskAction] ?? d.action}</span>{" "}
+                  <span className="small muted">{formatLagos(d.created_at)}</span>
+                </span>
+                <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{d.reason}</p>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export async function RetailOverview({ c }: { c: Case }) {
   const b = await retailBits(c);
   const { app, data, ben, rules, st } = b;
@@ -167,6 +208,7 @@ export async function RetailOverview({ c }: { c: Case }) {
         <div className="metric"><div className="k">Preliminary DSR</div><div className="v">{out?.dsr ? `${out.dsr.percent}%` : "—"}</div><div className="small muted">threshold {rules?.dsr.maxPercent ?? "—"}%</div></div>
         <div className="metric"><div className="k">Insurance</div><div className="v v-text">{st?.insuranceBearer ? INSURANCE_LABELS[st.insuranceBearer] : "Not configured"}</div></div>
       </div>
+      <CxReviewComments c={c} />
       <div className="card">
         <div className="card-head">
           <h2>Customer</h2>
@@ -177,6 +219,7 @@ export async function RetailOverview({ c }: { c: Case }) {
             <tr><th>Customer category</th><td><span className={`badge ${app.customer_profile === "SALARY_EARNER" ? "badge-blue" : ""}`}>{PROFILE_LABELS[app.customer_profile as CustomerProfile]}</span></td></tr>
             <tr><th>Product</th><td>{app.product_label} · {app.applicant_type.toLowerCase()}</td></tr>
             <tr><th>Customer</th><td>{app.customer_name}</td></tr>
+            <tr><th>DAO code</th><td>{data.daoCode || "—"}</td></tr>
             {app.applicant_type !== "INDIVIDUAL" && <tr><th>CAC registration</th><td className="mono">{data.registrationNumber}</td></tr>}
             <tr><th>Phone · email</th><td className="mono">{data.phone}{data.email ? ` · ${data.email}` : ""}</td></tr>
             <tr><th>{app.customer_profile === "SALARY_EARNER" ? "Customer address" : "Business address"}</th><td>{data.businessAddress || "—"}</td></tr>
@@ -213,6 +256,21 @@ export async function RetailOverview({ c }: { c: Case }) {
                 )}
               </td>
             </tr>
+            <tr>
+              <th>Customer repayment account</th>
+              <td>
+                {(() => {
+                  const ra = app.repayment_account as { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null;
+                  if (!ra?.accountNumber) return <span className="muted">Not recorded yet</span>;
+                  return (
+                    <>
+                      <span className="mono">{ra.bankName} · {ra.accountNumber}</span> · {ra.accountName}
+                      {ra.branch || ra.townCity ? <div className="small muted">{[ra.branch, ra.townCity].filter(Boolean).join(", ")}</div> : null}
+                    </>
+                  );
+                })()}
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -221,6 +279,21 @@ export async function RetailOverview({ c }: { c: Case }) {
         <table className="kv">
           <tbody>
             <tr><th>Initiator</th><td>{name(app.initiator_id)} ({ROLE_LABELS[app.initiator_role as Role]}{app.team ? `, team ${app.team}` : ""})</td></tr>
+            {(() => {
+              const o = (app as { originator?: { daoCode: string; branchCode: string | null; email: string } | null }).originator;
+              return o ? (
+                <tr>
+                  <th>Booking attribution</th>
+                  <td>
+                    DAO <span className="mono">{o.daoCode}</span>
+                    {" · "}
+                    {o.branchCode ? <>Branch <span className="mono">{o.branchCode}</span></> : <span className="muted">No branch recorded</span>}
+                    {" · "}
+                    {o.email}
+                  </td>
+                </tr>
+              ) : null;
+            })()}
             {app.initiator_role === "DELIGHT_OFFICER" && <tr><th>Assigned RM</th><td>{nm(app.assigned_rm_id)}</td></tr>}
             {loc?.outletName && <tr><th>Originating outlet</th><td>{loc.outletName} ({loc.outletType?.toLowerCase()}), {loc.city}, {loc.state}</td></tr>}
             {app.initiator_role === "DELIGHT_OFFICER" && <tr><th>Outlet Service Supervisor</th><td>{nm(app.oss_reviewer_id)}</td></tr>}
@@ -430,6 +503,17 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const credit = rules?.documents.filter((d) => d.stage === "CREDIT" && d.requirement !== "OPTIONAL") ?? [];
       const dsrEx = b.exceptions.find((e: { type: string; status: string }) => e.type === "DSR" && e.status === "APPROVED");
       const benProblems = await beneficiaryRevalidation(db, app, now);
+      const fiA = await currentAnalysis(db, app.id);
+      const fiS = fiA ? { analysis: fiA, statements: [], intelligence: await savedIntelligence(db, fiA.id), recommendation: await savedRecommendation(db, fiA.id), bureau: [], isAnalyst: true, detail: true, freshness: await analysisFreshness(db, fiA) } : null;
+      const verified = !current && fiS ? verifiedDefaults(fiS) : null;
+      if (fiS?.recommendation)
+        body.push(
+          <p key="fi" className="small" style={{ margin: 0 }}>
+            Automatic Statement Analysis v{fiA!.version}: <strong>{fiS.recommendation.outcomeLabel}</strong>
+            {fiS.recommendation.dsr.percent ? ` · DSR ${fiS.recommendation.dsr.percent}%` : ""}
+            {fiA!.source === "FIXTURE" ? " · test data" : ""} · <Link href={`/requests/${app.id}?tab=intelligence`}>open the analysis</Link>
+          </p>,
+        );
       body.push(
         <ul key="cl" className="checklist">
           <Check ok={!!current && b.final.result === "PASS"}>Final assessment for the current version{finalOut ? `: ${finalOut.result}${finalOut.dsr ? `, DSR ${finalOut.dsr.percent}%` : ""}` : ""}{dsrEx ? " (approved DSR exception on file)" : ""}</Check>
@@ -438,9 +522,18 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         </ul>,
       );
       if (finalBlocked.length) body.push(<Blocked key="fb">Final calculation is blocked until configured: {finalBlocked.map((g) => g.label).join("; ")}.</Blocked>);
-      const inputs = b.final?.inputs as AffordabilityInput | undefined;
+      const finalInputs = b.final?.inputs as AffordabilityInput | undefined;
+      const prelimInputs = b.prelim?.inputs as AffordabilityInput | undefined;
+      const inputs = finalInputs ?? prelimInputs;
+      // Fall back to the uploaded statements/payslips so the reviewer does not have to retype the period.
+      const coverage = c.documents.filter((d) => !d.superseded_at && d.meta?.coverageFrom && d.meta?.coverageTo);
+      const docFrom = coverage.map((d) => d.meta!.coverageFrom!).sort()[0] ?? "";
+      const docTo = coverage.map((d) => d.meta!.coverageTo!).sort().at(-1) ?? "";
+      const failing = ((b.final?.outputs as AffordabilityOutput | undefined)?.checks ?? []).filter((c) => !c.pass);
+      const onlyDsrFail = failing.length > 0 && failing.every((c) => c.rule.startsWith("DSR within"));
+      const approveReady = !!current && (b.final?.result === "PASS" || (b.final?.result === "FAIL" && onlyDsrFail && !!dsrEx));
       body.push(
-        <details key="fa" open={!current}>
+        <details key="fa" open={!approveReady}>
           <summary className="small" style={{ fontWeight: 700, cursor: "pointer" }}>Final assessment ({rules?.dsr.denominator ? DSR_DENOMINATOR_LABELS[rules.dsr.denominator] : "denominator not configured"})</summary>
           <div style={{ marginTop: 8 }}>
             <FinalAssessmentForm
@@ -452,19 +545,39 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
                 recognitionPercent: rules?.dsr.inflowRecognitionPercent,
                 principal: k2s(inputs?.principalKobo ?? b.data.requestedAmountKobo),
                 tenor: String(inputs?.tenorMonths ?? b.data.tenorMonths ?? ""),
-                statementFrom: inputs?.statementFrom ?? "",
-                statementTo: inputs?.statementTo ?? "",
+                statementFrom: finalInputs?.statementFrom || prelimInputs?.statementFrom || docFrom,
+                statementTo: finalInputs?.statementTo || prelimInputs?.statementTo || docTo,
                 obligations: (inputs?.existingObligations ?? b.data.existingObligations).map((o) => ({ lender: o.lender, monthly: k2s(o.monthlyRepaymentKobo) })),
                 denominatorLabel: rules?.dsr.denominator ? DSR_DENOMINATOR_LABELS[rules.dsr.denominator].toLowerCase() : "income basis",
                 capApplies: !!rules?.principalTurnoverCap.applies,
               }}
+              verified={verified}
             />
           </div>
         </details>,
       );
       body.push(<UploadPanel key="up" compact applicationId={app.id} title="Upload credit report or evidence" categories={["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
       if (stage === "FIRST_CREDIT_REVIEW") {
-        body.push(<TaskButton key="ap" hidden={hidden} action="APPROVE" label="Approve credit appraisal" doneHref={doneHref} disabled={!current} verify={verifyFor("APPROVE", app.approval_policy === "RETAIL_CX_V1" ? "Approve CX credit review" : "Approve credit appraisal")} />);
+        if (current && !approveReady) body.push(<p key="fa-wait" className="small muted">Save a passing final assessment above before approving.</p>);
+        if (task.assignee_role === "CX_CREDIT_REVIEWER") {
+          // The CX reviewer's approval carries a comment for the Unit Head and Divisional Head.
+          if (approveReady)
+            body.push(
+              <BusinessDecisionForm
+                key="ap"
+                hidden={hidden}
+                action="APPROVE"
+                label="Approve CX credit review"
+                hint="Your CX review comment is shown to the Unit Head and Divisional Head with your approval."
+                commentLabel="CX review comment"
+                visitRequired={false}
+                rmPhotoRequired={false}
+                doneHref={doneHref}
+                verify={verifyFor("APPROVE", "Approve CX credit review")}
+              />,
+            );
+          else body.push(<TaskButton key="ap" hidden={hidden} action="APPROVE" label="Approve CX credit review" doneHref={doneHref} disabled />);
+        } else body.push(<TaskButton key="ap" hidden={hidden} action="APPROVE" label="Approve credit appraisal" doneHref={doneHref} disabled={!approveReady} verify={verifyFor("APPROVE", app.approval_policy === "RETAIL_CX_V1" ? "Approve CX credit review" : "Approve credit appraisal")} />);
         secondary.push(["RETURN", "Return to initiator for correction", false], ["REJECT", "Decline", true]);
       } else {
         body.push(<TaskButton key="rs" hidden={hidden} action="RESUBMIT" label={`Resubmit to ${stageLabel((openCorrection?.from_stage as Stage) ?? "SECOND_CREDIT_REVIEW", app.approval_policy)}`} doneHref={doneHref} />);
@@ -477,9 +590,33 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "DIVISIONAL_HEAD_REVIEW": {
       if (finalOut) body.push(<AssessmentSummary key="a" out={finalOut} title="Approved assessment snapshot" meta={`Configuration v${b.final.rules.configVersion} · ${b.final.assessor_name}`} />);
       else body.push(<Blocked key="a">No final assessment on record.</Blocked>);
+      {
+        // The saved financial intelligence report and the analyst's confirmation, for every approver.
+        const fa = await currentAnalysis(db, app.id);
+        const rec = fa ? await savedRecommendation(db, fa.id) : null;
+        const rv = (await reviewsFor(db, app.id))[0];
+        if (fa || rv)
+          body.push(
+            <p key="fi" className="small" style={{ margin: 0 }}>
+              {rv?.kind === "MANUAL" ? (
+                <strong>Manual Financial Assessment (approved exception)</strong>
+              ) : (
+                <>
+                  Automatic Statement Analysis v{fa!.version}: <strong>{rec?.outcomeLabel ?? fa!.status.toLowerCase()}</strong>
+                  {rec?.dsr.percent ? ` · DSR ${rec.dsr.percent}% (limit ${rec.dsr.thresholdPercent}%)` : ""}
+                  {fa!.source === "FIXTURE" ? " · test data" : ""}
+                </>
+              )}
+              {rv && rv.kind !== "MANUAL" ? ` · ${rv.kind === "ADJUSTED" ? "adjusted" : "confirmed"} by ${rv.actor_name}` : ""} · <Link href={`/requests/${app.id}?tab=intelligence`}>open the report</Link>
+            </p>,
+          );
+      }
       const route = app.route;
       if (stage === "SECOND_CREDIT_REVIEW" && route !== 1) body.push(<TaskButton key="p" hidden={hidden} action="PROCEED" label="Proceed (independent credit review)" doneHref={doneHref} verify={verifyFor("PROCEED", "Proceed (concur)")} />);
-      else body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label="Approve (credit)" doneHref={doneHref} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : stage === "UNIT_HEAD_REVIEW" ? "Unit Head approval" : "Concur and approve")} />);
+      else {
+        const uh = stage === "UNIT_HEAD_REVIEW";
+        body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label={uh ? "Approve for Disbursement" : "Approve (credit)"} doneHref={doneHref} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : uh ? "Approve for Disbursement" : "Concur and approve")} />);
+      }
       if (stage !== "SECOND_CREDIT_REVIEW" || route === 1) secondary.push(["RETURN", "Return to the first credit reviewer", false]);
       secondary.push(["REJECT", "Decline", true]);
       break;
@@ -521,6 +658,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "DISBURSEMENT_BOOKING": {
       const principal = b.final ? k2s((b.final.inputs as AffordabilityInput).principalKobo) : "";
       body.push(<BookFacilityForm key="bk" hidden={hidden} principal={principal} defaultDue={addDaysToDateString(lagosDate(now), 30)} doneHref={doneHref} />);
+      secondary.push(["REJECT", "Decline", true]);
       break;
     }
     case "PAYMENT_RECONCILIATION": {
@@ -601,7 +739,7 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
   if (app.initiator_id === staffId && !closed && !fac) out.push(<ReasonForm key="w" kind="withdraw" hidden={{ applicationId: app.id }} label="Withdraw request" danger />);
   if ((roles.includes("SUPER_ADMIN") || roles.includes("HEAD_OF_RETAIL_SALES")) && !closed) out.push(<ReasonForm key="s" kind={app.suspended_at ? "resume" : "suspend"} hidden={{ applicationId: app.id }} label={app.suspended_at ? "Resume request" : "Suspend request"} />);
   const pending = (await db.query("SELECT * FROM policy_exceptions WHERE application_id = $1 AND status = 'REQUESTED'", [app.id])).rows.filter((e: { approver_role: string; requested_by: string }) => roles.includes(e.approver_role) && e.requested_by !== staffId && app.initiator_id !== staffId);
-  for (const e of pending) out.push(<div key={e.id} className="summary-box small"><strong>{e.type} exception requested:</strong> {e.reason}<ExceptionDecision exceptionId={e.id} /></div>);
+  for (const e of pending) out.push(<div key={e.id} className="summary-box small"><strong>{e.type === "MANUAL_ASSESSMENT" ? "Manual Financial Assessment" : e.type} exception requested:</strong> {e.reason}<ExceptionDecision exceptionId={e.id} /></div>);
   if (fac && roles.includes("COLLECTIONS_OFFICER") && ["ACTIVE", "IN_ARREARS", "RESTRUCTURED", "SETTLED"].includes(fac.status)) {
     const pos = await facilityPosition(db, fac.id, lagosDate(new Date()));
     const evidence = c.documents.filter((d) => d.category === "REPAYMENT_EVIDENCE" && !d.superseded_at && d.scan_status === "CLEAN").map((d) => ({ id: d.id, label: d.filename }));

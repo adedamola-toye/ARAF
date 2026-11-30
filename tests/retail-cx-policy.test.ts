@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { db } from "@/server/db";
 import { resetDb } from "./helpers";
 import { act, ctxFor, openTaskOf } from "@/server/demo/scenario";
-import { applyConfig, createRetailCase, recordFinal, syntheticConfig } from "@/server/demo/retail-scenario";
+import { applyConfig, createRetailCase, recordFinal, syntheticConfig, vendorAccount } from "@/server/demo/retail-scenario";
+import { saveRetailDraft } from "@/server/domain/retail";
 import { stageLabel } from "@/server/domain/stages";
 
 const N = (n: number) => n * 100;
@@ -50,7 +51,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect(cx).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
     expect(stageLabel(cx.stage, "RETAIL_CX_V1")).toBe("CX credit review");
     await recordFinal(id);
-    await act(id, "APPROVE", {});
+    await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
     expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
     await act(id, "APPROVE", {});
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
@@ -80,7 +81,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
     const id = await vfCase("UH");
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
     await recordFinal(id);
-    await act(id, "APPROVE", {});
+    await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
     expect(await openTaskOf(id)).toMatchObject({ stage: "DIVISIONAL_HEAD_REVIEW", email: "div.head@altbank.ng" });
     expect((await rules(id)).map((r) => r.rule)).toEqual(["UH_ORIGINATOR_CERTIFICATION", "UH_ORIGINATOR_UNIT_HEAD_STAGE"]);
     const seen = (await stages(id)).map((s) => s.stage);
@@ -108,9 +109,38 @@ describe("RETAIL_CX_V1 approval chain", () => {
     const id2 = await vfCase("RM");
     await act(id2, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     await recordFinal(id2);
-    await act(id2, "APPROVE", {});
+    await act(id2, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
     await act(id2, "REJECT", { reason: "Concentration risk in this sector." });
     expect((await app(id2)).status).toBe("REJECTED");
+  });
+
+  it("a CX reviewer's correction returns to the same CX reviewer when the initiator resubmits", async () => {
+    await cxConfig();
+    const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("TL");
+    expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
+    await act(id, "RETURN", { reason: "Add the latest bank statement page." });
+    expect((await openTaskOf(id)).stage).toBe("INITIATOR_CORRECTION");
+    await act(id, "RESUBMIT");
+    const back = await openTaskOf(id);
+    expect(back.stage).toBe("FIRST_CREDIT_REVIEW");
+    expect(back.email).toBe("cx.one@altbank.ng");
+    expect((await app(id)).first_reviewer_id).toBe(cx);
+  });
+
+  it("a material correction keeps the CX reviewer for the fresh credit review", async () => {
+    await cxConfig();
+    const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("TL");
+    await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
+    const motors = await vendorAccount("Synthetic Motors Ltd");
+    await saveRetailDraft(await ctxFor("tl.lagos@altbank.ng"), id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
+    const res = await act(id, "RESUBMIT");
+    expect(res.message).toMatch(/Material change detected/);
+    const back = await openTaskOf(id);
+    expect(back.stage).toBe("FIRST_CREDIT_REVIEW");
+    expect(back.email).toBe("cx.one@altbank.ng");
+    expect((await app(id)).first_reviewer_id).toBe(cx);
   });
 
   it("products still on the standard chain keep it; Team Leads cannot submit them", async () => {

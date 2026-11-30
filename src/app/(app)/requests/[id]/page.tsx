@@ -1,6 +1,9 @@
 import { BusinessDecisionForm } from "./RetailClient";
 import { checklistFor } from "@/lib/approval-checklists";
 import Link from "next/link";
+import { nextTask } from "@/server/domain/queue-priority";
+import { auditContext, auditLabel } from "@/lib/audit-events";
+import { DocViewer } from "@/components/DocViewer";
 import { notFound } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Circle, Download, Eye, FileText, Mail, X } from "lucide-react";
 import { requireUser } from "../../../_lib/auth";
@@ -28,9 +31,17 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
   return c.instalments.length > 0 && c.instalments.length !== tenor;
 }
 import { UploadPanel } from "@/components/UploadPanel";
+import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
+import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
+import { facilityState } from "@/server/domain/facility-timeline";
+import { FacilityTimeline } from "./FacilityTimeline";
+import { ReadingNote, ReadingPanel } from "./DocumentReading";
+import { documentReadingView, type DocumentReadingView } from "@/server/domain/document-reader";
 import { RecordsCard } from "./RecordsCard";
-import { RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
+import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
+import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
+import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
@@ -43,9 +54,10 @@ const TABS = [
   ["overview", "Overview"],
   ["documents", "Documents"],
   ["assessment", "Assessment"],
+  ["intelligence", "ARAF Intelligence"],
   ["activity", "Activity"],
 ] as const;
-const TAB_ALIASES: Record<string, string> = { summary: "overview", history: "activity", audit: "activity" };
+const TAB_ALIASES: Record<string, string> = { summary: "overview", history: "activity", audit: "activity", analysis: "intelligence", statements: "intelligence" };
 
 /** Milestones for the progress timeline (presentation only; maps existing stages). */
 const MILESTONES: { label: string; stages: Stage[] }[] = [
@@ -119,6 +131,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const myTask = c.openTask && c.openTask.assignee_id === session.staffId && roles.includes(c.openTask.assignee_role) ? c.openTask : null;
   const rawTab = sp.tab ? TAB_ALIASES[sp.tab] ?? sp.tab : "overview";
   const tab = (TABS.find(([k]) => k === rawTab)?.[0] ?? "overview") as (typeof TABS)[number][0];
+  const fi = await loadFi(c, session.staffId, roles);
   const previewDoc = sp.doc ? c.documents.find((d) => d.id === sp.doc) ?? null : null;
   const link = (docId: string, mode: "view" | "download") => signDocumentLink(docId, session.staffId, session.sessionId, mode);
   const tabHref = (t: string, extra: SP = {}) => {
@@ -134,8 +147,11 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const committed = sp.done
     ? (await db.query(`SELECT d.action, d.created_at, d.stage FROM decisions d WHERE d.application_id = $1 AND d.actor_id = $2 ORDER BY d.seq DESC LIMIT 1`, [id, session.staffId])).rows[0]
     : null;
+  // After a decision: offer the most pressing remaining case (overdue first), so the officer need not go back to the queue.
+  const next = committed ? await nextTask(db, session.staffId, new Date(), myTask?.id ?? null) : null;
   const retail = app.workflow === "RETAIL";
   const milestones = retail ? RETAIL_MILESTONES : MILESTONES;
+  const timeline = await facilityState(db, app.id, new Date());
   const mIndex = (st: Stage) => milestones.findIndex((m) => m.stages.includes(st));
   const current = mIndex(app.stage as Stage);
   const stoppedStage = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage);
@@ -165,15 +181,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             {app.product_label && <span className="badge badge-yellow">{app.product_label}</span>}
             {app.suspended_at && <span className="badge badge-red">Suspended</span>}
           </div>
+          <p className="case-customer">{app.customer_name || "Customer not entered yet"}</p>
           <dl className="case-facts">
-            <div>
-              <dt>Customer</dt>
-              <dd>{app.customer_name || "Draft"}</dd>
-            </div>
-            <div>
-              <dt>Amount</dt>
-              <dd className="tnum">{formatKobo(app.requested_amount_kobo)}</dd>
-            </div>
             <div>
               <dt>Applicant</dt>
               <dd>{APPLICANT_TYPE_LABELS[app.applicant_type as keyof typeof APPLICANT_TYPE_LABELS]}</dd>
@@ -187,7 +196,17 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </div>
           </dl>
         </div>
-        <div className="row">
+        <div className="case-side">
+          <div className="case-amount">
+            <span className="eyebrow">Requested</span>
+            <span className="v tnum" data-private="">{formatKobo(app.requested_amount_kobo)}</span>
+          </div>
+          <div className="row">
+          {roles.includes("SUPER_ADMIN") && c.openTask && (
+            <Link className="btn btn-ghost" href={`/admin/exceptions?ref=${encodeURIComponent(app.ref)}`}>
+              Reroute case
+            </Link>
+          )}
           {app.stage !== "DRAFT" && (
             <Link className="btn btn-ghost" href={`/crm/new?app=${app.id}`}>
               Raise a complaint
@@ -204,6 +223,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               {app.stage === "DRAFT" ? "Continue draft" : "Edit and resubmit"}
             </Link>
           )}
+          </div>
         </div>
       </div>
 
@@ -219,6 +239,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
         })}
       </ol>
 
+      {timeline && app.stage !== "DRAFT" && <FacilityTimeline s={timeline} />}
+
       {committed && (
         <div className="alert alert-success" role="status" style={{ marginBottom: 12 }}>
           <CheckCircle2 {...ic} />
@@ -226,6 +248,15 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             Recorded: <strong>{ACTION_LABELS[committed.action as TaskAction] ?? committed.action}</strong> at {stageLabel(committed.stage as Stage, app.approval_policy)}, {formatLagos(committed.created_at)}. The request is now <strong>{stageLabel(app.stage as Stage, app.approval_policy)}</strong>
             {c.openTask ? ` with ${c.openTask.assignee_name ?? "the Super Admin for assignment"}.` : "."}
           </span>
+          {next ? (
+            <Link className="btn btn-primary btn-sm" href={`/requests/${next.application_id}?task=${next.task_id}`} style={{ marginLeft: "auto" }}>
+              Next case: {next.ref}
+            </Link>
+          ) : (
+            <span className="small" style={{ marginLeft: "auto" }}>
+              You&apos;re all caught up.
+            </span>
+          )}
         </div>
       )}
       {sp.submitted && (
@@ -252,16 +283,31 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             ))}
           </nav>
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
-          {tab === "documents" && <Documents c={c} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} />}
+          {tab === "documents" && <Documents c={c} reading={await documentReadingView(db, c.app.id)} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
+          {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
           {tab === "activity" && (
             <>
               <History c={c} />
-              <CaseAudit appId={app.id} />
+              <CaseAudit
+                appId={app.id}
+                showAll={sp.audit === "all"}
+                allHref={tabHref("activity", { audit: "all" })}
+                coreHref={tabHref("activity")}
+                exportHref={roles.includes("SUPER_ADMIN") || roles.includes("REPORTING_ADMIN") ? `/admin/audit/export?ref=${encodeURIComponent(app.ref)}` : null}
+              />
             </>
           )}
         </section>
         <aside className="split-right" aria-label="Actions and preview">
+          {sp.bouquet && sp.member && <BouquetInspectCard appId={app.id} bouquetId={sp.bouquet} memberId={sp.member} staffId={session.staffId} sampled={!!sp.sampled} />}
+          {app.disbursed_at && (
+            <Link className="btn btn-ghost" href={`/disbursements/${app.id}`}>
+              View disbursement confirmation
+            </Link>
+          )}
+          <CadPanel appId={app.id} stage={app.stage} workflow={app.workflow} staffId={session.staffId} />
+          {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
           {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
           <ClosingDocuments appId={app.id} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
           <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
@@ -298,6 +344,7 @@ function Overview({ c, data }: { c: Case; data: DraftData | null }) {
   const name = (id: string | null) => (id ? c.people[id] ?? "—" : "—");
   return (
     <div className="stack">
+      <CxReviewComments c={c} />
       {c.assessment && pricingOf(c.assessment.outputs) && (() => {
         const p = pricingOf(c.assessment.outputs)!.pricing;
         return (
@@ -495,7 +542,7 @@ function docStatus(d: DocumentRow) {
   return <span className="badge badge-green"><CheckCircle2 className="icon" aria-hidden="true" />Current</span>;
 }
 
-function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Case; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean }) {
+function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, showEarlier }: { c: Case; reading: DocumentReadingView; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean; showEarlier: boolean }) {
   const stage = c.app.stage as Stage;
   const uploadStage = myTask ? (myTask.stage as Stage) : isInitiator && stage === "DRAFT" ? "DRAFT" : null;
   const retail = c.app.workflow === "RETAIL";
@@ -503,17 +550,41 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
   const cats = uploadStage ? (byStage[uploadStage] ?? []).filter((x) => !(c.app.applicant_type === "INDIVIDUAL" && x === "CAC_CERTIFICATE")) : [];
   const canReview = retail && !!myTask && retailDocReviewable(myTask.stage);
   const current = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
+  const earlierCount = c.documents.filter((d) => d.superseded_at).length;
+  const folders = DOCUMENT_FOLDERS.map((f) => ({ ...f, docs: c.documents.filter((d) => folderOf(d.category) === f.code) })).filter((f) => f.docs.length);
   return (
     <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <p className="small muted" style={{ margin: 0 }}>
+          {current.length} current document(s) in {folders.length} folder(s){earlierCount ? `, ${earlierCount} earlier version(s) kept` : ""}.
+        </p>
+        {c.documents.length > 0 && (
+          <div className="row">
+            <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents`}><Download {...ic} />Download all (ZIP)</a>
+            {earlierCount > 0 && <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents?earlier=1`}>With earlier versions</a>}
+          </div>
+        )}
+      </div>
+      <ReadingPanel v={reading} applicationId={c.app.id} />
       <div className="table-wrap">
         <table className="data responsive">
-          <caption className="sr-only">All documents retained on this request</caption>
+          <caption className="sr-only">All documents retained on this request, by folder</caption>
           <thead>
             <tr><th>Category and file</th><th>Uploaded</th><th>Version</th><th><span className="sr-only">Open</span></th></tr>
           </thead>
-          <tbody>
-            {c.documents.length === 0 && <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>}
-            {c.documents.map((d) => (
+          {c.documents.length === 0 && (
+            <tbody>
+              <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>
+            </tbody>
+          )}
+          {folders.map((f) => (
+            <tbody key={f.code}>
+              <tr className="group-row">
+                <th colSpan={4} scope="rowgroup">
+                  {f.label} <span className="muted small">· {f.docs.filter((d) => !d.superseded_at).length}</span>
+                </th>
+              </tr>
+              {f.docs.filter((d) => !d.superseded_at || previewId === d.id || showEarlier).map((d) => (
               <tr key={d.id} className={previewId === d.id ? "selected-row" : undefined}>
                 <td className="small" data-label="Document" style={{ minWidth: 200 }}>
                   <strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong>
@@ -523,6 +594,7 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
                   {d.meta?.coverageFrom && <div className="muted">Covers {d.meta.coverageFrom} to {d.meta.coverageTo}</div>}
                   {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected by reviewer: {d.review_reason}</span>}
                   {d.review_status === "ACCEPTED" && <span className="badge badge-green">Accepted by reviewer</span>}
+                  {reading.on && !d.superseded_at && <ReadingNote r={reading.byDocument[d.id]} />}
                 </td>
                 <td className="small" data-label="Uploaded" style={{ minWidth: 150 }}>
                   {d.uploader_name}
@@ -539,16 +611,23 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
                       <Link className="btn btn-sm" href={tabHref("documents", { doc: d.id })} aria-label={`Preview ${d.filename} version ${d.version_no}`}><Eye {...ic} />Preview</Link>
                       <a className="btn btn-sm" href={link(d.id, "download")} aria-label={`Download ${d.filename} version ${d.version_no}`}><Download {...ic} />Download</a>
                       {canReview && !d.superseded_at && !d.generated && <DocReview documentId={d.id} />}
+                      {(uploadStage === "DRAFT" || uploadStage === "INITIATOR_CORRECTION") && !d.superseded_at && !d.generated && <DeleteDocumentButton documentId={d.id} />}
                     </div>
                   ) : (
                     <span className="small muted">Unavailable</span>
                   )}
                 </td>
               </tr>
-            ))}
-          </tbody>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
+      {earlierCount > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          <Link href={tabHref("documents", showEarlier ? {} : { earlier: "1" })}>{showEarlier ? "Hide earlier versions" : `Show ${earlierCount} earlier version(s)`}</Link>. Nothing is overwritten: a replaced document stays as an earlier version.
+        </p>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
         Every officer authorised on this request can view and download all retained versions. Links expire after 5 minutes; every view and download is audited.
       </p>
@@ -578,13 +657,15 @@ function Preview({ doc, link, closeHref }: { doc: DocumentRow; link: (id: string
           <Link className="btn btn-sm btn-ghost" href={closeHref} aria-label="Close preview"><X {...ic} /></Link>
         </div>
       </div>
-      <p className="small muted" style={{ marginTop: -6 }}>{doc.filename}</p>
+      <p className="small muted" style={{ marginTop: -6 }}>
+        {doc.filename} · {(Number(doc.size_bytes) / 1048576).toFixed(Number(doc.size_bytes) >= 1048576 ? 1 : 2)} MB · uploaded by {doc.uploader_name ?? "—"}
+        {doc.uploaded_role ? ` (${ROLE_LABELS[doc.uploaded_role as Role] ?? doc.uploaded_role})` : ""} · {formatLagos(doc.uploaded_at)}
+      </p>
       {canInline ? (
-        doc.mime_type.startsWith("image/") ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img className="preview-img" src={src} alt={`${CATEGORY_LABEL[doc.category]} preview`} />
+        doc.mime_type === "text/html" ? (
+          <iframe className="preview-frame" src={src} title={`Preview of ${doc.filename}`} sandbox="" />
         ) : (
-          <iframe className="preview-frame" src={src} title={`Preview of ${doc.filename}`} sandbox={doc.mime_type === "text/html" ? "" : undefined} />
+          <DocViewer src={src} mime={doc.mime_type} title={`${CATEGORY_LABEL[doc.category] ?? doc.category}: ${doc.filename}`} />
         )
       ) : (
         <p className="muted">This file type cannot be previewed in the browser. Use Download.</p>
@@ -712,35 +793,59 @@ function History({ c }: { c: Case }) {
   );
 }
 
-async function CaseAudit({ appId }: { appId: string }) {
+/** Readable history of the request: what happened, who did it, previous and new state, comments and references. */
+async function CaseAudit({ appId, showAll, allHref, coreHref, exportHref }: { appId: string; showAll: boolean; allHref: string; coreHref: string; exportHref: string | null }) {
+  const NOISE = ["CASE_VIEW", "DOCUMENT_VIEW", "DOCUMENT_DOWNLOAD", "DOCUMENT_SCAN_CLEAN", "DRAFT_SAVED", "APPROVAL_VERIFIED", "RETURN_PROMPT_SEEN"];
   const rows = (await db.query(
-    `SELECT e.occurred_at, e.action, e.outcome, e.actor_role, e.stage, e.reason, s.full_name, e.document_version
-       FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 ORDER BY e.id DESC LIMIT 300`,
-    [appId],
+    `SELECT e.occurred_at, e.action, e.outcome, e.actor_role, e.stage, e.reason, e.details, s.full_name, e.document_version
+       FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 ${showAll ? "" : "AND NOT (e.action = ANY($2))"} ORDER BY e.id DESC LIMIT 300`,
+    showAll ? [appId] : [appId, NOISE],
   )).rows;
+  const stageLabel = (x: string) => STAGE_LABELS[x as Stage] ?? x;
   return (
     <div className="card">
-      <h2>Audit trail</h2>
-      <div className="table-wrap">
-        <table className="data responsive">
-          <caption className="sr-only">Audit trail for this request</caption>
-          <thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Outcome</th><th>Stage</th><th>Reason</th></tr></thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <td className="small nowrap" data-label="Time">{formatLagos(r.occurred_at)}</td>
-                <td className="small" data-label="Actor">{r.full_name ?? "System"}</td>
-                <td className="small" data-label="Role">{r.actor_role ? ROLE_LABELS[r.actor_role as Role] ?? r.actor_role : "—"}</td>
-                <td className="small mono" data-label="Action">{r.action}{r.document_version ? ` (v${r.document_version})` : ""}</td>
-                <td data-label="Outcome"><OutcomeChip outcome={r.outcome} /></td>
-                <td className="small" data-label="Stage">{r.stage ? STAGE_LABELS[r.stage as Stage] ?? r.stage : "—"}</td>
-                <td className="small" data-label="Reason">{r.reason ?? ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="card-head">
+        <h2>History</h2>
+        <div className="row small">
+          {showAll ? <Link href={coreHref}>Key events only</Link> : <Link href={allHref}>Include views, scans and saves</Link>}
+          {exportHref && <a href={exportHref}>Download CSV</a>}
+        </div>
       </div>
-      <p className="small muted" style={{ margin: "8px 0 0" }}>Client IP and device metadata are shown to the Super Admin in the audit trail.</p>
+      <ol className="timeline audit-timeline">
+        {rows.map((r, i) => {
+          const { label, category } = auditLabel(r.action);
+          const ctx = auditContext(r.details, stageLabel);
+          return (
+            <li key={i} className={r.outcome === "SUCCESS" ? "done" : ""}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+                <strong>
+                  {label}
+                  {r.document_version ? ` (v${r.document_version})` : ""}
+                </strong>
+                <span className="small muted nowrap">{formatLagos(r.occurred_at)}</span>
+              </div>
+              <div className="small">
+                {r.full_name ?? "System"}
+                {r.actor_role ? ` · ${ROLE_LABELS[r.actor_role as Role] ?? r.actor_role}` : ""}
+                {r.stage ? ` · at ${stageLabel(r.stage)}` : ""}
+                {r.outcome !== "SUCCESS" && (
+                  <>
+                    {" "}
+                    · <OutcomeChip outcome={r.outcome} />
+                  </>
+                )}
+              </div>
+              {ctx.length > 0 && <div className="small muted">{ctx.join(" · ")}</div>}
+              {r.reason && <div className="small">“{r.reason}”</div>}
+              <div className="small muted" style={{ fontSize: 11 }}>
+                {category} · {r.action}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {!rows.length && <p className="muted">No events recorded.</p>}
+      <p className="small muted" style={{ margin: "8px 0 0" }}>The history cannot be edited or deleted. Client IP and device metadata are shown to the Super Admin in the system audit.</p>
     </div>
   );
 }
@@ -992,7 +1097,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       body.push(<TaskButton key="r" hidden={hidden} action="RESUBMIT" label="Resubmit to Disbursement Officer 1" doneHref={doneHref} />);
       break;
     case "DISBURSEMENT_BOOKING":
-      body.push(<BookingForm key="b" hidden={hidden} approved={koboToNairaString(Number(app.requested_amount_kobo))} defaultDate={lagosDate(new Date())} doneHref={doneHref} />);
+      body.push(<BookingForm key="b" hidden={hidden} approved={koboToNairaString(Number(app.requested_amount_kobo))} defaultDate={lagosDate(new Date())} doneHref={`/disbursements/${app.id}?done=1`} />);
       break;
     case "COMPLETION":
       body.push(<p key="t" className="small" style={{ margin: 0 }}>Queues one closure email with the full document pack and transaction summary to Legal and Shariah Compliance, copying the initiator. The initiator then confirms vendor payment separately.</p>);

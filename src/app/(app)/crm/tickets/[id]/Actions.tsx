@@ -50,12 +50,18 @@ export interface ActionProps {
   isCreator: boolean;
   isAssignee: boolean;
   canManage: boolean;
+  /** The assigned officer handing the ticket to a colleague in the same team. */
+  canHandOn?: boolean;
   canWork: boolean;
   /** CX Head or Super Admin: may reroute, comment, request action and close. */
   isOversight: boolean;
+  /** Super Admin closes from oversight; no reassignment/rerouting controls. */
+  isAdmin: boolean;
   isMember: boolean;
   officers: { id: string; name: string; role: string }[];
   teams: { id: string; name: string }[];
+  /** CX Head / Super Admin: every active member of every team, for a direct cross-team reroute. */
+  rerouteOptions: { id: string; name: string; role: string; team_id: string; team_name: string }[];
   currentAssignee: string | null;
 }
 
@@ -63,7 +69,35 @@ export function TicketActions(p: ActionProps) {
   const open = !["RESOLVED", "CLOSED"].includes(p.status);
   const blocks: ReactNode[] = [];
 
-  if (p.canManage && open)
+  if (p.canHandOn && open)
+    blocks.push(
+      <Fold key="handon" label="Reassign to a colleague">
+        <Op op="assign" id={p.id} lockVersion={p.lockVersion}>
+          <div className="field">
+            <label htmlFor="ho-off">Colleague in this team</label>
+            <select id="ho-off" name="officerId" required defaultValue="">
+              <option value="">Choose…</option>
+              {p.officers
+                .filter((o) => o.id !== p.currentAssignee)
+                .map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ho-why">Reason (required)</label>
+            <textarea id="ho-why" name="reason" rows={2} required minLength={10} />
+          </div>
+          <div>
+            <SubmitButton>Reassign</SubmitButton>
+          </div>
+        </Op>
+      </Fold>,
+    );
+
+  if (p.canManage && !p.isAdmin && open)
     blocks.push(
       <div key="assign" className="card stack">
         <h2 style={{ fontSize: 15 }}>{p.currentAssignee ? "Reassign" : "Assign to an officer"}</h2>
@@ -146,28 +180,30 @@ export function TicketActions(p: ActionProps) {
             </Op>
           </Fold>
         )}
-        <Fold label="Transfer to another team">
-          <Op op="transfer" id={p.id} lockVersion={p.lockVersion}>
-            <div className="field">
-              <label htmlFor="tr-team">Receiving team</label>
-              <select id="tr-team" name="teamId" required defaultValue="">
-                <option value="">Choose…</option>
-                {p.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="tr-why">Reason (required)</label>
-              <textarea id="tr-why" name="reason" rows={2} required minLength={10} />
-            </div>
-            <div>
-              <SubmitButton>{p.isOversight && !p.isMember ? "Override routing" : "Transfer"}</SubmitButton>
-            </div>
-          </Op>
-        </Fold>
+        {!p.isAdmin && (
+          <Fold label="Transfer to another team">
+            <Op op="transfer" id={p.id} lockVersion={p.lockVersion}>
+              <div className="field">
+                <label htmlFor="tr-team">Receiving team</label>
+                <select id="tr-team" name="teamId" required defaultValue="">
+                  <option value="">Choose…</option>
+                  {p.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="tr-why">Reason (required)</label>
+                <textarea id="tr-why" name="reason" rows={2} required minLength={10} />
+              </div>
+              <div>
+                <SubmitButton>{p.isOversight && !p.isMember ? "Override routing" : "Transfer"}</SubmitButton>
+              </div>
+            </Op>
+          </Fold>
+        )}
         <Fold label="Escalate" danger>
           <Op op="escalate" id={p.id}>
             <div className="field">
@@ -240,6 +276,41 @@ export function TicketActions(p: ActionProps) {
       </Fold>,
     );
 
+  const rerouteChoices = p.rerouteOptions.filter((o) => o.id !== p.currentAssignee);
+  if (p.isOversight && open && rerouteChoices.length) {
+    const teams = [...new Map(rerouteChoices.map((o) => [o.team_id, o.team_name])).entries()];
+    blocks.push(
+      <Fold key="reroute" label="Reroute to any officer">
+        <Op op="reroute" id={p.id} lockVersion={p.lockVersion}>
+          <div className="field">
+            <label htmlFor="rr-target">Officer (grouped by team)</label>
+            <select id="rr-target" name="target" required defaultValue="">
+              <option value="">Choose…</option>
+              {teams.map(([teamId, teamName]) => (
+                <optgroup key={teamId} label={teamName}>
+                  {rerouteChoices
+                    .filter((o) => o.team_id === teamId)
+                    .map((o) => (
+                      <option key={`${teamId}-${o.id}`} value={`${teamId}|${o.id}`}>
+                        {o.name} {o.role === "LEAD" ? "(Team Lead)" : ""}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="rr-why">Reason (required)</label>
+            <textarea id="rr-why" name="reason" rows={2} required minLength={10} />
+          </div>
+          <div>
+            <SubmitButton>Reroute</SubmitButton>
+          </div>
+        </Op>
+      </Fold>,
+    );
+  }
+
   if (p.isOversight) {
     blocks.push(
       <Fold key="act" label="Request action from the team">
@@ -263,7 +334,7 @@ export function TicketActions(p: ActionProps) {
               <textarea id="cc-why" name="reason" rows={2} required minLength={10} />
             </div>
             <div>
-              <SubmitButton>Close ticket</SubmitButton>
+              <SubmitButton confirm="Close this ticket? The complainant and the assigned officer will be notified, and the complainant can ask for it to be reopened.">Close ticket</SubmitButton>
             </div>
           </Op>
         </Fold>,

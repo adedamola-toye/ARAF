@@ -20,16 +20,16 @@ import { passRetailCreditChecks,
 } from "@/server/demo/retail-scenario";
 import { configGaps, INITIAL_PRODUCT_CONFIGS, proposeProductConfig, decideProductConfig, effectiveConfig, gapsBlocking, productConfigSchema } from "@/server/domain/products";
 import { computeAffordability, rulesSnapshot } from "@/server/domain/affordability";
-import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, decideException, withdrawApplication } from "@/server/domain/retail";
+import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, decideException, withdrawApplication, recordFinalAssessment } from "@/server/domain/retail";
 import { submitApplication } from "@/server/domain/workflow";
-import { uploadDocument } from "@/server/domain/documents";
+import { removeDocument, uploadDocument } from "@/server/domain/documents";
 import { caseAccess } from "@/server/domain/access";
 import { recordPaymentEvent, recordRepayment, closeFacility, facilityPosition, recordServicingAction } from "@/server/domain/retail-ops";
 import { walletDay, walletMonth } from "@/server/domain/wallet";
 import { verifyVendorAccount, proposeBeneficiary } from "@/server/domain/vendors";
 import { bvnError, phoneError } from "@/server/domain/retail-data";
 import { createSubmittedCase, driveToOffer, driveToClosed } from "@/server/demo/scenario";
-import { grantRole } from "@/server/domain/admin";
+import { grantRole, revokeRole, adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
 import { lagosDate } from "@/server/time";
 
 const N = (n: number) => n * 100;
@@ -99,7 +99,7 @@ describe("product configuration", () => {
 
   it("missing Alt Power configuration visibly blocks submission (no inherited parameters)", async () => {
     const ctx = await ctxFor("rm.bola@altbank.ng");
-    const { id } = await createRetailDraft(ctx, { initiatorRole: "RM", productCode: "ALT_POWER", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" });
+    const { id } = await createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "ALT_POWER", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" });
     const r = await retailReadiness(db, id, new Date());
     expect(r.ready).toBe(false);
     const text = r.blockers.join(" ");
@@ -108,7 +108,7 @@ describe("product configuration", () => {
     expect(text).toMatch(/financing structure/);
     await expect(submitApplication(ctx, id, key())).rejects.toThrow(/not ready/);
     // Alt Power salary earners: DSR 33% supplied, but denominator/statement period/structure still required
-    const { id: s } = await createRetailDraft(ctx, { initiatorRole: "RM", productCode: "ALT_POWER", profile: "SALARY_EARNER", applicantType: "INDIVIDUAL" });
+    const { id: s } = await createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "ALT_POWER", profile: "SALARY_EARNER", applicantType: "INDIVIDUAL" });
     const r2 = await retailReadiness(db, s, new Date());
     expect(r2.blockers.join(" ")).toMatch(/denominator/);
     expect(r2.rules!.dsr.maxPercent).toBe("33");
@@ -155,6 +155,156 @@ describe("business review routing", () => {
     const t = await openTaskOf(id);
     expect(t.stage).toBe("OSS_REVIEW");
     expect(t.assignee_id).toBeNull();
+  });
+
+  it("a manual assignment to an unassigned Team Lead review records the Team Lead on the case", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    await revokeRole(admin, { staffId: await staffId("tl.lagos@altbank.ng"), role: "TEAM_LEAD" });
+    const id = await vfCase();
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.assignee_id).toBeNull();
+    expect((await app(id)).team_lead_id).toBeNull();
+    // A manager provisioned for the request's state can pick the case up from the exception queue.
+    const covering = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: covering, role: "TEAM_LEAD", region: "LAGOS", team: "RETAIL-LAGOS-1" });
+    await adminAssignTask(admin, t.id, covering, "Covering the Lagos Team Lead");
+    expect((await app(id)).team_lead_id).toBe(covering);
+    expect((await openTaskOf(id)).email).toBe("do.ife@altbank.ng");
+  });
+
+  it("a Team Lead with no state scope is not used for a state-routed Team Lead review", async () => {
+    await vf();
+    const tl = await staffId("tl.lagos@altbank.ng");
+    await db.query("UPDATE role_assignments SET region = NULL WHERE staff_id = $1 AND role = 'TEAM_LEAD'", [tl]);
+    const id = await vfCase();
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.assignee_id).toBeNull();
+    expect((await app(id)).team_lead_id).toBeNull();
+  });
+
+  it("prefers the Team Lead whose team matches the initiator's team within the state", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    // Another Lagos lead on a different team must not take the case from the matching lead.
+    await grantRole(admin, { staffId: await staffId("do.ife@altbank.ng"), role: "TEAM_LEAD", region: "LAGOS", team: "RETAIL-LAGOS-2" });
+    const id = await vfCase();
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.email).toBe("tl.lagos@altbank.ng");
+    expect((await app(id)).team_lead_id).toBe(await staffId("tl.lagos@altbank.ng"));
+  });
+
+  it("a Super Admin cannot reroute a Team Lead review to a lead in another state", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    await revokeRole(admin, { staffId: await staffId("tl.lagos@altbank.ng"), role: "TEAM_LEAD" });
+    const id = await vfCase();
+    const t = await openTaskOf(id);
+    expect(t.assignee_id).toBeNull();
+    const outside = await staffId("tl.abuja@altbank.ng");
+    const options = await rerouteOptionsForTask(t.id);
+    expect(options.find((o) => o.staff_id === outside)).toBeUndefined();
+    await expect(adminAssignTask(admin, t.id, outside, "Covering the Lagos queue from Abuja")).rejects.toThrow(/not eligible/);
+  });
+
+  it("routes a draft to the initiator's current state after their role assignment moves", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const id = await vfCase({ submit: false });
+    const oyoLead = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: oyoLead, role: "TEAM_LEAD", region: "OYO", team: "RETAIL-OYO" });
+    await revokeRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM" });
+    await grantRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM", region: "OYO", team: "RETAIL-OYO" });
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    await passRetailCreditChecks(rm, id);
+    await submitApplication(rm, id, key());
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.email).toBe("do.ife@altbank.ng");
+    const a = await app(id);
+    expect(a.region).toBe("OYO");
+    expect(a.team).toBe("RETAIL-OYO");
+  });
+
+  it("reroutes a material resubmission to the Team Lead in the initiator's current state", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const id = await vfCase();
+    await driveBusinessReview(id);
+    const oyoLead = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: oyoLead, role: "TEAM_LEAD", region: "OYO", team: "RETAIL-OYO" });
+    await revokeRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM" });
+    await grantRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM", region: "OYO", team: "RETAIL-OYO" });
+    await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    const motors = await vendorAccount("Synthetic Motors Ltd");
+    await saveRetailDraft(rm, id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
+    const res = await act(id, "RESUBMIT");
+    expect(res.message).toMatch(/Material change detected/);
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.email).toBe("do.ife@altbank.ng");
+    const a = await app(id);
+    expect(a.region).toBe("OYO");
+    expect(a.team).toBe("RETAIL-OYO");
+    expect(a.team_lead_id).toBe(oyoLead);
+  });
+
+  it("reroutes an open Team Lead review immediately when the initiator's role moves state", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const id = await vfCase();
+    expect((await openTaskOf(id)).email).toBe("tl.lagos@altbank.ng");
+    const oyoLead = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: oyoLead, role: "TEAM_LEAD", region: "OYO", team: "RETAIL-OYO" });
+    await revokeRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM" });
+    await grantRole(admin, { staffId: await staffId("rm.bola@altbank.ng"), role: "RM", region: "OYO", team: "RETAIL-OYO" });
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.email).toBe("do.ife@altbank.ng");
+    const a = await app(id);
+    expect(a.region).toBe("OYO");
+    expect(a.team).toBe("RETAIL-OYO");
+    expect(a.team_lead_id).toBe(oyoLead);
+  });
+
+  it("the final assessment takes the statement period from the uploaded statements instead of blocking approval", async () => {
+    await vf();
+    const id = await vfCase();
+    await driveBusinessReview(id);
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("FIRST_CREDIT_REVIEW");
+    const a = await app(id);
+    const v = (await db.query("SELECT data FROM application_versions WHERE id = $1", [a.current_version_id])).rows[0].data;
+    const r = await recordFinalAssessment(await ctxFor(t.email!), id, {
+      incomeBasisKobo: v.incomeBasisKobo,
+      annualInflowKobo: v.annualInflowKobo ?? null,
+      incomeBasisNote: "Verified from statements",
+      statementFrom: null,
+      statementTo: null,
+      principalKobo: Number(a.requested_amount_kobo),
+      tenorMonths: v.tenorMonths,
+      existingObligations: v.existingObligations,
+      charges: [],
+      turnoverForCapKobo: null,
+    });
+    expect(r.result).toBe("PASS");
+    const saved = (await db.query("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'FINAL' ORDER BY created_at DESC LIMIT 1", [id])).rows[0].inputs;
+    expect(saved.statementFrom).toBeTruthy();
+    expect(saved.statementTo).toBeTruthy();
+  });
+
+  it("an initiator can remove a document uploaded in error while the request is a draft; others cannot", async () => {
+    await vf();
+    const id = await vfCase({ submit: false });
+    const docs = (await db.query("SELECT id FROM documents WHERE application_id = $1 AND superseded_at IS NULL AND NOT generated ORDER BY uploaded_at", [id])).rows;
+    expect(docs.length).toBeGreaterThan(1);
+    await removeDocument(await ctxFor("rm.bola@altbank.ng"), docs[0].id);
+    expect((await db.query("SELECT superseded_at FROM documents WHERE id = $1", [docs[0].id])).rows[0].superseded_at).not.toBeNull();
+    await expect(removeDocument(await ctxFor("tl.lagos@altbank.ng"), docs[1].id)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("Head of Unit is configurable: NOT_REQUIRED goes straight to credit; a person holding both HRS and HoU is never used twice", async () => {
@@ -206,8 +356,8 @@ describe("Vendor Financing", () => {
   it("registered businesses only, ₦50 million limit and 12-month tenor", async () => {
     await vf();
     const ctx = await ctxFor("rm.bola@altbank.ng");
-    await expect(createRetailDraft(ctx, { initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/available only to/);
-    await expect(createRetailDraft(ctx, { initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "SALARY_EARNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/not available/);
+    await expect(createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/available only to/);
+    await expect(createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "SALARY_EARNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/not available/);
     const atLimit = await vfCase({ amountKobo: N(50_000_000), withAfs: true, submit: false, incomeBasisKobo: N(50_000_000), proposedMonthlyKobo: N(4_000_000) });
     expect((await retailReadiness(db, atLimit, new Date())).fieldErrors.requestedAmountKobo).toBeUndefined();
     const over = await vfCase({ amountKobo: N(50_000_000) + 1, withAfs: true, submit: false });
@@ -398,7 +548,7 @@ describe("form validation", () => {
     expect(bvnError("01234567890")).toBeNull();
     await vf();
     const ctx = await ctxFor("rm.bola@altbank.ng");
-    const { id } = await createRetailDraft(ctx, { initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" });
+    const { id } = await createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" });
     await expect(saveRetailDraft(ctx, id, { data: { phone: "0803123456" } })).rejects.toThrow(/not valid/);
     await expect(saveRetailDraft(ctx, id, { data: {}, bvn: "123456789012" })).rejects.toThrow(/not valid/);
     await saveRetailDraft(ctx, id, { data: { phone: "08031234567" }, bvn: "00012345678" });
@@ -409,8 +559,8 @@ describe("form validation", () => {
 
   it("role selection grants nothing: only provisioned roles can initiate", async () => {
     await vf();
-    await expect(createRetailDraft(await ctxFor("tl.lagos@altbank.ng"), { initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" })).rejects.toThrow(/do not hold/);
-    await expect(createRetailDraft(await ctxFor("rm.bola@altbank.ng"), { initiatorRole: "DELIGHT_OFFICER", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" })).rejects.toThrow(/Altphones only/);
+    await expect(createRetailDraft(await ctxFor("tl.lagos@altbank.ng"), { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" })).rejects.toThrow(/do not hold/);
+    await expect(createRetailDraft(await ctxFor("rm.bola@altbank.ng"), { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "DELIGHT_OFFICER", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "ENTERPRISE" })).rejects.toThrow(/Altphones only/);
   });
 
   it("bank selection alone never approves a beneficiary; verification is maker-checker", async () => {

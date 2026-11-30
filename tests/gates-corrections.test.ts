@@ -17,6 +17,7 @@ import {
   preparePack,
   prepareFirstReview,
 } from "@/server/demo/scenario";
+import { eligibleForTask } from "@/server/domain/admin";
 import { audits, key, outbox, resetDb } from "./helpers";
 
 beforeEach(async () => {
@@ -129,6 +130,8 @@ describe("rejection and correction routing", () => {
     const t = await openTaskOf(id);
     expect(t.stage).toBe("INITIATOR_CORRECTION");
     expect(t.email).toBe("rm.ade@altbank.ng");
+    // The correction can only be rerouted to the initiator, never to another holder of the same role.
+    expect((await eligibleForTask(t.id)).map((e) => e.email)).toEqual(["rm.ade@altbank.ng"]);
     const rm = await ctxFor("rm.ade@altbank.ng");
     await saveDraft(rm, id, { data: { phone: "08039999999" } });
     await act(id, "RESUBMIT");
@@ -225,7 +228,7 @@ describe("rejection and correction routing", () => {
   it("submission validates rental coverage in Lagos time and the restricted fields", async () => {
     const rm = await ctxFor("rm.ade@altbank.ng");
     const { createDraft, submitApplication } = await import("@/server/domain/workflow");
-    const { id } = await createDraft(rm, { initiatorRole: "RM", applicantType: "INDIVIDUAL" });
+    const { id } = await createDraft(rm, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", applicantType: "INDIVIDUAL" });
     await saveDraft(rm, id, { data: { rentStart: "2020-01-01", rentEnd: "2020-12-31" } });
     const err = await submitApplication(rm, id, key()).catch((e) => e);
     expect(err.fields.rentEnd).toMatch(/expired/);
@@ -241,7 +244,7 @@ describe("rejection and correction routing", () => {
   it("Limited requires every director with a BVN (no fixed cap)", async () => {
     const ctx = await ctxFor("anm.north@altbank.ng");
     const { createDraft } = await import("@/server/domain/workflow");
-    const { id } = await createDraft(ctx, { initiatorRole: "ANM", applicantType: "LIMITED" });
+    const { id } = await createDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "ANM", applicantType: "LIMITED" });
     const many = Array.from({ length: 15 }, (_, i) => ({ fullName: `Director ${i + 1}`, bvn: `222000000${String(i).padStart(2, "0")}` }));
     await saveDraft(ctx, id, { data: { companyName: "Big Co Ltd" }, directors: many });
     const n = await db.query("SELECT count(*)::int AS n FROM application_directors d JOIN application_versions v ON v.id = d.version_id WHERE v.application_id = $1", [id]);

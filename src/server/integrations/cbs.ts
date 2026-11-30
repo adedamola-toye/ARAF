@@ -1,43 +1,33 @@
 /**
- * Core banking (CBS) integration boundary. No CBS connection exists yet: this file defines what ARAF
- * will need from one and reports the recorded status. Nothing here fetches or invents data.
+ * Core Banking boundary. ARAF MUST NOT CONNECT TO CORE BANKING (ARAF 2.0, section 19).
  *
- * When a connection is built and verified, an adapter implementing `CoreBankingAdapter` posts repayments
- * through `recordRepayment(..., "INTEGRATION")` (idempotent per facility + reference) and updates
- * `integration_status` (code 'CBS').
+ * ARAF prepares transactions; authorised Operations staff execute them manually in the separate Core Banking
+ * environment under the Bank's own controls. There is no Core Banking client, adapter, booking, transfer, debit,
+ * balance enquiry or automatic confirmation anywhere in ARAF, and none may be added. Repayments and payments are
+ * recorded in ARAF only as manual entries with evidence.
+ *
+ * tests/core-banking-boundary.test.ts fails the build if a Core Banking client or an unreviewed outbound network
+ * call appears in the server code.
  */
 import type { Db } from "../db";
-
-export interface CbsRepayment {
-  accountNumber: string;
-  facilityReference: string;
-  valueDate: string; // YYYY-MM-DD
-  amountKobo: number;
-  reference: string;
-  reversal: boolean;
-}
-
-export interface CoreBankingAdapter {
-  /** Repayments posted on the core banking system since a point in time. */
-  repaymentsSince(since: Date): Promise<CbsRepayment[]>;
-  /** Outstanding balance per facility as held by core banking (for reconciliation). */
-  balance(facilityReference: string): Promise<{ outstandingKobo: number; asOf: Date } | null>;
-}
 
 export interface IntegrationStatus {
   code: string;
   name: string;
-  status: "NOT_CONNECTED" | "IN_TESTING" | "CONNECTED" | "SUSPENDED";
-  last_sync_at: Date | null;
-  note: string | null;
+  status: "NOT_CONNECTED";
+  last_sync_at: null;
+  note: string;
 }
 
-export async function cbsStatus(q: Db): Promise<IntegrationStatus> {
-  const r = (await q.query<IntegrationStatus>("SELECT code, name, status, last_sync_at, note FROM integration_status WHERE code = 'CBS'")).rows[0];
-  return r ?? { code: "CBS", name: "Core banking system", status: "NOT_CONNECTED", last_sync_at: null, note: null };
-}
+export const CORE_BANKING_STATUS: IntegrationStatus = {
+  code: "CBS",
+  name: "Core banking system",
+  status: "NOT_CONNECTED",
+  last_sync_at: null,
+  note: "Not connected, by design. Operations books facilities and makes payments in Core Banking; ARAF records the references and evidence.",
+};
 
-/** The adapter in use. There is none until a connection is built and verified. */
-export function coreBankingAdapter(): CoreBankingAdapter | null {
-  return null;
+/** Always NOT_CONNECTED, whatever any stored setting says. Kept async for existing callers. */
+export async function cbsStatus(_q?: Db): Promise<IntegrationStatus> {
+  return CORE_BANKING_STATUS;
 }

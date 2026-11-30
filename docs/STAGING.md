@@ -111,6 +111,7 @@ See [EMAIL.md](EMAIL.md) for DNS and verification details.
 | `TRUSTED_PROXY_HOPS` | `1` |
 | `MAX_UPLOAD_BYTES` | `4194304` |
 | `OFFER_PDF_CONVERTER` | `none` |
+| `ANTHROPIC_API_KEY` | Leave empty until the Bank approves D-15 (ARAF document reading). Set it on **both** Vercel (Feature controls shows whether it is configured) and the Render worker (which does the reading). Use a staging-only key with a monthly spend limit. |
 
 4. Deploy the `staging` branch and confirm the build succeeds.
 

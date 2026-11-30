@@ -1,6 +1,7 @@
 "use client";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { createDraftAction } from "../actions";
+import { AttributionFields, type Attribution } from "./AttributionFields";
 
 const TYPES = [
   { v: "INDIVIDUAL", t: "Individual", d: "A person trading in their own name. BVN required." },
@@ -8,10 +9,11 @@ const TYPES = [
   { v: "LIMITED", t: "Limited", d: "Limited company: company name and every director with their BVN." },
 ];
 
-export function NewRequestForm({ roles, defaultRole }: { roles: { value: string; label: string }[]; defaultRole: string }) {
+export function NewRequestForm({ roles, defaultRole, attribution }: { roles: { value: string; label: string }[]; defaultRole: string; attribution: Attribution }) {
   return (
     <ActionForm action={createDraftAction} refreshOnSuccess={false}>
       <input type="hidden" name="customerCategory" value="BUSINESS_OWNER" />
+      <AttributionFields a={attribution} />
       <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
         <legend style={{ fontWeight: 700, marginBottom: 8 }}>Applicant type</legend>
         <div className="choice-grid">

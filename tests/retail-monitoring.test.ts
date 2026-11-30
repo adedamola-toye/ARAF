@@ -4,7 +4,7 @@ import { resetDb } from "./helpers";
 import { ctxFor, makePdf } from "@/server/demo/scenario";
 import { applyConfig, approveRetailTemplates, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { repaymentMonitor, retailBreakdown, retailScope } from "@/server/retail-reports";
-import { cbsStatus, coreBankingAdapter } from "@/server/integrations/cbs";
+import { cbsStatus } from "@/server/integrations/cbs";
 import { recordRepayment } from "@/server/domain/retail-ops";
 import { uploadDocument } from "@/server/domain/documents";
 import { addDaysToDateString, lagosDate } from "@/server/time";
@@ -72,7 +72,6 @@ describe("repayment monitoring", () => {
     expect(m.sources).toEqual([expect.objectContaining({ source: "MANUAL_EVIDENCE", count: 1 })]);
     expect(m.pdo).toMatchObject({ status: "AWAITING_DEFINITION", definition: null });
     expect((await cbsStatus(db)).status).toBe("NOT_CONNECTED");
-    expect(coreBankingAdapter()).toBeNull();
   });
 });
 

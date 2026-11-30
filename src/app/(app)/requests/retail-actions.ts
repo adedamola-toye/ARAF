@@ -33,6 +33,8 @@ export async function createRetailDraftAction(_p: ActionState, fd: FormData): Pr
         profile: str(fd, "profile"),
         structure: str(fd, "structure") || null,
         applicantType: str(fd, "applicantType") as ApplicantType,
+        daoCode: str(fd, "daoCode"),
+        branchCode: str(fd, "branchCode") || null,
       })
     ).id;
   } catch (e) {
@@ -52,6 +54,7 @@ interface RetailPayload {
   structure: string;
   tenor: string;
   yearsInOperation: string;
+  repayment?: { bankName: string; accountNumber: string; accountName: string; branch: string; townCity: string } | null;
   expectedLockVersion: number | null;
 }
 
@@ -96,6 +99,7 @@ function parseRetailPayload(raw: string) {
     bvn: p.bvn || null,
     tin: p.tin || null,
     directors: p.directors,
+    repaymentAccount: p.repayment ?? null,
     expectedLockVersion: p.expectedLockVersion,
   };
 }
@@ -107,7 +111,7 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
   let savedAt = "";
   try {
     const parsed = parseRetailPayload(str(fd, "payload"));
-    const r = await saveRetailDraft(ctx, appId, { data: parsed.data, structure: parsed.structure, bvn: parsed.bvn, tin: parsed.tin, directors: parsed.directors });
+    const r = await saveRetailDraft(ctx, appId, { data: parsed.data, structure: parsed.structure, bvn: parsed.bvn, tin: parsed.tin, directors: parsed.directors, repaymentAccount: parsed.repaymentAccount });
     savedAt = r.savedAt;
     if (intent === "submit") {
       const taskId = str(fd, "taskId");
@@ -154,7 +158,7 @@ export async function proposeBeneficiaryAction(_p: ActionState, fd: FormData): P
 export async function requestExceptionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const { ctx } = await requireUser();
   try {
-    await requestException(ctx, str(fd, "applicationId"), { type: str(fd, "type") as "AFS" | "DSR", reason: str(fd, "reason"), evidenceDocumentIds: fd.getAll("evidence").map(String) });
+    await requestException(ctx, str(fd, "applicationId"), { type: str(fd, "type") as "AFS" | "DSR" | "MANUAL_ASSESSMENT", reason: str(fd, "reason"), evidenceDocumentIds: fd.getAll("evidence").map(String) });
     return { ok: true, message: "Exception requested. The configured authority has been notified.", nonce: Date.now() };
   } catch (e) {
     return toActionError(e);
@@ -193,6 +197,7 @@ export async function finalAssessmentAction(_p: ActionState, fd: FormData): Prom
       incomeBasisKobo: income,
       annualInflowKobo: annualInflow,
       adjustmentNote: str(fd, "adjustmentNote"),
+      verifiedChangeReason: str(fd, "verifiedChangeReason"),
       incomeBasisNote: str(fd, "incomeBasisNote"),
       statementFrom: str(fd, "statementFrom") || null,
       statementTo: str(fd, "statementTo") || null,

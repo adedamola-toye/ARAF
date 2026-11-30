@@ -11,6 +11,7 @@ import { formatLagos } from "@/server/time";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
 import { UploadPanel } from "@/components/UploadPanel";
+import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 
@@ -50,6 +51,9 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
     <section className="card" aria-labelledby="h-up">
       <h2 id="h-up">Upload documents</h2>
       <UploadPanel applicationId={app.id} categories={orderedCats.map((x) => ({ code: x, label: `${CATEGORY_LABEL[x]}${required.has(x) ? " (required)" : ""}` }))} withMeta />
+      <p className="small muted" style={{ marginBottom: 0 }}>
+        Upload a replacement directly — earlier versions are kept as superseded, so you do not need to delete them. You can remove a file uploaded in error before the request is submitted.
+      </p>
       {docs.length > 0 && (
         <ul className="doc-list small">
           {docs.map((d) => (
@@ -59,6 +63,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
               {d.meta?.coverageFrom ? ` · ${d.meta.coverageFrom} to ${d.meta.coverageTo}` : ""}
               {d.scan_status === "QUARANTINED" && <span className="badge badge-warn">Quarantined</span>}
               {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected: {d.review_reason}</span>}
+              <DeleteDocumentButton documentId={d.id} />
             </li>
           ))}
         </ul>
@@ -148,6 +153,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         beneficiaryRequired={!!readiness.config?.config.beneficiaryRequired}
         data={{
           text: {
+            daoCode: data.daoCode,
+            branchCode: data.branchCode,
             customerName: data.customerName,
             businessName: data.businessName,
             companyName: data.companyName,
@@ -192,6 +199,13 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         maskedBvn={version?.bvn_last4 ? maskWithLast4(version.bvn_last4) : null}
         maskedTin={version?.tin_last4 ? maskWithLast4(version.tin_last4, 10) : null}
         directors={(c.working ? (await db.query("SELECT id, full_name, bvn_last4 FROM application_directors WHERE version_id = $1 ORDER BY position", [c.working.id])).rows : c.directors).map((d: { id: string; full_name: string; bvn_last4: string }) => ({ id: d.id, fullName: d.full_name, masked: maskWithLast4(d.bvn_last4) }))}
+        repayment={(app.repayment_account as { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null) ? {
+          bankName: (app.repayment_account as { bankName?: string }).bankName ?? "",
+          accountNumber: (app.repayment_account as { accountNumber?: string }).accountNumber ?? "",
+          accountName: (app.repayment_account as { accountName?: string }).accountName ?? "",
+          branch: (app.repayment_account as { branch?: string }).branch ?? "",
+          townCity: (app.repayment_account as { townCity?: string }).townCity ?? "",
+        } : null}
         vendors={[...vendorMap.values()]}
         locations={locations.map((l) => ({ id: l.id, state: l.state, city: l.city, outletType: l.outlet_type, name: l.name, oss: l.oss_name ?? null }))}
         rmLocations={rmLocations.map((l) => ({ id: l.id, label: `${l.name} · ${OUTLET_TYPE_LABELS[l.outlet_type]} · ${l.city}, ${l.state}` }))}

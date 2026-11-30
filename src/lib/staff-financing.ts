@@ -55,6 +55,7 @@ export const STAFF_STATUSES = [
   "DISBURSEMENT_IN_PROGRESS",
   "COMPLETED",
   "DECLINED",
+  "WITHDRAWN",
 ] as const;
 export type StaffStatus = (typeof STAFF_STATUSES)[number];
 
@@ -72,6 +73,7 @@ export const STAFF_STATUS_LABELS: Record<StaffStatus, string> = {
   DISBURSEMENT_IN_PROGRESS: "Disbursement in progress",
   COMPLETED: "Completed",
   DECLINED: "Declined",
+  WITHDRAWN: "Withdrawn — product retired",
 };
 
 /** Queue that owns the next action at each status (for tracking screens). */
@@ -89,6 +91,7 @@ export const STAFF_STATUS_QUEUE: Record<StaffStatus, string> = {
   DISBURSEMENT_IN_PROGRESS: "Disbursement Officer",
   COMPLETED: "None (completed)",
   DECLINED: "None (closed)",
+  WITHDRAWN: "None (closed)",
 };
 
 export const STAFF_NEXT_ACTION: Record<StaffStatus, string> = {
@@ -105,6 +108,7 @@ export const STAFF_NEXT_ACTION: Record<StaffStatus, string> = {
   DISBURSEMENT_IN_PROGRESS: "Disbursement Officer is processing the payment.",
   COMPLETED: "No action. The facility has been disbursed.",
   DECLINED: "No further action.",
+  WITHDRAWN: "No further action. Staff Salary Advance has been retired.",
 };
 
 export type StaffStatusTone = "badge-blue" | "badge-green" | "badge-red" | "badge-warn" | "badge-yellow" | "";
@@ -122,6 +126,7 @@ export const STAFF_STATUS_TONE: Record<StaffStatus, StaffStatusTone> = {
   DISBURSEMENT_IN_PROGRESS: "badge-blue",
   COMPLETED: "badge-green",
   DECLINED: "badge-red",
+  WITHDRAWN: "",
 };
 
 export const DOCUMENTATION_STATUS_LABELS: Record<string, string> = {
@@ -149,3 +154,25 @@ export const APPLICANT_SUPPORTING_CATEGORIES: StaffDocCategory[] = ["PAYSLIP", "
 export const OFFER_ACCEPTANCE_HOURS = 24;
 /** A reminder is sent once when this many hours or fewer remain before the offer deadline. */
 export const OFFER_REMINDER_HOURS = 4;
+
+/**
+ * Automatic eligibility from the verified salary register (server recomputes; the browser only displays).
+ *   limit     = verified monthly salary × eligibility percentage, rounded down to the kobo
+ *   available = limit − outstanding advances − amounts reserved by requests in progress (never below zero)
+ * Example: ₦1,900,000 × 50% = ₦950,000 limit.
+ */
+export function eligibilityLimitKobo(monthlySalaryKobo: number, percentBps: number): number {
+  if (!Number.isSafeInteger(monthlySalaryKobo) || monthlySalaryKobo <= 0) return 0;
+  return Number((BigInt(monthlySalaryKobo) * BigInt(percentBps)) / 10000n);
+}
+
+export function availableKobo(limitKobo: number, outstandingKobo: number, reservedKobo: number): number {
+  return Math.max(0, limitKobo - outstandingKobo - reservedKobo);
+}
+
+/** Preset amounts for the slider: quarter steps of the available limit, rounded down to ₦1,000. */
+export function presetAmounts(availableKoboValue: number): number[] {
+  const step = 100_000; // ₦1,000
+  const out = [0.25, 0.5, 0.75].map((f) => Math.floor((availableKoboValue * f) / step) * step).filter((v) => v > 0);
+  return [...new Set([...out, availableKoboValue])];
+}
