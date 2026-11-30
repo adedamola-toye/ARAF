@@ -70,6 +70,24 @@ async function act(email: string, ref: string, action: Parameters<typeof actOnCa
   return actOnCase(await ctxFor(email), { caseId: c.id, action, note, lockVersion: c.lock_version });
 }
 
+async function actWith(email: string, ref: string, action: Parameters<typeof actOnCase>[1]["action"], extra: { reference?: string; amountKobo?: string }) {
+  const c = await caseByRef(ref);
+  return actOnCase(await ctxFor(email), { caseId: c.id, action, note: "Recorded from the bank's system.", lockVersion: c.lock_version, ...extra });
+}
+
+async function approved() {
+  const ref = (await submit()).json.araf_reference!;
+  await act("co1@altbank.ng", ref, "START_EVALUATION");
+  await act("co1@altbank.ng", ref, "COMPLETE_EVALUATION");
+  await act("lead1@altbank.ng", ref, "RECOMMEND_APPROVAL");
+  await act("unit.head@altbank.ng", ref, "APPROVE");
+  return ref;
+}
+
+function report(ref: string, type: string, eventId: string, sequence: number) {
+  return JSON.stringify({ eventId, arafReference: ref, applicationReference: "PWA-APP-0001", type, sequence, occurredAt: new Date().toISOString(), data: {} });
+}
+
 async function callbacks(ref: string) {
   return (
     await db.query(
@@ -233,6 +251,54 @@ describe("Pay with ARAF review workflow", () => {
     await processPwaCallbacks(later, 20, fake);
     expect(seen.map((s) => s.stage)).toEqual(["UNDER_REVIEW", "UNDER_REVIEW", "REJECTED"]);
     expect((await callbacks(ref)).map((x) => x.status)).toEqual(["SENT", "SENT"]);
+  });
+});
+
+describe("Pay with ARAF booking and vendor payment (CAD)", () => {
+  it("books once the customer is ready, then pays the vendor with maker-checker, reporting each step back", async () => {
+    const ref = await approved();
+    // Nothing to book until Pay with ARAF says the customer has signed and set up repayments.
+    await expect(actWith("do1@altbank.ng", ref, "RECORD_BOOKING", { reference: "BK-0001" })).rejects.toThrow(/not available/);
+    const r = await reportRoute(signed("POST", "/api/integrations/pay-with-araf/reports", report(ref, "READY_FOR_BOOKING", "pwa-evt-ready-1", 1)));
+    expect(r.status).toBe(200);
+    expect((await caseByRef(ref)).stage).toBe("READY_FOR_BOOKING");
+
+    // Credit staff cannot book; CAD can.
+    await expect(actWith("co1@altbank.ng", ref, "RECORD_BOOKING", { reference: "BK-0001" })).rejects.toThrow();
+    await expect(actWith("do1@altbank.ng", ref, "RECORD_BOOKING", { reference: "x" })).rejects.toThrow(/reference/);
+    await actWith("do1@altbank.ng", ref, "RECORD_BOOKING", { reference: "BK-0001" });
+    expect((await caseByRef(ref)).stage).toBe("BOOKED");
+
+    // The payment must be exactly the financed amount (₦3,000,000).
+    await expect(actWith("do1@altbank.ng", ref, "RECORD_VENDOR_PAYMENT", { reference: "NIP-0001", amountKobo: "299999999" })).rejects.toThrow(/financed amount/);
+    await expect(actWith("do1@altbank.ng", ref, "RECORD_VENDOR_PAYMENT", { reference: "NIP-0001" })).rejects.toThrow(/financed amount/);
+    await actWith("do1@altbank.ng", ref, "RECORD_VENDOR_PAYMENT", { reference: "NIP-0001", amountKobo: "300000000" });
+    expect((await caseByRef(ref)).stage).toBe("PAYMENT_RECORDED");
+    // The officer who recorded the payment cannot confirm it.
+    await expect(act("do1@altbank.ng", ref, "CONFIRM_VENDOR_PAYMENT")).rejects.toThrow(/another officer/);
+    await act("do2@altbank.ng", ref, "CONFIRM_VENDOR_PAYMENT");
+    const c = await caseByRef(ref);
+    expect(c.stage).toBe("VENDOR_PAID");
+    expect(c.booking_reference).toBe("BK-0001");
+    expect(c.vendor_payment_reference).toBe("NIP-0001");
+    expect(c.payment_confirmed_by).toBe(await staffId("do2@altbank.ng"));
+
+    const sent = (await callbacks(ref)).map((x) => x.body);
+    expect(sent.map((b) => b.stage)).toEqual(["UNDER_REVIEW", "APPROVED", "BOOKED", "VENDOR_PAID"]);
+    expect(sent[2].booking_reference).toBe("BK-0001");
+    expect(sent[3]).toMatchObject({ payment_reference: "NIP-0001", amount_kobo: "300000000" });
+  });
+
+  it("lets the checking officer send a wrong payment back, and nothing is reported until it is confirmed", async () => {
+    const ref = await approved();
+    await reportRoute(signed("POST", "/api/integrations/pay-with-araf/reports", report(ref, "READY_FOR_BOOKING", "pwa-evt-ready-2", 1)));
+    await actWith("do1@altbank.ng", ref, "RECORD_BOOKING", { reference: "BK-0002" });
+    await actWith("do1@altbank.ng", ref, "RECORD_VENDOR_PAYMENT", { reference: "NIP-WRONG", amountKobo: "300000000" });
+    await act("do2@altbank.ng", ref, "RETURN_VENDOR_PAYMENT", "Wrong beneficiary account.");
+    const c = await caseByRef(ref);
+    expect(c.stage).toBe("BOOKED");
+    expect(c.vendor_payment_reference).toBeNull();
+    expect((await callbacks(ref)).map((x) => x.body.stage)).toEqual(["UNDER_REVIEW", "APPROVED", "BOOKED"]);
   });
 });
 

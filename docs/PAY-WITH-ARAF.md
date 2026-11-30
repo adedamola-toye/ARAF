@@ -73,6 +73,34 @@ Callbacks sent to Pay with ARAF:
 | Approve | `APPROVED` (decision `APPROVED`) |
 | Reject | `REJECTED` (decision `REJECTED`). The internal reason is not sent. |
 
+## Booking and vendor payment (CAD)
+
+There is no core-banking connection in Pay with ARAF. ARAF's CAD books the financing and pays the vendor
+in the Bank's own systems, then records the references here (D-038 in Pay with ARAF).
+
+`APPROVED → READY_FOR_BOOKING → BOOKED → PAYMENT_RECORDED → VENDOR_PAID`
+
+* Pay with ARAF sends the report `READY_FOR_BOOKING` once the customer has signed the documents, activated
+  the direct debit and linked a backup card. The case moves from `APPROVED` to `READY_FOR_BOOKING` and the
+  Disbursement Officers are notified. Nothing can be booked before that.
+* **Disbursement Officers** (`DISBURSEMENT_OFFICER_1/2`) act at these stages; credit staff cannot.
+* The case page shows CAD the vendor's full payee details (bank, bank code, account number, account name),
+  the financed amount, and the references once recorded. Other viewers see the account number masked.
+* **Record booking**: the booking reference. Callback `BOOKED` with `booking_reference`.
+* **Record vendor payment**: the payment reference. The amount is always the financed amount (the customer's
+  equity goes to the merchant directly); any other amount is refused.
+* **Confirm vendor payment**: a **different** officer checks the payment and confirms it. Callback
+  `VENDOR_PAID` with `payment_reference` and `amount_kobo`. Pay with ARAF then runs its goods-release gate.
+* **Send back**: the checking officer returns a wrong payment record to `BOOKED`; nothing is reported.
+
+| Action in ARAF | Callback stage |
+|---|---|
+| Record booking | `BOOKED` (`booking_reference`) |
+| Confirm vendor payment | `VENDOR_PAID` (`payment_reference`, `amount_kobo`) |
+
+Pay with ARAF refuses a `VENDOR_PAID` callback whose amount differs from the financed amount and raises a
+critical exception there; the goods are not released.
+
 The worker delivers callbacks from `pwa_callback_outbox`:
 
 * Each case's callbacks go out in sequence order; a later one waits until the earlier ones are delivered.
@@ -101,7 +129,8 @@ is no longer active, or if their ARAF session was revoked.
 
 ## Data model (migration 062)
 
-* `pwa_cases`
+* `pwa_cases` (with `booking_reference`, `booked_by`, `vendor_payment_reference`, `vendor_payment_amount_kobo`,
+  `payment_recorded_by`, `payment_confirmed_by`, `vendor_paid_at`)
 * `pwa_case_events` (append-only)
 * `pwa_execution_reports` (append-only, unique event id)
 * `pwa_callback_outbox`

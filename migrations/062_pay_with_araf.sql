@@ -23,12 +23,21 @@ CREATE TABLE pwa_cases (
   tenor_months        int,
   annual_rate_bps     int,
   payload_enc         text NOT NULL,                     -- full submission, encrypted (contains BVN and account numbers)
-  stage               text NOT NULL CHECK (stage IN ('RECEIVED','BUSINESS_EVALUATION','CREDIT_REVIEW','APPROVAL','INFO_REQUESTED','APPROVED','REJECTED')),
+  stage               text NOT NULL CHECK (stage IN ('RECEIVED','BUSINESS_EVALUATION','CREDIT_REVIEW','APPROVAL','INFO_REQUESTED','APPROVED','REJECTED','READY_FOR_BOOKING','BOOKED','PAYMENT_RECORDED','VENDOR_PAID')),
   stage_before_info   text,
   sequence            int NOT NULL DEFAULT 0,            -- last callback sequence sent to Pay with ARAF
   recommended_by      uuid REFERENCES staff(id),
   decided_by          uuid REFERENCES staff(id),
   execution_status    text,                              -- latest execution report type from Pay with ARAF
+  -- Booking and vendor payment are done by ARAF's CAD (Pay with ARAF has no core-banking connection).
+  booking_reference   text,
+  booked_by           uuid REFERENCES staff(id),
+  booked_at           timestamptz,
+  vendor_payment_reference  text,
+  vendor_payment_amount_kobo bigint CHECK (vendor_payment_amount_kobo IS NULL OR vendor_payment_amount_kobo > 0),
+  payment_recorded_by uuid REFERENCES staff(id),
+  payment_confirmed_by uuid REFERENCES staff(id),
+  vendor_paid_at      timestamptz,
   lock_version        int NOT NULL DEFAULT 0,
   received_at         timestamptz NOT NULL,
   decided_at          timestamptz,

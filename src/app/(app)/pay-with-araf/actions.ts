@@ -11,7 +11,7 @@ export async function pwaCaseAction(_prev: ActionState, fd: FormData): Promise<A
   try {
     const action = s(fd, "action") as PwaAction;
     if (!PWA_ACTIONS.includes(action)) throw invalid("Unknown action.");
-    await actOnCase(ctx, { caseId: s(fd, "caseId"), action, note: s(fd, "reason"), lockVersion: Number(s(fd, "lockVersion")) });
+    await actOnCase(ctx, { caseId: s(fd, "caseId"), action, note: s(fd, "reason"), lockVersion: Number(s(fd, "lockVersion")), reference: s(fd, "reference") || undefined, amountKobo: s(fd, "amountKobo") || undefined });
     return { ok: true, message: `${actionLabel(action)}: done.`, nonce: Date.now() };
   } catch (e) {
     return toActionError(e);

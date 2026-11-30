@@ -5,7 +5,7 @@ import { config } from "@/server/config";
 import { formatLagos } from "@/server/time";
 import { formatNaira } from "@/lib/altphones";
 import { actionLabel, availableActions, getCase, PWA_STAGE_LABELS, type PwaAction, type PwaStage } from "@/server/paywitharaf/cases";
-import { PWA_VIEW_ROLES } from "@/server/paywitharaf/roles";
+import { PWA_CAD_ROLES, PWA_VIEW_ROLES } from "@/server/paywitharaf/roles";
 import { CaseActions, RetryCallbacks } from "./CaseActions";
 
 export const metadata = { title: "Pay with ARAF application" };
@@ -15,6 +15,8 @@ const PLACEHOLDERS: Partial<Record<PwaAction, string>> = {
   REJECT: "Reason for rejection (internal; the customer is told the financing was declined)",
   RECOMMEND_APPROVAL: "Recommendation summary",
   APPROVE: "Approval note",
+  CONFIRM_VENDOR_PAYMENT: "Confirmation note (e.g. checked against the payment system)",
+  RETURN_VENDOR_PAYMENT: "Why the payment record is being sent back",
 };
 
 type Obj = Record<string, unknown>;
@@ -49,6 +51,9 @@ export default async function PayWithArafCase({ params }: { params: Promise<{ id
   const { case: c, submission, events, reports, callbacks } = await getCase(ctx, id);
   const s = o(submission);
   const cust = o(s.customer);
+  const payee = o(s.settlement_beneficiary);
+  const isCad = roles.some((r) => PWA_CAD_ROLES.includes(r));
+  const showExecution = ["READY_FOR_BOOKING", "BOOKED", "PAYMENT_RECORDED", "VENDOR_PAID"].includes(c.stage);
   const fin = o(s.financing);
   const seed = o(s.seedfi_assessment);
   const peri = o(s.periculum_analysis);
@@ -89,10 +94,25 @@ export default async function PayWithArafCase({ params }: { params: Promise<{ id
           />
         </section>
       </div>
+      {showExecution && (
+        <section className="card">
+          <h2>Booking and vendor payment</h2>
+          <p className="muted small">The customer has signed, authorised the direct debit and added a backup card. CAD books the financing, then pays the vendor; a second officer confirms the payment.</p>
+          <Facts
+            rows={[
+              ["Pay to", `${txt(payee.account_name)} · ${txt(payee.bank)}`],
+              ["Account number", isCad ? txt(payee.account_number) : txt(payee.account_masked)],
+              ["Amount", formatNaira(c.financing_kobo)],
+              ["Booking reference", txt(c.booking_reference)],
+              ["Payment reference", txt(c.vendor_payment_reference)],
+            ]}
+          />
+        </section>
+      )}
       <section className="card">
         <h2>Decision</h2>
         {c.recommended_by && c.stage === "APPROVAL" && <p className="muted small">Approval must come from a Credit Lead or the Unit Head who did not recommend it.</p>}
-        <CaseActions caseId={c.id} lockVersion={c.lock_version} actions={actions} />
+        <CaseActions caseId={c.id} lockVersion={c.lock_version} actions={actions} amountKobo={c.financing_kobo} amountText={formatNaira(c.financing_kobo)} />
       </section>
       <section className="card">
         <h2>History</h2>

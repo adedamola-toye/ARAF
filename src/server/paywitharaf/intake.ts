@@ -7,7 +7,7 @@ import { audit } from "../audit";
 import { encryptField, sha256Hex } from "../crypto";
 import { notifyRoleHolders } from "../domain/notifications";
 import { nextRef } from "../altphones/core";
-import { PWA_OPERATOR_ROLES } from "./roles";
+import { PWA_CAD_ROLES, PWA_OPERATOR_ROLES } from "./roles";
 import { enqueueCallback, recordCaseEvent, type PwaCase } from "./cases";
 
 /** Amounts arrive as integer-kobo strings (bigint-safe); null where Pay with ARAF has no value. */
@@ -46,6 +46,7 @@ export const reportSchema = z
     applicationReference: z.string().min(3).max(80),
     type: z.enum([
       "CUSTOMER_INFORMATION_PROVIDED",
+      "READY_FOR_BOOKING",
       "EQUITY_CONFIRMED",
       "BOOKING_CONFIRMED",
       "BOOKING_FAILED",
@@ -189,6 +190,13 @@ export async function receiveReport(ctx: Ctx, rawBody: string): Promise<{ eventR
     );
     if (r.type === "CUSTOMER_INFORMATION_PROVIDED") {
       if (c.stage === "INFO_REQUESTED") await resumeAfterInfo(tx, ctx, c, typeof data.note === "string" ? data.note : null);
+    } else if (r.type === "READY_FOR_BOOKING") {
+      // The customer signed, authorised the direct debit and added a backup card: CAD can book and pay the vendor.
+      if (c.stage === "APPROVED") {
+        const u = await one<PwaCase>(tx, "UPDATE pwa_cases SET stage = 'READY_FOR_BOOKING', execution_status = $2, lock_version = lock_version + 1, updated_at = $3 WHERE id = $1 RETURNING *", [c.id, r.type, ctx.now]);
+        await recordCaseEvent(tx, ctx, u, { action: "READY_FOR_BOOKING", from: "APPROVED", to: "READY_FOR_BOOKING", actorName: "Pay with ARAF", note: null });
+        await notifyRoleHolders(tx, ctx.now, PWA_CAD_ROLES, { kind: "PWA_BOOK", title: `Book Pay with ARAF ${c.ref}`, body: `${c.customer_name}: documents signed, direct debit and backup card in place. Book the financing, then pay the vendor.`, link: `/pay-with-araf/${c.id}`, dedupeKey: `pwa-book:${c.id}` });
+      }
     } else {
       await tx.query("UPDATE pwa_cases SET execution_status = $2, updated_at = $3 WHERE id = $1", [c.id, r.type, ctx.now]);
     }
