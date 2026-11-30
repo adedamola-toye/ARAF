@@ -42,6 +42,9 @@ export async function GET(req: Request) {
     } else if (dataset === "kyc") {
       headers = ["Request", "Team Lead", "Reason given", "Skipped at (UTC)"];
       rows = o.kyc.map((k) => [k.ref, k.team_lead, k.reason, new Date(k.decided_at).toISOString()]);
+    } else if (dataset === "bottlenecks") {
+      headers = ["Stage", "Open", "Average wait (hours)", "Longest wait (hours)", "Target (hours)", "Over target"];
+      rows = o.bottlenecks.map((b) => [b.stage, b.n, (b.avg_secs / 3600).toFixed(1), (b.max_secs / 3600).toFixed(1), b.target_hours ?? "", b.target_hours === null ? "" : b.overdue]);
     } else if (dataset === "queues") {
       headers = ["Stage", "Open", "Unassigned", "Oldest since (UTC)"];
       rows = o.queues.map((q) => [q.stage, q.n, q.unassigned, new Date(q.oldest).toISOString()]);

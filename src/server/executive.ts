@@ -48,6 +48,18 @@ export async function executiveOverview(q: Db, now: Date) {
   const queues = await many<{ stage: string; n: string; unassigned: string; oldest: Date }>(
     `SELECT stage, count(*)::text AS n, count(*) FILTER (WHERE assignee_id IS NULL)::text AS unassigned, min(entered_at) AS oldest FROM tasks WHERE status = 'OPEN' GROUP BY stage ORDER BY count(*) DESC`,
   );
+  const bottlenecks = await many<{ stage: string; n: string; avg_secs: string | null; max_secs: string | null; target_hours: number | null; overdue: string }>(
+    `SELECT t.stage, count(*)::text AS n,
+            avg(extract(epoch FROM ($1::timestamptz - t.entered_at)))::text AS avg_secs,
+            max(extract(epoch FROM ($1::timestamptz - t.entered_at)))::text AS max_secs,
+            max(st.target_hours) AS target_hours,
+            count(*) FILTER (WHERE st.target_hours IS NOT NULL AND t.entered_at + make_interval(hours => st.target_hours) < $1::timestamptz)::text AS overdue
+       FROM tasks t LEFT JOIN service_targets st ON st.stage = t.stage
+      WHERE t.status = 'OPEN'
+      GROUP BY t.stage
+      ORDER BY avg(extract(epoch FROM ($1::timestamptz - t.entered_at))) DESC`,
+    [now],
+  );
   const altQueues = await many<{ status: string; n: string }>(
     `SELECT status, count(*)::text AS n FROM altphones_applications WHERE status IN ('UNDER_BPM_REVIEW','UNDER_PM_REVIEW','UNDER_UNIT_HEAD_REVIEW','APPROVED') AND NOT legacy GROUP BY status`,
   );
@@ -104,6 +116,14 @@ export async function executiveOverview(q: Db, now: Date) {
     repayments: { retailKobo: num(repay.retail), historicalKobo: num(repay.hist) },
     outstanding: { facilities: num(outstanding.n), kobo: num(outstanding.v), historicalAccounts: num(histOutstanding.n), historicalKobo: num(histOutstanding.v) },
     queues,
+    bottlenecks: bottlenecks.map((b) => ({
+      stage: b.stage,
+      n: num(b.n),
+      avg_secs: num(b.avg_secs),
+      max_secs: num(b.max_secs),
+      target_hours: b.target_hours === null ? null : Number(b.target_hours),
+      overdue: num(b.overdue),
+    })),
     altQueues,
     productivity,
     bpm,
