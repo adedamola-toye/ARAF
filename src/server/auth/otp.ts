@@ -66,7 +66,7 @@ export async function requestOtp(ctx: Ctx, rawEmail: string): Promise<{ message:
       text: simpleEmail([
         `Your one-time sign-in code is: ${code}`,
         `It expires in ${Math.round(config.otpTtlSeconds / 60)} minutes and can be used once.`,
-        "If you did not request this code, contact Information Security.",
+        "If you did not request this code, contact the ARAF team.",
       ]),
       attachments: [],
     });

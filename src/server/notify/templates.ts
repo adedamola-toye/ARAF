@@ -4,6 +4,8 @@ import { formatKobo } from "../money";
 import { formatLagos } from "../time";
 import { STAGE_LABELS, REQUIRED_ACTION, type Stage } from "../domain/stages";
 
+const EMAIL_SIGN_OFF = `${PLATFORM_NAME} · Alternative Bank`;
+
 /** Notifications never include BVN/TIN values. */
 export interface AssessmentSummary {
   aprPercent: string;
@@ -68,11 +70,11 @@ export function assignmentEmail(p: {
       "",
       `Open the case (sign-in required): ${caseLink(p.applicationId, p.taskId)}`,
       "",
-      "A platform by The Alternative Bank. Internal use only.",
+      EMAIL_SIGN_OFF,
     ].join("\n"),
   };
 }
 
 export function simpleEmail(lines: string[]) {
-  return [PLATFORM_NAME, "", ...lines, "", "A platform by The Alternative Bank. Internal use only."].join("\n");
+  return [PLATFORM_NAME, "", ...lines, "", EMAIL_SIGN_OFF].join("\n");
 }

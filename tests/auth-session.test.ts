@@ -72,9 +72,15 @@ describe("OTP sign-in", () => {
     await expect(requestOtp(ctxAt(now), "co2@altbank.ng")).rejects.toThrow(/Too many/);
   });
 
-  it("a requested workspace never grants a role the user does not hold", async () => {
-    const login = await signIn("co1@altbank.ng", new Date(), "RM");
+  it("refuses a requested workspace the user does not hold, with a clear message; staff option opens their real role", async () => {
+    await expect(signIn("co1@altbank.ng", new Date(), "RM")).rejects.toThrow(/does not hold that role/);
+    const login = await signIn("co1@altbank.ng", new Date());
     expect(login.activeRole).toBe("CREDIT_OFFICER_1");
+  });
+
+  it("maps the Delight Officer / Smile Associate workspace to the role held", async () => {
+    const login = await signIn("sa.tobi@altbank.ng", new Date(), "DELIGHT_OFFICER");
+    expect(login.activeRole).toBe("SMILE_ASSOCIATE");
   });
 });
 
