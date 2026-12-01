@@ -39,7 +39,7 @@ function Result({ c }: { c: CreditCheckRow }) {
 }
 
 /**
- * SeedFi credit check panel (Pass continues online; Fair and Fail are redirected to the offline process). Used by
+ * SeedFi credit check panel (Pass and Fair continue online; Fail is redirected to the offline process). Used by
  * the Relationship Manager retail route (BVN from the saved draft) and Staff Request (the applicant enters their BVN).
  */
 export function CreditCheckPanel({
@@ -67,7 +67,7 @@ export function CreditCheckPanel({
         <span className={`badge ${done ? "badge-green" : "badge-warn"}`}>{done ? "Done" : "Required before submission"}</span>
       </div>
       <p className="small muted" style={{ margin: 0 }}>
-        Only a Pass lets the request continue online. A Fair or Fail result must continue offline with the bank. A Seed Score is valid for 30 days.
+        Pass or Fair lets the request continue online. A Fail result must continue offline with the bank. A Seed Score is valid for 30 days.
       </p>
       {persons.length === 0 && <p className="small">Save the BVN in the request first.</p>}
       {persons.map((p) => (
@@ -82,7 +82,7 @@ export function CreditCheckPanel({
               This customer must continue the application offline with the bank. Do not submit it online.
             </p>
           )}
-          {canRun && !p.current && !p.offline && p.latest?.outcome !== "FAIL" && p.latest?.outcome !== "FAIR" && (
+          {canRun && !p.current && !p.offline && (
             <ActionForm action={action} className="stack credit-form">
               {Object.entries({ ...hidden, personKey: p.key }).map(([k, v]) => (
                 <input key={k} type="hidden" name={k} value={v} />

@@ -1,9 +1,8 @@
 /**
  * SeedFi credit check on the Relationship Manager retail route. The initiator runs it before submission on the
  * applicant (individual or enterprise proprietor) or, for a limited company, on each director, using the BVN
- * already captured in the draft. Pass or Fair lets the request be submitted. A low score (Fail) no longer closes
- * the request: the RM may "Proceed with Reason" (credit-exception.ts), which submits it for Team Lead and Unit Head
- * review with the original result kept. An unavailable result can never be bypassed.
+ * already captured in the draft. Pass or Fair lets the request be submitted online. A Fail must continue offline
+ * with the bank and cannot be submitted online. An unavailable result can never be bypassed.
  * A check counts only for the BVN currently on the draft and for 30 days.
  */
 import type { Db } from "../db";
@@ -24,7 +23,7 @@ export interface CreditPerson {
   bvnLast4: string | null;
   latest: CreditCheckRow | undefined;
   current: boolean;
-  /** Fair or Fail: the customer must continue offline, not submit this request online. */
+  /** Fail: the customer must continue offline, not submit this request online. */
   offline: boolean;
 }
 
@@ -55,16 +54,8 @@ export async function retailCreditStatus(q: Db, appId: string, now: Date): Promi
     const h = p.bvnEnc ? bvnHash(decryptField(p.bvnEnc)) : null;
     const l = latest.get(p.key);
     const latestForBvn = l && l.bvn_hash === h ? l : undefined;
-    const offline = isCurrentNonPass(latestForBvn, h, now);
-    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now) && latestForBvn?.outcome === "PASS", offline };
+    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now), offline: isCurrentFail(latestForBvn, h, now) };
   });
-}
-
-/** A completed Fair or Fail result for the BVN now on the draft, within the validity period. */
-function isCurrentNonPass(c: CreditCheckRow | undefined, bvnHashNow: string | null, now: Date): boolean {
-  if (!c || c.status !== "COMPLETED" || !bvnHashNow || c.bvn_hash !== bvnHashNow) return false;
-  if (c.outcome !== "FAIR" && c.outcome !== "FAIL") return false;
-  return now.getTime() - new Date(c.created_at).getTime() <= SCORE_VALID_DAYS * 86400_000;
 }
 
 /** A completed low-score (Fail) check, for the BVN now on the draft, within the validity period. */
@@ -73,22 +64,21 @@ export function isCurrentFail(c: CreditCheckRow | undefined, bvnHashNow: string 
   return now.getTime() - new Date(c.created_at).getTime() <= SCORE_VALID_DAYS * 86400_000;
 }
 
-/** People whose current SeedFi result is a low score (qualifies for Proceed with Reason). */
+/** People whose current SeedFi result is a low score (Fail). */
 export async function currentLowScores(q: Db, appId: string, now: Date): Promise<FailedCheck[]> {
   return (await retailCreditStatus(q, appId, now))
     .filter((p) => isCurrentFail(p.latest, p.bvnHash, now))
     .map((p) => ({ checkId: p.latest!.id, person: p.label, score: p.latest!.score === null ? null : Number(p.latest!.score), outcome: "FAIL", checkedAt: new Date(p.latest!.created_at).toISOString() }));
 }
 
-/** Blockers for submission. Only a current Pass continues online; Fair and Fail are directed offline. */
+/** Blockers for submission. A current Pass or Fair continues online; a Fail is directed offline. */
 export async function retailCreditBlockers(q: Db, appId: string, now: Date): Promise<string[]> {
   const st = await retailCreditStatus(q, appId, now);
   const out: string[] = [];
   for (const p of st) {
     if (!p.bvnHash) continue;
     if (p.offline) {
-      const result = p.latest?.outcome === "FAIR" ? "Fair" : "Fail";
-      out.push(`SeedFi returned a ${result} result for ${p.label}. This application must continue offline with the bank; it cannot be submitted online.`);
+      out.push(`SeedFi returned a Fail result for ${p.label}. This application must continue offline with the bank; it cannot be submitted online.`);
       continue;
     }
     if (p.current) continue;
@@ -144,9 +134,7 @@ export async function runRetailCreditCheck(ctx: Ctx, appId: string, personKey: s
         ? `Integration unavailable — not assessed. ${r.error}`
         : r.outcome === "FAIL"
           ? `Credit assessment unsuccessful: SeedFi returned a low credit score (${r.score}) for ${label}. This application must continue offline with the bank.`
-          : r.outcome === "FAIR"
-            ? `SeedFi returned Fair (${r.score}) for ${label}. This application must continue offline with the bank.`
-            : `Seed Score ${r.score} for ${label}: Pass.`;
+          : `Seed Score ${r.score} for ${label}: ${r.outcome === "PASS" ? "Pass" : "Fair"}. You can submit your request.`;
     return { outcome: r.outcome ?? "UNAVAILABLE", message };
   });
 }

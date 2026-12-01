@@ -70,7 +70,7 @@ describe("1. WakeelBoost is offered to Relationship Managers", () => {
   });
 });
 
-describe("2–5. SeedFi Fair/Fail: continue offline", () => {
+describe("2–5. SeedFi Fail: continue offline", () => {
   it("a low score is kept on record, cannot be submitted online, and directs the customer offline", async () => {
     const id = await vf({ submit: false });
     const rm = await ctxFor(RM);

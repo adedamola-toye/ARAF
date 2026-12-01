@@ -36,7 +36,7 @@ const draft = (o: Partial<Parameters<typeof createRetailCase>[0]> = {}) =>
   createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000), submit: false, ...o });
 
 describe("Relationship Manager route — SeedFi credit check", () => {
-  it("blocks submission until the initiator runs the check; a Fair result continues offline", async () => {
+  it("blocks submission until the initiator runs the check; Pass and Fair continue", async () => {
     const id = await draft();
     const rm = await ctxFor("rm.bola@altbank.ng");
     expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Run the SeedFi credit check for Amina Bello/);
@@ -47,9 +47,9 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect(r.outcome).toBe("FAIR");
     expect(bureau.calls[0]).toMatchObject({ firstName: "Synthetic", bvn: expect.stringMatching(/^\d{11}$/) }); // BVN from the saved draft
     const after = await retailReadiness(db, id, new Date());
-    expect(after.blockers.join(" ")).toMatch(/must continue offline/);
-    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
-    expect((await appRow(id)).stage).toBe("DRAFT");
+    expect(after.blockers.join(" ")).not.toMatch(/SeedFi/);
+    await submitApplication(rm, id, randomUUID());
+    expect((await appRow(id)).stage).not.toBe("DRAFT");
   });
 
   it("a low score is redirected offline; an unavailable check never counts", async () => {
