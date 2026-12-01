@@ -8,12 +8,12 @@ import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_
 import { CREDIT_PERSON, TestBureau } from "@/server/demo/altphones-scenario";
 import { applyConfig, approveRetailTemplates, completeAll, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, passRetailCreditChecks, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
-import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-credit";
+import { runRetailCreditCheck } from "@/server/domain/retail-credit";
 import { submitApplication } from "@/server/domain/workflow";
 import { retailReadiness } from "@/server/domain/retail";
-import { acknowledgeCreditException, creditExceptionFor, meaningfulReason, proceedWithReason } from "@/server/domain/credit-exception";
 import { runSlaReminders, slaDeadline, slaPolicy } from "@/server/domain/sla-reminders";
 import { closingStatus, generateClosingDocuments, remitaValues, saveRepaymentAccount, splitName } from "@/server/domain/closing-docs";
+import { saveCorporateGsiTemplate } from "@/server/domain/document-settings";
 import { buildGsiPdf, GSI_DECLARATIONS } from "@/server/domain/closing-pdfs";
 import { completeConfirmation, dispatchForApplication, invoiceConfirmationBlocker, returnConfirmation } from "@/server/domain/invoice-confirmation";
 import { uploadDocument } from "@/server/domain/documents";
@@ -70,8 +70,8 @@ describe("1. WakeelBoost is offered to Relationship Managers", () => {
   });
 });
 
-describe("2–5. SeedFi low score: Proceed with Reason", () => {
-  it("a low score keeps the draft open; submission needs a meaningful reason", async () => {
+describe("2–5. SeedFi Fair/Fail: continue offline", () => {
+  it("a low score is kept on record, cannot be submitted online, and directs the customer offline", async () => {
     const id = await vf({ submit: false });
     const rm = await ctxFor(RM);
     bureau.score = 500;
@@ -79,49 +79,8 @@ describe("2–5. SeedFi low score: Proceed with Reason", () => {
     expect((await app(id)).stage).toBe("DRAFT");
     expect((await audits("CREDIT_CHECK_LOW_SCORE")).length).toBe(1);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Proceed with Reason/);
-    expect(meaningfulReason("ok ok ok ok ok ok ok ok")).toBeTruthy();
-    expect(meaningfulReason("aaaaaaaaaaaaaaaaaaaaaaaaa")).toBeTruthy();
-    await fails(proceedWithReason(rm, id, "please approve", (q) => currentLowScores(q, id, rm.now)), "VALIDATION");
-    await fails(proceedWithReason(await ctxFor("tl.lagos@altbank.ng"), id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now)));
-    await proceedWithReason(rm, id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now));
-    await submitApplication(rm, id, randomUUID());
-    expect((await app(id)).stage).not.toBe("DRAFT");
-    const e = await creditExceptionFor(db, id);
-    expect(e?.status).toBe("PENDING_REVIEW");
-    // the original SeedFi result is unchanged
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/must continue offline/);
     expect((await db.query("SELECT outcome FROM credit_checks WHERE application_id = $1", [id])).rows[0].outcome).toBe("FAIL");
-  });
-
-  it("the Team Lead must acknowledge before deciding; the RM cannot acknowledge; approval settles it", async () => {
-    const id = await vf({ submit: false });
-    const rm = await ctxFor(RM);
-    bureau.score = 500;
-    await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
-    await proceedWithReason(rm, id, "Customer settled the reported arrears last month; statements confirm steady inflows.", (q) => currentLowScores(q, id, rm.now));
-    await submitApplication(rm, id, randomUUID());
-    const t = await openTaskOf(id);
-    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
-    await expect(act(id, "RECOMMEND", { reason: "Viable proposal; DSR within threshold.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true })).rejects.toThrow(/acknowledge/i);
-    await fails(acknowledgeCreditException(rm, id, { acknowledged: true, recommendation: "PROCEED", remarks: "I vouch for this customer." }), "FORBIDDEN");
-    const n = (await db.query("SELECT count(*)::int AS n FROM notifications WHERE application_id = $1 AND title ILIKE '%exception%'", [id])).rows[0].n;
-    expect(n).toBeGreaterThan(0);
-    await acknowledgeCreditException(await ctxFor(t.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Reviewed statements; arrears were settled." });
-    await driveBusinessReview(id);
-    for (let i = 0; i < 6; i++) {
-      const s = await openTaskOf(id);
-      if (s?.stage === "UNIT_HEAD_REVIEW") {
-        await acknowledgeCreditException(await ctxFor(s.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Acceptable as an exception." });
-        break;
-      }
-      if (!s || s.stage === "OFFER_PREPARATION") break;
-      if (s.stage === "FIRST_CREDIT_REVIEW") {
-        const { recordFinal } = await import("@/server/demo/retail-scenario");
-        await recordFinal(id);
-      }
-      await act(id, s.stage === "SECOND_CREDIT_REVIEW" ? ((await app(id)).route === 1 ? "APPROVE" : "PROCEED") : "APPROVE");
-    }
-    expect((await creditExceptionFor(db, id))?.uh_ack_at).toBeTruthy();
   });
 });
 
@@ -174,20 +133,30 @@ describe("9–13. Closing documents on final approval", () => {
     expect(await generateClosingDocuments(id)).toBe(0);
   });
 
-  it("a limited company's GSI is a manual corporate form; the initiator is told and no admin configuration is requested", async () => {
+  it("a limited company's corporate GSI is prepared automatically once the bank form is uploaded", async () => {
     const id = await createSubmittedCase({ initiator: "RM", type: "LIMITED", amountKobo: N(10_000_000) });
     await driveToOffer(id);
     expect((await app(id)).stage).toBe("OFFER_PREPARATION");
     await generateClosingDocuments(id);
-    const gsi = (await closingStatus(db, id))!.items.find((i) => i.kind === "GSI")!;
+    let gsi = (await closingStatus(db, id))!.items.find((i) => i.kind === "GSI")!;
     expect(gsi.state).toBe("MANUAL");
     expect(gsi.note).toMatch(/corporate GSI/i);
-    expect(gsi.note).not.toMatch(/configure/i);
-    expect((await db.query("SELECT 1 FROM notifications n JOIN role_assignments ra ON ra.staff_id = n.recipient_id AND ra.role = 'SUPER_ADMIN' WHERE n.kind = 'CLOSING_DOCUMENT_ALERT' AND n.application_id = $1", [id])).rowCount).toBe(0);
-    const n = (await db.query("SELECT body FROM notifications WHERE application_id = $1 AND kind = 'CORPORATE_GSI_MANUAL'", [id])).rows;
-    expect(n).toHaveLength(1);
-    expect(n[0].body).toMatch(/upload the signed copy/i);
-    expect(n[0].body).toMatch(/Nothing needs to be configured in Administration/i);
+    const alert = (await db.query("SELECT body FROM notifications n JOIN role_assignments ra ON ra.staff_id = n.recipient_id AND ra.role = 'SUPER_ADMIN' WHERE n.kind = 'CLOSING_DOCUMENT_ALERT' AND n.application_id = $1", [id])).rows;
+    expect(alert.length).toBeGreaterThan(0);
+    expect(alert[0].body).toMatch(/Document settings/i);
+    // Upload the bank's corporate form once: the waiting case is prepared immediately.
+    const affected = await saveCorporateGsiTemplate(await ctxFor("superadmin@altbank.ng"), { filename: "corporate-gsi.pdf", data: makePdf("Corporate GSI mandate"), reason: "Bank's corporate GSI mandate form approved for use with limited-company facilities." });
+    expect(affected).toBe(1);
+    gsi = (await closingStatus(db, id))!.items.find((i) => i.kind === "GSI")!;
+    expect(gsi.state).toBe("READY");
+    expect(gsi.documentId).toBeTruthy();
+    // A limited-company case created after the upload is prepared without any extra step.
+    const later = await createSubmittedCase({ initiator: "RM", type: "LIMITED", amountKobo: N(10_000_000) });
+    await driveToOffer(later);
+    await generateClosingDocuments(later);
+    const laterGsi = (await closingStatus(db, later))!.items.find((i) => i.kind === "GSI")!;
+    expect(laterGsi.state).toBe("READY");
+    expect(laterGsi.documentId).toBeTruthy();
   });
 
   it("without an approved template the offer waits silently and the Super Admin is alerted", async () => {

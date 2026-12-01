@@ -244,6 +244,13 @@ export async function driveToClosed(appId: string, now = new Date(), txRef = `TR
         { dueDate: addDaysToDateString(today, 30), amountKobo: Math.ceil(Number(app.requested_amount_kobo) / 2) },
         { dueDate: addDaysToDateString(today, 60), amountKobo: Math.ceil(Number(app.requested_amount_kobo) / 2) },
       ],
+      branchName: "Synthetic Branch",
+      branchCode: "BR001",
+      rmName: "Synthetic RM",
+      daoCode: "DAO001",
+      disbursementLedgerAccount: "Disbursement ledger",
+      ledgerAccountNumber: "0123456789",
+      repaymentMethod: "MONTHLY",
     },
   }, now);
   await act(appId, "COMPLETE_PROCESS", {}, now);

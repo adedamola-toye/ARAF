@@ -295,11 +295,19 @@ export function BookingForm({ hidden, approved, defaultDate, doneHref }: { hidde
   const [ref, setRef] = useState("");
   const [review, setReview] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [details, setDetails] = useState({ branchName: "", branchCode: "", rmName: "", daoCode: "", disbursementLedgerAccount: "", ledgerAccountNumber: "", repaymentMethod: "MONTHLY" });
+  const setD = (k: keyof typeof details) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDetails({ ...details, [k]: e.target.value });
   const check = () => {
     if (naira(amount) === null || naira(amount)! <= 0) return "Enter the disbursed amount.";
     if (!date) return "Enter the disbursement date.";
     if (!/^[A-Za-z0-9\-/_.]{4,64}$/.test(ref.trim())) return "Enter the transaction reference (4–64 letters, digits or - / _ .).";
     if (rows.some((r) => !r.dueDate || naira(r.amount) === null)) return "Complete every repayment date and amount.";
+    if (details.branchName.trim().length < 2) return "Enter the branch name.";
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{1,39}$/.test(details.branchCode.trim())) return "Enter a valid branch code.";
+    if (details.rmName.trim().length < 3) return "Enter the Relationship Manager's name.";
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{1,39}$/.test(details.daoCode.trim())) return "Enter a valid DAO code.";
+    if (details.disbursementLedgerAccount.trim().length < 2) return "Enter the disbursement ledger account.";
+    if (!/^\d{10,20}$/.test(details.ledgerAccountNumber.replace(/\s+/g, ""))) return "Enter the current and active ledger account number (10–20 digits).";
     return null;
   };
   const total = rows.reduce((s, r) => s + (naira(r.amount) ?? 0), 0);
@@ -310,6 +318,13 @@ export function BookingForm({ hidden, approved, defaultDate, doneHref }: { hidde
       <input type="hidden" name="amount" value={amount} />
       <input type="hidden" name="disbursedOn" value={date} />
       <input type="hidden" name="transactionRef" value={ref.trim()} />
+      <input type="hidden" name="branchName" value={details.branchName} />
+      <input type="hidden" name="branchCode" value={details.branchCode} />
+      <input type="hidden" name="rmName" value={details.rmName} />
+      <input type="hidden" name="daoCode" value={details.daoCode} />
+      <input type="hidden" name="disbursementLedgerAccount" value={details.disbursementLedgerAccount} />
+      <input type="hidden" name="ledgerAccountNumber" value={details.ledgerAccountNumber} />
+      <input type="hidden" name="repaymentMethod" value={details.repaymentMethod} />
       {!review ? (
         <>
           <div className="grid-2">
@@ -327,6 +342,25 @@ export function BookingForm({ hidden, approved, defaultDate, doneHref }: { hidde
               <input id="bk-ref" value={ref} onChange={(e) => setRef(e.target.value)} autoComplete="off" />
             </div>
           </div>
+          <fieldset style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 12, margin: 0 }}>
+            <legend className="small" style={{ fontWeight: 700, padding: "0 4px" }}>Booking details</legend>
+            <div className="grid-2">
+              <div className="field"><label htmlFor="bk-branch">Branch name</label><input id="bk-branch" value={details.branchName} onChange={setD("branchName")} required /></div>
+              <div className="field"><label htmlFor="bk-branch-code">Branch code</label><input id="bk-branch-code" value={details.branchCode} onChange={setD("branchCode")} required /></div>
+              <div className="field"><label htmlFor="bk-rm">RM name</label><input id="bk-rm" value={details.rmName} onChange={setD("rmName")} required /></div>
+              <div className="field"><label htmlFor="bk-dao">DAO code</label><input id="bk-dao" value={details.daoCode} onChange={setD("daoCode")} required /></div>
+              <div className="field"><label htmlFor="bk-ledger">Disbursement ledger account</label><input id="bk-ledger" value={details.disbursementLedgerAccount} onChange={setD("disbursementLedgerAccount")} required /></div>
+              <div className="field"><label htmlFor="bk-ledger-no">Account number (current &amp; active)</label><input id="bk-ledger-no" value={details.ledgerAccountNumber} onChange={setD("ledgerAccountNumber")} inputMode="numeric" required /></div>
+              <div className="field">
+                <label htmlFor="bk-method">Repayment method</label>
+                <select id="bk-method" value={details.repaymentMethod} onChange={setD("repaymentMethod")}>
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="QUARTERLY">Quarterly</option>
+                  <option value="WEEKLY">Weekly</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
           <fieldset style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 12, margin: 0 }}>
             <legend className="small" style={{ fontWeight: 700, padding: "0 4px" }}>
               Repayment date or instalment schedule
@@ -375,6 +409,10 @@ export function BookingForm({ hidden, approved, defaultDate, doneHref }: { hidde
                 <tr><th>Disbursed amount</th><td className="tnum"><strong>{fmt(naira(amount)!)}</strong></td></tr>
                 <tr><th>Disbursement date</th><td>{date}</td></tr>
                 <tr><th>Transaction reference</th><td className="mono">{ref.trim()}</td></tr>
+                <tr><th>Branch</th><td>{details.branchName} · <span className="mono">{details.branchCode}</span></td></tr>
+                <tr><th>RM / DAO code</th><td>{details.rmName} · <span className="mono">{details.daoCode}</span></td></tr>
+                <tr><th>Disbursement ledger</th><td>{details.disbursementLedgerAccount} · <span className="mono">{details.ledgerAccountNumber}</span></td></tr>
+                <tr><th>Repayment method</th><td>{details.repaymentMethod.charAt(0) + details.repaymentMethod.slice(1).toLowerCase()}</td></tr>
                 <tr><th>Repayments</th><td>{rows.map((r, i) => <div key={i} className="tnum">{r.dueDate} · {fmt(naira(r.amount) ?? 0)}</div>)}<div className="small muted">Total scheduled {fmt(total)}</div></td></tr>
               </tbody>
             </table>

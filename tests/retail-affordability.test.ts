@@ -77,6 +77,14 @@ describe("DSR from annual inflow (retail policy)", () => {
     expect(missing.dsr).toBeNull();
   });
 
+  it("the DSR uses the tenor: a longer repayment period lowers the monthly instalment and the DSR", () => {
+    const r = rules();
+    const short = computeAffordability(r, input({ principalKobo: N(2_000_000), tenorMonths: 12 }));
+    const long = computeAffordability(r, input({ principalKobo: N(2_000_000), tenorMonths: 24 }));
+    expect(Number(short.dsr!.percent)).toBeGreaterThan(Number(long.dsr!.percent));
+    expect(short.proposedMonthlyDisplay).not.toBe(long.proposedMonthlyDisplay);
+  });
+
   it("other denominators are unchanged (monthly basis entered directly)", () => {
     const r = rules((x) => (x.dsr.denominator = "AVERAGE_MONTHLY_BUSINESS_TURNOVER"));
     const out = computeAffordability(r, input({ annualInflowKobo: null, incomeBasisKobo: N(1_220_000) }));

@@ -56,7 +56,7 @@ export default async function ConfigurationCentre() {
       [
         { href: "/admin/templates", title: "Offer templates", body: "Bank-approved offer letters by product and structure (WakeelBoost by applicant type).", status: `${templates.filter((t) => t.production_approved).length} approved · ${templates.filter((t) => !t.production_approved).length} not approved` },
         { href: "/admin/closing-checklists", title: "Closing checklists", body: "Documents required per product before the pack is submitted and before disbursement." },
-        { href: "/admin/document-settings", title: "Document settings", body: "Bank and Remita beneficiary details, charges and VAT, and whether documents are e-mailed to customers.", status: `Customer e-mails ${custEmail ? "on" : "off"} · ${waitingDocs ? `${waitingDocs} document(s) waiting` : "nothing waiting"}` },
+        { href: "/admin/document-settings", title: "Document settings", body: "Bank and Remita beneficiary details, charges and VAT, the corporate GSI form for limited companies, and whether documents are e-mailed to customers.", status: `Customer e-mails ${custEmail ? "on" : "off"} · ${waitingDocs ? `${waitingDocs} document(s) waiting` : "nothing waiting"}` },
         { href: "/admin/invoice-confirmation", title: "Invoice confirmation", body: "Invoice Confirmation Officers and open confirmations.", status: `${officers} officer(s)${icFailed ? ` · ${icFailed} not dispatched` : ""}` },
       ],
     ],

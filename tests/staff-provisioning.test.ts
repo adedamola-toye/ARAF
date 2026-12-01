@@ -4,6 +4,8 @@ import { db } from "@/server/db";
 import { audits, resetDb } from "./helpers";
 import { ctxFor } from "@/server/demo/scenario";
 import { grantRole, provisionStaff } from "@/server/domain/admin";
+import { supervision } from "@/server/domain/org";
+import { eligibleStaff } from "@/server/domain/assignment";
 
 const ADMIN = "superadmin@altbank.ng";
 beforeEach(resetDb);
@@ -18,6 +20,18 @@ describe("Super Admin adds a staff member by email and name, then assigns a role
     expect((await audits("DIRECTORY_ENTRY_ADDED")).length).toBe(1);
     await grantRole(ctx, { staffId: id, role: "INVOICE_CONFIRMATION_OFFICER" });
     expect((await db.query("SELECT role FROM role_assignments WHERE staff_id = $1 AND active", [id])).rows).toEqual([{ role: "INVOICE_CONFIRMATION_OFFICER" }]);
+  });
+
+
+  it("a role can be granted over several states, keeping the first as the primary state", async () => {
+    const ctx = await ctxFor(ADMIN);
+    const id = await provisionStaff(ctx, { email: "multi.state@altbank.ng", fullName: "Multi State", addToDirectory: true });
+    await grantRole(ctx, { staffId: id, role: "UNIT_HEAD", regions: ["LAGOS", "OYO"] });
+    const row = (await db.query("SELECT region, regions FROM role_assignments WHERE staff_id = $1 AND role = 'UNIT_HEAD' AND active", [id])).rows[0];
+    expect(row).toEqual({ region: "LAGOS", regions: ["LAGOS", "OYO"] });
+    expect((await supervision(db, id)).regions.sort()).toEqual(["LAGOS", "OYO"]);
+    expect((await eligibleStaff(db as never, ["UNIT_HEAD"], [], { region: "OYO" })).map((p) => p.staff_id)).toContain(id);
+    expect((await eligibleStaff(db as never, ["UNIT_HEAD"], [], { region: "KANO" })).map((p) => p.staff_id)).not.toContain(id);
   });
 
   it("only a Super Admin can add staff; only @altbank.ng addresses; no duplicates", async () => {

@@ -35,6 +35,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "GENERATED_REMITA", label: "Remita direct debit set-up sheet (prefilled by ARAF)", multiple: false },
   { code: "REMITA_MANDATE", label: "Signed Remita / direct debit mandate", multiple: false },
   { code: "UNDATED_CHEQUES", label: "Promoter / business undated cheques", multiple: true },
+  { code: "KAFALA_BOND", label: "Kafala bond (guarantor undertaking)", multiple: false },
   { code: "DOMICILIATION_UNDERTAKING", label: "Business-proceeds domiciliation undertaking", multiple: false },
   { code: "INVOICE_CONFIRMATION_RESPONSE", label: "Invoice confirmation response (issuer's reply)", multiple: true },
   { code: "INSURANCE_SIGNED", label: "Customer-signed insurance document", multiple: false },
@@ -92,7 +93,7 @@ export const ACQUISITION_EVIDENCE_MESSAGE = "Please upload evidence of delivery 
 export const INVOICE_CATEGORIES = ["SUPPLIER_INVOICE", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION"];
 
 const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "SUPPORTING"];
-export const PACK = ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED"];
+export const PACK = ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "KAFALA_BOND"];
 
 const RETAIL_INITIAL = [
   "BANK_STATEMENT", "CAC_CERTIFICATE", "EMPLOYMENT_CONFIRMATION", "PAYSLIP", "SALARY_EVIDENCE", "EMPLOYMENT_LETTER", "CREDIT_REPORT", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION",
@@ -119,7 +120,7 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
 };
 function PACK_LIST() {
-  return ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];
+  return ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];
 }
 
 /** Which categories the current task holder may upload at each stage. */

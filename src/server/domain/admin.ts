@@ -48,7 +48,7 @@ export async function directoryEntry(q: Db, email: string) {
  * Provision one staff member (Super Admin) and, optionally, grant a role on the spot. With `addToDirectory`, an
  * @altbank.ng address not yet in the bank directory is added to it (audited) instead of being refused.
  */
-export async function provisionStaff(ctx: Ctx, p: { email: string; fullName: string; region?: string | null; businessUnit?: string | null; role?: string | null; team?: string | null; addToDirectory?: boolean }) {
+export async function provisionStaff(ctx: Ctx, p: { email: string; fullName: string; region?: string | null; regions?: string[] | null; businessUnit?: string | null; role?: string | null; team?: string | null; addToDirectory?: boolean }) {
   return adminOp(ctx, "STAFF_PROVISIONED", async (tx) => {
     const email = p.email.trim().toLowerCase();
     if (!isStaffDomain(email) || !/^[a-z0-9._%+-]+@[a-z0-9.-]+$/.test(email)) throw invalid(`Staff must use a verified @${config.staffEmailDomain} email.`, { email: "Invalid email." });
@@ -62,18 +62,21 @@ export async function provisionStaff(ctx: Ctx, p: { email: string; fullName: str
     if (!dir) throw invalid("This email is not in the bank directory.", { email: "Not found in the bank directory." });
     if (!dir.active) throw invalid("This email is marked inactive in the bank directory.", { email: "Inactive in the bank directory." });
     if (dir.is_group_mailbox) throw invalid("Group mailboxes cannot be provisioned as staff.", { email: "Group mailbox." });
-    if (p.region && !isRegion(p.region)) throw invalid("Unknown state.", { region: "Unknown state." });
+    const regions = [...new Set((p.regions ?? []).map((r) => r.trim()).filter(Boolean))];
+    const region = p.region?.trim() || regions[0] || null;
+    if (region && !isRegion(region)) throw invalid("Unknown state.", { region: "Unknown state." });
+    for (const r of regions) if (!isRegion(r)) throw invalid(`Unknown state: ${r}.`, { region: "Unknown state." });
     if (p.role && !isRole(p.role)) throw invalid("Unknown role.", { role: "Unknown role." });
     const exists = await tx.query("SELECT 1 FROM staff WHERE email = $1", [email]);
     if (exists.rowCount) throw conflict("This person is already on the staff list. Open them in the list below to change their role.");
     const r = await tx.query<{ id: string }>(
       `INSERT INTO staff (email, full_name, region, business_unit, created_by, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$6) RETURNING id`,
-      [email, p.fullName.trim() || dir.full_name, p.region || null, p.businessUnit?.trim() || null, ctx.actor!.staffId, ctx.now],
+      [email, p.fullName.trim() || dir.full_name, region, p.businessUnit?.trim() || null, ctx.actor!.staffId, ctx.now],
     );
     if (p.role) {
-      await grantRoleInTx(tx, ctx, { staffId: r.rows[0].id, role: p.role, region: p.region ?? null, businessUnit: p.businessUnit ?? null, team: p.team ?? null });
+      await grantRoleInTx(tx, ctx, { staffId: r.rows[0].id, role: p.role, region, regions, businessUnit: p.businessUnit ?? null, team: p.team ?? null });
     }
-    await audit(tx, ctx, { action: "STAFF_PROVISIONED", actorRole: "SUPER_ADMIN", details: { staffId: r.rows[0].id, email, region: p.region ?? null, role: p.role ?? null } });
+    await audit(tx, ctx, { action: "STAFF_PROVISIONED", actorRole: "SUPER_ADMIN", details: { staffId: r.rows[0].id, email, region, regions, role: p.role ?? null } });
     return r.rows[0].id;
   });
 }
@@ -111,15 +114,17 @@ export async function setStaffStatus(ctx: Ctx, staffId: string, status: "ACTIVE"
   });
 }
 
-async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: string; region?: string | null; businessUnit?: string | null; team?: string | null }) {
+async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: string; region?: string | null; regions?: string[] | null; businessUnit?: string | null; team?: string | null }) {
   if (!isRole(p.role)) throw invalid("Unknown role.");
   if (p.staffId === ctx.actor!.staffId) throw forbidden("Super Admins cannot change their own role assignments.");
   const staff = (await tx.query("SELECT * FROM staff WHERE id = $1 FOR UPDATE", [p.staffId])).rows[0];
   if (!staff) throw notFound();
   if (staff.status !== "ACTIVE") throw invalid("Reactivate the staff member before assigning roles.");
-  const region = p.region || staff.region || null;
+  const requested = [...new Set((p.regions ?? []).map((x) => x.trim()).filter(Boolean))];
+  const region = p.region?.trim() || requested[0] || staff.region || null;
+  const regions = [...new Set(requested.length ? requested : region ? [region] : [])];
   if (REGION_REQUIRED_ROLES.includes(p.role) && !region) throw invalid("This role requires a state.", { region: "Required." });
-  if (region && !isRegion(region)) throw invalid("Unknown state.");
+  for (const r of regions) if (!isRegion(r)) throw invalid(`Unknown state: ${r}.`, { region: "Unknown state." });
   const team = (p.team ?? "").trim().toUpperCase() || null;
   const businessUnit = p.businessUnit?.trim() || staff.business_unit || null;
   if (team && !/^[A-Z0-9][A-Z0-9 _-]{1,40}$/.test(team)) throw invalid("Team codes use letters, digits, spaces, - or _.", { team: "Invalid team." });
@@ -135,20 +140,20 @@ async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: strin
   }
   try {
     await tx.query(
-      `INSERT INTO role_assignments (staff_id, role, region, business_unit, granted_by, granted_at, team) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [p.staffId, p.role, region, businessUnit, ctx.actor!.staffId, ctx.now, team],
+      `INSERT INTO role_assignments (staff_id, role, region, regions, business_unit, granted_by, granted_at, team) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [p.staffId, p.role, region, regions, businessUnit, ctx.actor!.staffId, ctx.now, team],
     );
   } catch (e) {
     if ((e as { code?: string }).code === "23505") throw conflict("The staff member already holds this role.");
     throw e;
   }
   await tx.query("UPDATE staff SET region = $2, business_unit = $3, updated_at = $4 WHERE id = $1", [p.staffId, region, businessUnit, ctx.now]);
-  await audit(tx, ctx, { action: "ROLE_GRANTED", actorRole: "SUPER_ADMIN", details: { staffId: p.staffId, role: p.role, region, team } });
+  await audit(tx, ctx, { action: "ROLE_GRANTED", actorRole: "SUPER_ADMIN", details: { staffId: p.staffId, role: p.role, region, regions, team } });
   // A role move must follow through to this person's in-flight requests that are awaiting a state-scoped review.
   await rerouteOpenTasksForInitiator(tx, ctx, p.staffId, p.role);
 }
 
-export async function grantRole(ctx: Ctx, p: { staffId: string; role: string; region?: string | null; businessUnit?: string | null; team?: string | null }) {
+export async function grantRole(ctx: Ctx, p: { staffId: string; role: string; region?: string | null; regions?: string[] | null; businessUnit?: string | null; team?: string | null }) {
   return adminOp(ctx, "ROLE_GRANTED", (tx) => grantRoleInTx(tx, ctx, p));
 }
 
@@ -622,7 +627,7 @@ export interface BulkGrantResult {
  * single grant (state, team, single-holder positions, recipient groups, not your own roles); anyone who
  * cannot be given the role is reported and the rest are still granted.
  */
-export async function bulkGrantRole(ctx: Ctx, p: { staffIds: string[]; role: string; region?: string | null; team?: string | null; businessUnit?: string | null }): Promise<BulkGrantResult> {
+export async function bulkGrantRole(ctx: Ctx, p: { staffIds: string[]; role: string; region?: string | null; regions?: string[] | null; team?: string | null; businessUnit?: string | null }): Promise<BulkGrantResult> {
   const ids = [...new Set(p.staffIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
   if (!ids.length) throw invalid("Select at least one staff member.");
   if (ids.length > 500) throw invalid("Assign roles to at most 500 people at a time.");
@@ -632,7 +637,7 @@ export async function bulkGrantRole(ctx: Ctx, p: { staffIds: string[]; role: str
   const out: BulkGrantResult = { granted: 0, alreadyHeld: 0, failed: [] };
   for (const staffId of ids) {
     try {
-      await grantRole(ctx, { staffId, role: p.role, region: p.region || null, team: p.team || null, businessUnit: p.businessUnit || null });
+      await grantRole(ctx, { staffId, role: p.role, region: p.region || null, regions: p.regions ?? null, team: p.team || null, businessUnit: p.businessUnit || null });
       out.granted++;
     } catch (e) {
       if (!(e instanceof DomainError)) throw e;
@@ -641,6 +646,6 @@ export async function bulkGrantRole(ctx: Ctx, p: { staffIds: string[]; role: str
       else out.failed.push({ staffId, name: names.get(staffId) ?? staffId, message: e.message });
     }
   }
-  await auditOutsideTx(ctx, { action: "ROLE_BULK_GRANTED", actorRole: "SUPER_ADMIN", details: { role: p.role, region: p.region || null, team: p.team || null, selected: ids.length, granted: out.granted, alreadyHeld: out.alreadyHeld, failed: out.failed.length } });
+  await auditOutsideTx(ctx, { action: "ROLE_BULK_GRANTED", actorRole: "SUPER_ADMIN", details: { role: p.role, region: p.region || null, regions: p.regions ?? null, team: p.team || null, selected: ids.length, granted: out.granted, alreadyHeld: out.alreadyHeld, failed: out.failed.length } });
   return out;
 }

@@ -10,6 +10,7 @@ export interface PanelPerson {
   bvnLast4: string | null;
   latest: CreditCheckRow | undefined;
   current: boolean;
+  offline?: boolean;
 }
 
 const OUTCOME = { PASS: ["Pass", "badge-green"], FAIR: ["Fair", "badge-warn"], FAIL: ["Fail", "badge-red"] } as const;
@@ -38,8 +39,8 @@ function Result({ c }: { c: CreditCheckRow }) {
 }
 
 /**
- * SeedFi credit check panel (Pass and Fair continue; Fail closes the request). Used by the Relationship Manager
- * retail route (BVN from the saved draft) and Staff Request (the applicant enters their BVN).
+ * SeedFi credit check panel (Pass continues online; Fair and Fail are redirected to the offline process). Used by
+ * the Relationship Manager retail route (BVN from the saved draft) and Staff Request (the applicant enters their BVN).
  */
 export function CreditCheckPanel({
   persons,
@@ -66,7 +67,7 @@ export function CreditCheckPanel({
         <span className={`badge ${done ? "badge-green" : "badge-warn"}`}>{done ? "Done" : "Required before submission"}</span>
       </div>
       <p className="small muted" style={{ margin: 0 }}>
-        Pass or Fair lets the request continue; Fail closes it. A Seed Score is valid for 30 days.
+        Only a Pass lets the request continue online. A Fair or Fail result must continue offline with the bank. A Seed Score is valid for 30 days.
       </p>
       {persons.length === 0 && <p className="small">Save the BVN in the request first.</p>}
       {persons.map((p) => (
@@ -76,7 +77,12 @@ export function CreditCheckPanel({
             {p.bvnLast4 && <span className="small muted mono">BVN •••••••{p.bvnLast4}</span>}
           </div>
           {p.latest && <Result c={p.latest} />}
-          {canRun && !p.current && p.latest?.outcome !== "FAIL" && (
+          {p.offline && (
+            <p className="small err" role="status">
+              This customer must continue the application offline with the bank. Do not submit it online.
+            </p>
+          )}
+          {canRun && !p.current && !p.offline && p.latest?.outcome !== "FAIL" && p.latest?.outcome !== "FAIR" && (
             <ActionForm action={action} className="stack credit-form">
               {Object.entries({ ...hidden, personKey: p.key }).map(([k, v]) => (
                 <input key={k} type="hidden" name={k} value={v} />

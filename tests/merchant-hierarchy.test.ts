@@ -136,7 +136,7 @@ describe("Acquisition evidence at RM disbursement confirmation", () => {
     await act(id, "OKAY", { crmsLogged: true }); // authorised disbursement readiness does not need it either
     const a = await appRow(id);
     const today = lagosDate(new Date());
-    await act(id, "DISBURSED", { booking: { amountKobo: Number(a.requested_amount_kobo), disbursedOn: today, transactionRef: `T${Date.now()}`, schedule: [{ dueDate: addDaysToDateString(today, 30), amountKobo: Number(a.requested_amount_kobo) }] } });
+    await act(id, "DISBURSED", { booking: { amountKobo: Number(a.requested_amount_kobo), disbursedOn: today, transactionRef: `T${Date.now()}`, schedule: [{ dueDate: addDaysToDateString(today, 30), amountKobo: Number(a.requested_amount_kobo) }], branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" } });
     await act(id, "COMPLETE_PROCESS");
     expect((await openTaskOf(id)).stage).toBe("VENDOR_CONFIRMATION");
     await expect(act(id, "CONFIRM_VENDOR_PAYMENT", { withEvidence: false })).rejects.toThrow("Please upload evidence of delivery or acquisition before confirming disbursement.");

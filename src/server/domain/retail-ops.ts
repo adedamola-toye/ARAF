@@ -16,7 +16,7 @@ import type { Ctx } from "../context";
 import { audit } from "../audit";
 import { conflict, forbidden, gate, invalid, notFound } from "../errors";
 import { formatKobo } from "../money";
-import { isValidDateString, lagosDate } from "../time";
+import { addDaysToDateString, isValidDateString, lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
 import { caseLink, simpleEmail } from "../notify/templates";
 import { PLATFORM_NAME } from "../brand";
@@ -28,7 +28,7 @@ import { configById, FULFILMENT_LABELS, type FulfilmentKind } from "./products";
 import { retailDataSchema } from "./retail-data";
 import { beneficiaryFor, beneficiaryProblems, type BeneficiarySnapshot } from "./vendors";
 import { approvedRetailAssessment } from "./retail";
-import { completeTask, lockApp, moveTo, persistApp, recordDecision, retentionDate, staffEmail, type TaskActionInput, type TaskRow } from "./workflow";
+import { completeTask, lockApp, moveTo, persistApp, recordBookingDetails, recordDecision, retentionDate, staffEmail, validateBookingDetails, type BookingDetailsInput, type TaskActionInput, type TaskRow } from "./workflow";
 
 // ------------------------------------------------------------------ beneficiary revalidation
 
@@ -66,6 +66,32 @@ export interface FacilityRow {
   booked_at: Date;
 }
 
+/** Apply the chosen repayment method to the monthly affordability schedule. */
+function scheduleForMethod(
+  schedule: { seq: number; dueDate: string | null; amountKobo: number }[],
+  totalPayableKobo: number,
+  tenorMonths: number,
+  method: BookingDetailsInput["repaymentMethod"],
+  firstDueDate: string,
+) {
+  if (method === "MONTHLY") return schedule;
+  if (method === "QUARTERLY") {
+    const groups: { seq: number; dueDate: string | null; amountKobo: number }[] = [];
+    for (let i = 0; i < schedule.length; i += 3) {
+      const part = schedule.slice(i, i + 3);
+      groups.push({ seq: groups.length + 1, dueDate: part[0]?.dueDate ?? null, amountKobo: part.reduce((s, x) => s + x.amountKobo, 0) });
+    }
+    return groups;
+  }
+  const weeks = Math.max(1, tenorMonths * 4);
+  const base = Math.floor(totalPayableKobo / weeks);
+  return Array.from({ length: weeks }, (_, i) => ({
+    seq: i + 1,
+    dueDate: addDaysToDateString(firstDueDate, 7 * i),
+    amountKobo: i === weeks - 1 ? totalPayableKobo - base * (weeks - 1) : base,
+  }));
+}
+
 export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput): Promise<string> {
   const b = input.facilityBooking;
   const errors: Record<string, string> = {};
@@ -74,6 +100,7 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
   if (!/^[A-Za-z0-9\-/_.]{4,64}$/.test(ref)) errors.bookingRef = "Enter the core banking facility reference (4–64 letters, digits or - / _ .).";
   if (!isValidDateString(b.firstDueDate) || b.firstDueDate <= lagosDate(ctx.now)) errors.firstDueDate = "Enter the first repayment date (after today, Lagos time).";
   if (Object.keys(errors).length) throw invalid("Check the booking details.", errors);
+  const details = validateBookingDetails(b);
   const existing = (await tx.query<FacilityRow>("SELECT * FROM facilities WHERE application_id = $1", [app.id])).rows[0];
   if (existing) throw conflict(`A facility is already booked for this request (${existing.booking_ref}).`);
   const dupRef = await tx.query("SELECT 1 FROM facilities WHERE booking_ref = $1", [ref]);
@@ -95,11 +122,13 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
      VALUES ($1,$2,$3,$4,$5,'BOOKED','NOT_STARTED','NOT_STARTED',$6,$7,$8) RETURNING id`,
     [app.id, ref, principal, out.totalPayableKobo, inputs.tenorMonths, approved.id, ctx.actor!.staffId, ctx.now],
   );
-  for (const s of out.schedule) {
+  const schedule = scheduleForMethod(out.schedule, out.totalPayableKobo, Number(inputs.tenorMonths), details.repaymentMethod, b.firstDueDate);
+  for (const s of schedule) {
     await tx.query(`INSERT INTO repayment_instalments (application_id, facility_id, seq, due_date, amount_kobo) VALUES ($1,$2,$3,$4,$5)`, [app.id, f.rows[0].id, s.seq, s.dueDate, s.amountKobo]);
   }
+  await recordBookingDetails(tx, ctx, app.id, details);
   app.status = "BOOKED";
-  await audit(tx, ctx, { action: "FACILITY_BOOKED", applicationId: app.id, stage: task.stage, details: { facilityId: f.rows[0].id, bookingRef: ref, principalKobo: principal, totalPayableKobo: out.totalPayableKobo, instalments: out.schedule.length, assessmentId: approved.id } });
+  await audit(tx, ctx, { action: "FACILITY_BOOKED", applicationId: app.id, stage: task.stage, details: { facilityId: f.rows[0].id, bookingRef: ref, principalKobo: principal, totalPayableKobo: out.totalPayableKobo, instalments: schedule.length, assessmentId: approved.id, ...details } });
   const chosen = await chooseAssignee(tx, app, "PAYMENT_RECONCILIATION", { preferred: app.do1_id });
   await moveTo(tx, ctx, app, "PAYMENT_RECONCILIATION", chosen);
   // Disbursement Officer 1 checks the pack, so tell them when Disbursement Officer 2 books/approves it.

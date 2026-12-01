@@ -295,7 +295,7 @@ describe("approved principal and booking", () => {
     await act(id, "OKAY", { crmsLogged: true });
     const t = await openTaskOf(id);
     const book = (amount: number) =>
-      actAs(ctxFor_(t.email!), { taskId: t.id, action: "DISBURSED", idempotencyKey: key(), booking: { amountKobo: amount, disbursedOn: "2026-11-01", transactionRef: `TX${amount}`, schedule: [{ dueDate: "2026-12-01", amountKobo: 100 }] } });
+      actAs(ctxFor_(t.email!), { taskId: t.id, action: "DISBURSED", idempotencyKey: key(), booking: { amountKobo: amount, disbursedOn: "2026-11-01", transactionRef: `TX${amount}`, schedule: [{ dueDate: "2026-12-01", amountKobo: 100 }], branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" } });
     const ctxFor_ = (e: string) => ({ ...ctx, actor: { ...ctx.actor!, staffId: t.assignee_id!, email: e } });
     await expect(book(NAIRA(800_000) + 1)).rejects.toMatchObject({ fields: { amount: expect.stringMatching(/₦800,000\.00/) } });
     await book(NAIRA(800_000));

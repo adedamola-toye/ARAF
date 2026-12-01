@@ -7,9 +7,9 @@ export interface CaseAccess {
   capacities: string[];
 }
 
-export async function activeRoles(q: Db, staffId: string): Promise<{ role: Role; region: string | null; business_unit: string | null }[]> {
-  const r = await q.query<{ role: Role; region: string | null; business_unit: string | null }>(
-    `SELECT ra.role, ra.region, ra.business_unit FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
+export async function activeRoles(q: Db, staffId: string): Promise<{ role: Role; region: string | null; regions: string[] | null; business_unit: string | null }[]> {
+  const r = await q.query<{ role: Role; region: string | null; regions: string[] | null; business_unit: string | null }>(
+    `SELECT ra.role, ra.region, ra.regions, ra.business_unit FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
       WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' ORDER BY ra.granted_at`,
     [staffId],
   );

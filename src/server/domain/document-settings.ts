@@ -1,10 +1,13 @@
 /** Bank details printed on documents ARAF prepares (Remita set-up sheet beneficiary, charges). Super Admin only. */
-import { withTx, type Db } from "../db";
+import { randomUUID } from "node:crypto";
+import { db, withTx, type Db } from "../db";
 import type { Ctx } from "../context";
 import { audit } from "../audit";
 import { forbidden, invalid } from "../errors";
 import { holdsRole } from "./access";
 import { parseNairaToKobo } from "../money";
+import { objectStore } from "../storage";
+import { generateClosingDocuments } from "./closing-docs";
 
 export interface DocumentSettingsInput {
   bankName: string;
@@ -23,6 +26,52 @@ export interface DocumentSettingsInput {
 
 export async function documentSettings(q: Db) {
   return (await q.query("SELECT * FROM document_settings WHERE id = 1")).rows[0];
+}
+
+/**
+ * Upload the bank's corporate GSI mandate form once. Every limited-company case then gets a copy
+ * automatically; cases already waiting are prepared again immediately.
+ */
+export async function saveCorporateGsiTemplate(ctx: Ctx, p: { filename: string; data: Buffer; reason: string }) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  if (!(await holdsRole(db, actor.staffId, "SUPER_ADMIN"))) throw forbidden();
+  if (p.reason.trim().length < 20) throw invalid("Give a reason of at least 20 characters.", { reason: "Reason required." });
+  if (!p.data?.length) throw invalid("Choose the corporate GSI form.", { file: "Choose a PDF file." });
+  if (p.data.length > 15 * 1024 * 1024) throw invalid("The corporate GSI form must be 15 MB or smaller.", { file: "File too large." });
+  if (p.data.subarray(0, 5).toString("latin1") !== "%PDF-") throw invalid("Upload the corporate GSI form as a PDF.", { file: "PDF required." });
+  const key = `templates/gsi/corporate/${randomUUID()}.pdf`;
+  await objectStore().put(key, p.data, "application/pdf");
+  let affected: string[] = [];
+  try {
+    await withTx(async (tx) => {
+      if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden();
+      const before = (await tx.query("SELECT corporate_gsi_storage_key, corporate_gsi_filename FROM document_settings WHERE id = 1 FOR UPDATE")).rows[0];
+      await tx.query(
+        `UPDATE document_settings SET corporate_gsi_storage_key = $1, corporate_gsi_filename = $2, corporate_gsi_uploaded_by = $3, corporate_gsi_uploaded_at = $4,
+           updated_by = $3, updated_at = $4 WHERE id = 1`,
+        [key, p.filename.trim().slice(0, 200) || "corporate-gsi.pdf", actor.staffId, ctx.now],
+      );
+      affected = (
+        await tx.query<{ application_id: string }>(
+          `UPDATE document_generation SET status = 'PENDING', attempts = 0, detail = NULL, updated_at = $1
+            WHERE kind = 'GSI' AND status <> 'GENERATED' AND detail LIKE 'CORPORATE_GSI:%' RETURNING application_id`,
+          [ctx.now],
+        )
+      ).rows.map((r) => r.application_id);
+      await audit(tx, ctx, {
+        action: "CORPORATE_GSI_TEMPLATE_UPLOADED",
+        actorRole: "SUPER_ADMIN",
+        reason: p.reason.trim(),
+        details: { filename: p.filename, previous: before?.corporate_gsi_filename ?? null, requeued: affected.length },
+      });
+    });
+  } catch (e) {
+    await objectStore().delete(key).catch(() => undefined);
+    throw e;
+  }
+  for (const id of affected) await generateClosingDocuments(id, ctx.now).catch((e) => console.error("[closing-docs] corporate GSI", id, e));
+  return affected.length;
 }
 
 export async function saveDocumentSettings(ctx: Ctx, i: DocumentSettingsInput) {

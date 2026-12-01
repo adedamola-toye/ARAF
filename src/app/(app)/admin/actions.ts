@@ -53,7 +53,7 @@ export async function provisionAction(_p: ActionState, fd: FormData): Promise<Ac
   redirect(`/admin/staff/${id}?created=1`);
 }
 export const grantRoleAction = async (_p: ActionState, fd: FormData) =>
-  run(fd, (f, ctx) => grantRole(ctx, { staffId: s(f, "staffId"), role: s(f, "role"), region: s(f, "region") || null, businessUnit: s(f, "businessUnit") || null, team: s(f, "team") || null }), "Role granted.");
+  run(fd, (f, ctx) => grantRole(ctx, { staffId: s(f, "staffId"), role: s(f, "role"), region: s(f, "region") || null, regions: f.getAll("regions").map(String).filter(Boolean), businessUnit: s(f, "businessUnit") || null, team: s(f, "team") || null }), "Role granted.");
 export const revokeRoleAction = async (_p: ActionState, fd: FormData) => run(fd, (f, ctx) => revokeRole(ctx, { staffId: s(f, "staffId"), role: s(f, "role") }), "Role revoked. Any open tasks under this role were moved to Assignment exceptions.");
 export const statusAction = async (_p: ActionState, fd: FormData) => run(fd, (f, ctx) => setStaffStatus(ctx, s(f, "staffId"), s(f, "status") === "SUSPENDED" ? "SUSPENDED" : "ACTIVE"), "Status updated.");
 export const updateStaffAction = async (_p: ActionState, fd: FormData) =>
@@ -176,7 +176,7 @@ export async function bulkStaffAction(_p: ActionState, fd: FormData): Promise<Ac
 export async function bulkGrantAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const { ctx } = await requireUser();
   try {
-    const r = await bulkGrantRole(ctx, { staffIds: fd.getAll("staffId").map(String), role: s(fd, "role"), region: s(fd, "region") || null, team: s(fd, "team") || null });
+    const r = await bulkGrantRole(ctx, { staffIds: fd.getAll("staffId").map(String), role: s(fd, "role"), region: s(fd, "region") || null, regions: fd.getAll("regions").map(String).filter(Boolean), team: s(fd, "team") || null });
     const parts = [`Assigned to ${r.granted} staff member${r.granted === 1 ? "" : "s"}`];
     if (r.alreadyHeld) parts.push(`${r.alreadyHeld} already had it`);
     if (r.failed.length) parts.push(`${r.failed.length} could not be assigned (see below)`);

@@ -125,6 +125,13 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
         disbursedOn: str(fd, "disbursedOn"),
         transactionRef: str(fd, "transactionRef"),
         schedule: sched.map((s) => ({ dueDate: s.dueDate, amountKobo: parseNairaToKobo(s.amount) ?? -1 })),
+        branchName: str(fd, "branchName"),
+        branchCode: str(fd, "branchCode"),
+        rmName: str(fd, "rmName"),
+        daoCode: str(fd, "daoCode"),
+        disbursementLedgerAccount: str(fd, "disbursementLedgerAccount"),
+        ledgerAccountNumber: str(fd, "ledgerAccountNumber"),
+        repaymentMethod: str(fd, "repaymentMethod") as "MONTHLY" | "QUARTERLY" | "WEEKLY",
       };
     }
     const lv = str(fd, "lockVersion");
@@ -145,7 +152,18 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
       verification: parseVerification(fd.get("verification")),
       facilityBooking:
         action === "BOOK_FACILITY"
-          ? { bookingRef: str(fd, "bookingRef"), principalKobo: parseNairaToKobo(str(fd, "principal")) ?? -1, firstDueDate: str(fd, "firstDueDate") }
+          ? {
+              bookingRef: str(fd, "bookingRef"),
+              principalKobo: parseNairaToKobo(str(fd, "principal")) ?? -1,
+              firstDueDate: str(fd, "firstDueDate"),
+              branchName: str(fd, "branchName"),
+              branchCode: str(fd, "branchCode"),
+              rmName: str(fd, "rmName"),
+              daoCode: str(fd, "daoCode"),
+              disbursementLedgerAccount: str(fd, "disbursementLedgerAccount"),
+              ledgerAccountNumber: str(fd, "ledgerAccountNumber"),
+              repaymentMethod: str(fd, "repaymentMethod") as "MONTHLY" | "QUARTERLY" | "WEEKLY",
+            }
           : null,
     });
     return { ok: true, message: r.message, nonce: Date.now() };

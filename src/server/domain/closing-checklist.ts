@@ -16,14 +16,14 @@ export interface ChecklistItem {
   required: boolean;
 }
 /** Documents a checklist may include. */
-export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];
+export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];
 const R = (...codes: string[]) => codes.map((code) => ({ code, required: true }));
 const O = (...codes: string[]) => codes.map((code) => ({ code, required: false }));
 const CORE = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM"];
 export const STANDARD_CHECKLIST: ChecklistItem[] = [...R(...CORE), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")];
 /** Default checklists by product and customer category (the bank's documentation requirements). */
 export const DEFAULT_CHECKLISTS: Record<string, ChecklistItem[]> = {
-  "VENDOR_FINANCING:BUSINESS_OWNER": [...R(...CORE, "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")],
+  "VENDOR_FINANCING:BUSINESS_OWNER": [...R(...CORE, "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")],
   "ALT_POWER:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED")],
   "ALT_POWER:SALARY_EARNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED")],
   "ALT_DRIVE:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED")],

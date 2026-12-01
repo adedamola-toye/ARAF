@@ -591,6 +591,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const events = (await db.query("SELECT e.*, s.full_name AS recorded_by_name FROM payment_events e LEFT JOIN staff s ON s.id = e.recorded_by WHERE facility_id = $1 ORDER BY recorded_at", [fac.id])).rows;
       const evidence = docs.filter((d) => d.category === "PAYMENT_EVIDENCE").map((d) => ({ id: d.id, label: `${d.filename} (v${d.version_no})` }));
       body.push(<p key="t" className="small" style={{ margin: 0 }}>Facility {fac.booking_ref}: {formatKobo(fac.principal_kobo)} to {b.ben?.vendorName} ({b.ben?.institutionName} · {b.ben?.accountNumber}). Record each payment outcome with evidence; a payment is successful only when confirmed amounts (net of reversals) equal the principal.</p>);
+      if (c.bookingDetails) body.push(
+        <div key="bd" className="summary-box small">
+          <strong>Booking details:</strong> {c.bookingDetails.branch_name} ({c.bookingDetails.branch_code}) · RM {c.bookingDetails.rm_name} / DAO {c.bookingDetails.dao_code} · ledger {c.bookingDetails.disbursement_ledger_account} ({c.bookingDetails.ledger_account_number}) · {c.bookingDetails.repayment_method.toLowerCase()} repayments
+        </div>,
+      );
       body.push(
         <div key="pos" className="state-row">
           <span>Status <span className={`badge ${pay.status === "CONFIRMED" ? "badge-green" : pay.status === "PENDING" ? "badge-warn" : ""}`}>{pay.status.toLowerCase()}</span></span>

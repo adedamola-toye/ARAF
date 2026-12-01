@@ -191,15 +191,15 @@ export function BulkAssign({ roles, regions, count, children }: { roles: { value
               </select>
             </div>
             <div className="field">
-              <label htmlFor="bulk-region">State (if the role needs one)</label>
-              <select id="bulk-region" name="region" defaultValue="">
-                <option value="">Keep each person&rsquo;s state</option>
+              <label htmlFor="bulk-region">States (if the role needs them)</label>
+              <select id="bulk-region" name="regions" multiple size={4}>
                 {regions.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
                 ))}
               </select>
+              <span className="hint">Select one or more states; leave blank to keep each person&rsquo;s state.</span>
             </div>
             <div className="field">
               <label htmlFor="bulk-team">Team (RMs and Team Leads)</label>

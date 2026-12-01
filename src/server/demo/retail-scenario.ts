@@ -248,7 +248,7 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
   const principal = (await db.query("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'FINAL' AND superseded_at IS NULL", [id])).rows[0].inputs.principalKobo;
   void app;
-  await act(id, "BOOK_FACILITY", { facilityBooking: { bookingRef, principalKobo: Number(principal), firstDueDate: addDaysToDateString(lagosDate(now), 30) } }, now);
+  await act(id, "BOOK_FACILITY", { facilityBooking: { bookingRef, principalKobo: Number(principal), firstDueDate: addDaysToDateString(lagosDate(now), 30), branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" } }, now);
   return bookingRef;
 }
 
