@@ -127,7 +127,7 @@ The worker delivers callbacks from `pwa_callback_outbox`:
 The exchange is refused if the code has expired or was already used, if the redirect differs, if the person
 is no longer active, or if their ARAF session was revoked.
 
-## Data model (migration 062)
+## Data model (migration 066)
 
 * `pwa_cases` (with `booking_reference`, `booked_by`, `vendor_payment_reference`, `vendor_payment_amount_kobo`,
   `payment_recorded_by`, `payment_confirmed_by`, `vendor_paid_at`)
