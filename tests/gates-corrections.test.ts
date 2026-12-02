@@ -238,7 +238,7 @@ describe("rejection and correction routing", () => {
     // An amount above ₦50m is rejected at submission
     await saveDraft(rm, id, { data: { requestedAmountKobo: NAIRA(50_000_001) } });
     const err2 = await submitApplication(rm, id, key()).catch((e) => e);
-    expect(err2.fields.requestedAmountKobo).toMatch(/outside/);
+    expect(err2.fields.requestedAmountKobo).toMatch(/does not process transactions above ₦50,000,000/);
   });
 
   it("Limited requires every director with a BVN (no fixed cap)", async () => {
