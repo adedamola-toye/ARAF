@@ -33,6 +33,7 @@ export default async function AdminHome() {
     { href: "/admin/templates", icon: FileText, title: "Offer templates", body: tpl ? `Active: ${tpl.name} v${tpl.version}${tpl.production_approved ? " (bank-approved)" : " (not bank-approved)"}.` : "No active template." },
     { href: "/admin/pricing", icon: Percent, title: "Pricing settings", body: "Flat markup rates by tenor band and the maximum tenor (≤ 6 months), with change history." },
     { href: "/admin/schedules", icon: CalendarClock, title: "Scheduled emails", body: "Weekly initiator digest and monthly leads summary." },
+    { href: "/admin/automation", icon: Siren, title: "Automation monitoring", body: "ARAF Autopilot: automated tasks, failures and recovery, facilities that need a person, integration health." },
     { href: "/admin/incidents", icon: Siren, title: "Incidents", body: incidents ? `${incidents} active incident(s) affecting users.` : "No active incidents." },
     { href: "/admin/outbox", icon: Mail, title: "Email delivery", body: dead ? `${dead} message(s) failed or awaiting retry.` : "All recent messages delivered or queued." },
     { href: "/admin/audit", icon: History, title: "Audit trail", body: "System-wide, per-request and per-customer audit with IP and device." },

@@ -223,7 +223,7 @@ export async function paymentPosition(q: Db, facilityId: string, principal: numb
  * events (same reference and type) are ignored idempotently. A new attempt may not be initiated while an
  * earlier attempt's outcome is uncertain. Manual events need evidence.
  */
-export async function recordPaymentEvent(ctx: Ctx, appId: string, e: PaymentEventInput, source: "MANUAL_EVIDENCE" | "INTEGRATION" = "MANUAL_EVIDENCE") {
+export async function recordPaymentEvent(ctx: Ctx, appId: string, e: PaymentEventInput, source: "MANUAL_EVIDENCE" = "MANUAL_EVIDENCE") {
   const actor = ctx.actor;
   return withTx(async (tx) => {
     const app = await lockApp(tx, appId);
@@ -430,7 +430,7 @@ async function requireCollections(tx: Tx, staffId: string) {
 }
 
 /** Record a repayment (manual with evidence, or from an integration). Idempotent per facility + reference. */
-export async function recordRepayment(ctx: Ctx, facilityId: string, p: { eventType: "RECEIVED" | "REVERSED"; amountKobo: number; valueDate: string; reference: string; evidenceDocumentIds: string[] }, source: "MANUAL_EVIDENCE" | "INTEGRATION" = "MANUAL_EVIDENCE") {
+export async function recordRepayment(ctx: Ctx, facilityId: string, p: { eventType: "RECEIVED" | "REVERSED"; amountKobo: number; valueDate: string; reference: string; evidenceDocumentIds: string[] }, source: "MANUAL_EVIDENCE" = "MANUAL_EVIDENCE") {
   const actor = ctx.actor;
   return withTx(async (tx) => {
     if (source === "MANUAL_EVIDENCE") {

@@ -11,6 +11,8 @@
  *   6. writes audit events and outbox notifications.
  * See docs/WORKFLOW.md for the state map.
  */
+import { freezeOriginator, resolveOriginator } from "./booking-directory";
+import { emitFacilityEvent } from "../autopilot";
 import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
@@ -115,6 +117,8 @@ export async function moveTo(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, chosen
   app.stage = stage;
   app.status = statusForStage(stage, app.status);
   await audit(tx, ctx, { action: "STAGE_CHANGED", applicationId: app.id, stage, details: { from, to: stage } });
+  // ARAF Autopilot: recorded in this transaction, dispatched by the worker only if the change commits.
+  await emitFacilityEvent(tx, { applicationId: app.id, event: "STAGE_CHANGED", stage, payload: { from, to: stage }, at: ctx.now });
   await settleCreditException(tx, app.id, stage, ctx.now);
   if (stage === "OFFER_PREPARATION") await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
   if (stage === "TEAM_LEAD_REVIEW") await enterTeamLeadReview(tx, app, ctx.now);
@@ -225,7 +229,7 @@ export interface DraftInput {
   expectedLockVersion?: number | null;
 }
 
-export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null }) {
+export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null; daoCode?: string | null; branchCode?: string | null }) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   if (!isLegacyInitiatorRole(p.initiatorRole)) throw forbidden("WakeelBoost is initiated by Relationship Managers, Agent Network Managers and Merchant Officers.");
@@ -248,16 +252,18 @@ export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applican
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     if (p.initiatorRole === "DELIGHT_OFFICER") throw invalid("Delight Officers initiate retail products only.");
     const ref = `${LEGACY_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, typedBranch: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const daoCode = originator.daoCode;
     const app = (
       await tx.query<{ id: string }>(
-        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile)
-         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER') RETURNING id`,
-        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now],
+        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile, originator)
+         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER',$8) RETURNING id`,
+        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now, JSON.stringify(originator)],
       )
     ).rows[0];
     await tx.query(
       `INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`,
-      [app.id, JSON.stringify(draftDataSchema.parse({})), actor.staffId, ctx.now],
+      [app.id, JSON.stringify(draftDataSchema.parse({ daoCode, branchCode: originator.branchCode ?? "" })), actor.staffId, ctx.now],
     );
     await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, applicantType: p.applicantType, productCode: "WAKEELBOOST", customerCategory: "BUSINESS_OWNER" } });
     return { id: app.id, ref };
@@ -494,6 +500,9 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can submit this request.");
       if (app.stage !== "DRAFT") throw conflict("This request has already been submitted.");
       if (!(await holdsRole(tx, actor.staffId, app.initiator_role))) throw forbidden("Your initiator role is no longer active.");
+      // Booking attribution is refreshed from the staff directory and frozen at submission.
+      const typed = (await tx.query<{ dao: string | null; branch: string | null }>("SELECT data->>'daoCode' AS dao, data->>'branchCode' AS branch FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
+      await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], { dao: typed?.dao || null, branch: typed?.branch || null });
       if (app.workflow === "RETAIL") return submitRetail(tx, ctx, app);
       await finaliseVersionForSubmission(tx, ctx, app);
       // Follow the initiator's current state/team so a draft created before a role move is routed correctly.
@@ -596,6 +605,9 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         const reason = (input.reason ?? "").trim() || null;
         if (REASON_REQUIRED.includes(input.action) && (!reason || reason.length < 3)) {
           throw invalid("A reason is required for this action.", { reason: "Enter a reason." });
+        }
+        if (task.assignee_role === "CX_CREDIT_REVIEWER" && input.action === "APPROVE" && (!reason || reason.length < 10)) {
+          throw invalid("Add your CX review comment (at least 10 characters). It is shown to the approvers who follow.", { reason: "CX review comment required." });
         }
         if ((app.workflow === "RETAIL" || task.stage === "CX_CREDIT_REVIEW") && COMMENT_REQUIRED_STAGES.includes(task.stage) && (!reason || reason.length < 10)) {
           throw invalid("Record your recommendation or decision with supporting comments (at least 10 characters).", { reason: "Comments are required." });

@@ -102,7 +102,7 @@ export async function createRetailCase(o: RetailCaseOpts) {
   const initiatorEmail = INITIATORS[o.channel];
   const ctx = await ctxFor(initiatorEmail, now);
   const type: ApplicantType = o.type ?? (o.profile === "SALARY_EARNER" ? "INDIVIDUAL" : "ENTERPRISE");
-  const { id } = await createRetailDraft(ctx, { initiatorRole: INITIATOR_ROLE[o.channel], productCode: o.product, profile: o.profile, structure: o.structure ?? null, applicantType: type }, { retiredChannel: o.channel === "DO" });
+  const { id } = await createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: INITIATOR_ROLE[o.channel], productCode: o.product, profile: o.profile, structure: o.structure ?? null, applicantType: type }, { retiredChannel: o.channel === "DO" });
   const v = await vendorAccount(o.product === "ALT_DRIVE" ? "Synthetic Motors Ltd" : o.product === "ALT_POWER" ? "Synthetic Solar Ltd" : "Synthetic Distributors Ltd");
   const outlet = o.channel === "DO" ? (await db.query("SELECT id FROM locations WHERE name = $1", [o.outlet ?? "Yaba Altbox"])).rows[0].id : null;
   const origination = o.channel === "DO" ? null : (await db.query("SELECT id FROM locations WHERE active AND rm_origination ORDER BY name LIMIT 1")).rows[0]?.id ?? null;
@@ -217,7 +217,7 @@ export async function recordFinal(id: string, o: { incomeBasisKobo?: number; ann
 /** Credit appraisal and approvals through to offer preparation. */
 export async function driveCredit(id: string, now = new Date()) {
   await recordFinal(id, {}, now);
-  await act(id, "APPROVE", {}, now);
+  await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." }, now);
   const t = await openTaskOf(id);
   const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
   await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);

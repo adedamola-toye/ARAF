@@ -59,7 +59,7 @@ export function sampleData(type: ApplicantType, amountKobo: number, now = new Da
     email: "customer@example.com",
     address: "12 Market Road, Kano",
     requestedAmountKobo: amountKobo,
-    daoCode: "DAO-1001",
+    daoCode: "DAO-1001", branchCode: "0001",
     posSerial: "WKL-POS-778899",
     tenorMonths: 6,
     items: [
@@ -140,7 +140,7 @@ export async function createSubmittedCase(opts: {
   const role = opts.initiator.startsWith("ANM") ? "ANM" : opts.initiator;
   const ctx = await ctxFor(email, now);
   const type = opts.type ?? "INDIVIDUAL";
-  const { id } = await createDraft(ctx, { initiatorRole: role, applicantType: type });
+  const { id } = await createDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: role, applicantType: type });
   const rbe = role === "RM" ? (await db.query("SELECT id FROM staff WHERE email = $1", [opts.rbeEmail ?? "rbe.lagos@altbank.ng"])).rows[0].id : null;
   await saveDraft(ctx, id, {
     data: { ...sampleData(type, opts.amountKobo, now), rbeId: rbe },

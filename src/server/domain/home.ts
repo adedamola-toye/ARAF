@@ -104,3 +104,37 @@ export async function deleteDraft(ctx: Ctx, appId: string) {
   });
 }
 
+
+/** Where the person's own open requests are: count by stage (drafts included, finished requests excluded). */
+export async function myPipeline(q: Db, staffId: string): Promise<{ stage: string; n: number; overdue: number }[]> {
+  return (
+    await q.query<{ stage: string; n: number; overdue: number }>(
+      `SELECT a.stage, count(*)::int AS n,
+              count(*) FILTER (WHERE EXISTS (SELECT 1 FROM tasks t JOIN service_targets st ON st.stage = t.stage
+                                              WHERE t.application_id = a.id AND t.status = 'OPEN' AND t.entered_at + make_interval(hours => st.target_hours) < now()))::int AS overdue
+         FROM applications a
+        WHERE (a.initiator_id = $1 OR a.assigned_rm_id = $1) AND a.status IN ('DRAFT','IN_PROGRESS')
+        GROUP BY a.stage ORDER BY min(a.created_at)`,
+      [staffId],
+    )
+  ).rows;
+}
+
+/**
+ * Average time the person's requests spent at each stage, for stage steps completed in the period, with the
+ * stage's service target where one is set. Stages with no completed step in the period are left out.
+ */
+export async function myStageTimes(q: Db, staffId: string, period: HomePeriod, now: Date): Promise<{ stage: string; avgHours: number; targetHours: number | null; n: number }[]> {
+  const from = periodStart(period, now);
+  return (
+    await q.query<{ stage: string; avgHours: number; targetHours: number | null; n: number }>(
+      `SELECT t.stage, (avg(extract(epoch FROM t.completed_at - t.entered_at)) / 3600)::float AS "avgHours", max(st.target_hours) AS "targetHours", count(*)::int AS n
+         FROM tasks t JOIN applications a ON a.id = t.application_id
+         LEFT JOIN service_targets st ON st.stage = t.stage
+        WHERE (a.initiator_id = $1 OR a.assigned_rm_id = $1) AND t.completed_at IS NOT NULL AND t.completed_at >= $2 AND t.completed_at <= $3
+          AND t.stage NOT IN ('DRAFT','INITIATOR_CORRECTION')
+        GROUP BY t.stage ORDER BY min(t.entered_at)`,
+      [staffId, from, now],
+    )
+  ).rows;
+}

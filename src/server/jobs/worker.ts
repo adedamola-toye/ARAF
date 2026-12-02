@@ -24,6 +24,12 @@ import { rescanCrmAttachments } from "../crm/attachments";
 import { purgeExpiredUploads } from "../uploads";
 import { processStatementAnalysis } from "../domain/statement-analysis";
 import { processBureauChecks } from "../domain/bureau-check";
+import { runAutopilot } from "../autopilot";
+import { registerAutopilotHandlers } from "../autopilot/handlers";
+import { enqueueJob } from "../autopilot";
+import { queueDocumentReading } from "../domain/document-reader";
+import { sealAuditChain } from "../audit-chain";
+import { lagosDate } from "../time";
 
 /** Retry scans for files left in quarantine (e.g. scanner unavailable at upload time). */
 export async function rescanQuarantined(now = new Date()) {
@@ -81,5 +87,13 @@ export async function workerTick(now = new Date()) {
   // Periculum statement analysis: submissions within the concurrency limit, status checks, stored results.
   results.statementAnalysis = await processStatementAnalysis(now);
   results.bureauChecks = await processBureauChecks(now);
+  // ARAF Autopilot: dispatch facility events, run due automated tasks, flag facilities without an owner.
+  registerAutopilotHandlers();
+  results.auditSealed = await sealAuditChain(now);
+  // Once a day (Lagos date in the key, so the job is created once however many workers run).
+  await enqueueJob(db, { kind: "AUDIT_CHAIN_VERIFY", key: `AUDIT_CHAIN_VERIFY:${lagosDate(now)}`, runAt: now });
+  // AI document reader (off unless switched on): queue a reading for facilities with unread documents.
+  results.documentReading = await queueDocumentReading(now, (j) => enqueueJob(db, j));
+  results.autopilot = await runAutopilot(now);
   return results;
 }

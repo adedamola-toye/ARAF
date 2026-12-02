@@ -1,0 +1,73 @@
+/**
+ * Document Centre folders (ARAF 2.0). Every document category belongs to exactly one folder, in the order a
+ * facility moves through its life. Shared by the facility page and the ZIP package. Categories added in later
+ * phases (agency agreement, control report, transaction package…) are mapped here as they are introduced.
+ */
+export const DOCUMENT_FOLDERS = [
+  { code: "ORIGINATION", label: "Origination" },
+  { code: "KYC", label: "Customer KYC" },
+  { code: "INVOICE_AGENCY", label: "Invoice and agency documentation" },
+  { code: "INTELLIGENCE", label: "ARAF Intelligence" },
+  { code: "EXCEPTIONS", label: "Exception resolution" },
+  { code: "CONTROL", label: "Independent Control" },
+  { code: "APPROVAL", label: "Financing approval" },
+  { code: "ACCEPTANCE", label: "Customer Acceptance" },
+  { code: "CONDITIONS", label: "Conditions precedent" },
+  { code: "TRANSACTION", label: "Transaction Factory" },
+  { code: "PAYMENT", label: "Payment evidence" },
+  { code: "FULFILMENT", label: "Asset acquisition and fulfilment" },
+  { code: "LEGAL_SHARIAH", label: "Legal and Shariah" },
+] as const;
+export type FolderCode = (typeof DOCUMENT_FOLDERS)[number]["code"];
+
+const FOLDER_OF: Record<string, FolderCode> = {
+  APPLICATION_FORM: "ORIGINATION",
+  CUSTOMER_REQUEST_LETTER: "ORIGINATION",
+  CONSENT_FORM: "ORIGINATION",
+  DATA_ACCESS_CONSENT: "ORIGINATION",
+  BUSINESS_PHOTO: "ORIGINATION",
+  TL_BUSINESS_PHOTO: "ORIGINATION",
+  VISIT_EVIDENCE: "ORIGINATION",
+  SUPPORTING: "ORIGINATION",
+  KYC: "KYC",
+  CAC_CERTIFICATE: "KYC",
+  RENT_RECEIPT: "KYC",
+  EMPLOYMENT_CONFIRMATION: "KYC",
+  EMPLOYMENT_LETTER: "KYC",
+  SUPPLIER_INVOICE: "INVOICE_AGENCY",
+  VEHICLE_INVOICE: "INVOICE_AGENCY",
+  SUPPLIER_QUOTATION: "INVOICE_AGENCY",
+  VENDOR_CONFIRMATION_EMAIL: "INVOICE_AGENCY",
+  BANK_STATEMENT: "INTELLIGENCE",
+  PAYSLIP: "INTELLIGENCE",
+  SALARY_EVIDENCE: "INTELLIGENCE",
+  AFS: "INTELLIGENCE",
+  BUSINESS_OPERATIONS_EVIDENCE: "INTELLIGENCE",
+  CREDIT_REPORT: "INTELLIGENCE",
+  GENERATED_FINANCIAL_REPORT: "INTELLIGENCE",
+  DSR_EXCEPTION_EVIDENCE: "EXCEPTIONS",
+  EXCEPTION_EVIDENCE: "EXCEPTIONS",
+  INVOICE_CONFIRMATION_RESPONSE: "CONTROL",
+  GENERATED_OFFER: "APPROVAL",
+  GENERATED_OFFER_PDF: "APPROVAL",
+  GENERATED_GSI: "APPROVAL",
+  GENERATED_REMITA: "APPROVAL",
+  SIGNED_OFFER: "ACCEPTANCE",
+  GSI_FORM: "ACCEPTANCE",
+  REMITA_MANDATE: "ACCEPTANCE",
+  UNDATED_CHEQUES: "ACCEPTANCE",
+  DOMICILIATION_UNDERTAKING: "ACCEPTANCE",
+  INSURANCE_SIGNED: "ACCEPTANCE",
+  PRE_DISBURSEMENT: "CONDITIONS",
+  INSURANCE_EVIDENCE: "CONDITIONS",
+  CRMS_EVIDENCE: "TRANSACTION",
+  PAYMENT_EVIDENCE: "PAYMENT",
+  REPAYMENT_EVIDENCE: "PAYMENT",
+  FULFILMENT_EVIDENCE: "FULFILMENT",
+  CONTRACT_EVIDENCE: "FULFILMENT",
+};
+
+/** Unknown categories land in Origination so nothing is ever hidden. */
+export const folderOf = (category: string): FolderCode => FOLDER_OF[category] ?? "ORIGINATION";
+export const folderLabel = (code: FolderCode) => DOCUMENT_FOLDERS.find((f) => f.code === code)!.label;
+export const mappedCategories = () => Object.keys(FOLDER_OF);

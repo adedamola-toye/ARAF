@@ -3,12 +3,14 @@ import { redirect } from "next/navigation";
 import { ArrowRight, FilePlus2 } from "lucide-react";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
-import { initiatorFigures, myDrafts, myReturned, PERIOD_LABEL, type HomePeriod } from "@/server/domain/home";
+import { initiatorFigures, myDrafts, myPipeline, myReturned, myStageTimes, PERIOD_LABEL, type HomePeriod } from "@/server/domain/home";
 import { actionQueue } from "@/server/domain/views";
-import { PRIORITY_LABEL, PRIORITY_ORDER, priorityClassifier } from "@/server/domain/queue-priority";
+import { PRIORITY_ORDER, priorityClassifier } from "@/server/domain/queue-priority";
 import { isInitiatorRole } from "@/server/domain/roles";
-import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
+import { STAGE_LABELS, STAGES, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, lagosParts, fromLagos } from "@/server/time";
+
+const formatDateLong = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long" }).format(d);
 import { Money } from "@/components/Money";
 import { DeleteDraft } from "./DeleteDraft";
 
@@ -44,91 +46,204 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const figures = initiator ? await initiatorFigures(db, session.staffId, period, now) : null;
   const drafts = initiator ? await myDrafts(db, session.staffId) : [];
   const returned = initiator ? await myReturned(db, session.staffId) : [];
+  const stageIdx = (st: string) => { const i = (STAGES as readonly string[]).indexOf(st); return i < 0 ? 999 : i; };
+  const pipeline = initiator ? (await myPipeline(db, session.staffId)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
+  const times = initiator ? (await myStageTimes(db, session.staffId, period, now)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
+  const next = ranked[0] ?? null;
+  const waiting = (r: (typeof ranked)[number]) => formatDuration(now.getTime() - new Date(r.assigned_at).getTime());
+  const flag = (r: (typeof ranked)[number]) =>
+    r.p === "OVERDUE" ? <span className="badge badge-red">Overdue</span> : r.p === "URGENT" ? <span className="badge badge-warn">Needs attention</span> : r.p === "RETURNED" ? <span className="badge badge-yellow">Returned</span> : r.p === "NEW" ? <span className="badge badge-blue">New</span> : null;
+  const funnel = figures ? [{ k: "Submitted", n: figures.initiated.count }, { k: "Approved", n: figures.approved.count }, { k: "Disbursed", n: figures.disbursed.count, hi: true }] : [];
+  const funnelMax = Math.max(1, ...funnel.map((f) => f.n));
+  const timeMax = Math.max(1, ...times.map((t) => Math.max(t.avgHours, t.targetHours ?? 0)));
+  const hrs = (h: number) => (h >= 24 ? `${(h / 24).toFixed(1)}d` : h >= 1 ? `${Math.round(h)}h` : `${Math.max(1, Math.round(h * 60))}m`);
   return (
     <>
-      <div className="page-head">
+      <div className="page-head home-head">
         <div style={{ minWidth: 0 }}>
-          <p className="eyebrow">Overview</p>
+          <p className="eyebrow">{formatDateLong(now)}</p>
           <h1>
             {greeting(now)}, {first}
           </h1>
-          <p>{ranked.length ? `${ranked.length} item${ranked.length === 1 ? "" : "s"} need${ranked.length === 1 ? "s" : ""} your action${overdue ? `, ${overdue} overdue` : ""}.` : "You're all caught up."}</p>
+          <p>{ranked.length ? `${ranked.length} item${ranked.length === 1 ? "" : "s"} need${ranked.length === 1 ? "s" : ""} you${overdue ? `. ${overdue} ${overdue === 1 ? "is" : "are"} past ${overdue === 1 ? "its" : "their"} service time` : ""}.` : "You're all caught up."}</p>
         </div>
-        {initiator && (
-          <div className="row">
+        <div className="row">
+          {figures && (
+            <nav className="seg" aria-label="Reporting period">
+              {PERIODS.map((p) => (
+                <Link key={p} href={`/overview?period=${p}`} aria-current={period === p ? "page" : undefined}>
+                  {PERIOD_LABEL[p]}
+                </Link>
+              ))}
+            </nav>
+          )}
+          {initiator && (
             <Link className="btn btn-primary" href="/requests/new">
-              <FilePlus2 className="icon" aria-hidden="true" /> New application
+              <FilePlus2 className="icon" aria-hidden="true" /> New request
             </Link>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {figures && (
-        <section aria-labelledby="h-fin" style={{ marginBottom: "var(--space-6)" }}>
-          <h2 id="h-fin" className="sr-only">
-            Your financing
-          </h2>
-          <nav className="tabs" aria-label="Reporting period">
-            {PERIODS.map((p) => (
-              <Link key={p} className="tab" href={`/overview?period=${p}`} aria-current={period === p ? "page" : undefined}>
-                {PERIOD_LABEL[p]}
+      <section className={`focus${next ? "" : " focus-empty"}`} aria-labelledby="h-next">
+        <div className="lead">
+          <p className="eyebrow">{next ? "Next up" : "Your queue"}</p>
+          {next ? (
+            <>
+              <h2 id="h-next">
+                <span className="tnum">{next.ref}</span> · {next.customer_name ?? "Customer not entered yet"}
+              </h2>
+              <p>
+                {STAGE_LABELS[next.stage as Stage]}. {next.required_action.trim().replace(/\.?$/, ".")} Waiting {waiting(next)}
+                {next.p === "OVERDUE" ? ", past its service time." : "."}
+              </p>
+              <Link className="btn btn-primary btn-lg" href={`/requests/${next.application_id}?task=${next.task_id}`}>
+                Start this request <ArrowRight className="icon" aria-hidden="true" />
               </Link>
-            ))}
-          </nav>
-          <Money size="hero" label="Financing initiated" kobo={figures.initiated.kobo} private hint={`${figures.initiated.count} submitted application${figures.initiated.count === 1 ? "" : "s"} · drafts are not counted`} />
-          <div className="grid-2" style={{ marginTop: "var(--space-5)", maxWidth: 720 }}>
-            <Money size="lg" label="Approved" kobo={figures.approved.kobo} private hint={`${figures.approved.count} final approval${figures.approved.count === 1 ? "" : "s"}`} />
-            <Money size="lg" label="Successfully disbursed" kobo={figures.disbursed.kobo} private hint={`${figures.disbursed.count} disbursement${figures.disbursed.count === 1 ? "" : "s"} recorded`} />
-          </div>
-        </section>
-      )}
-
-      {!figures && (
-        <section className="grid-3" style={{ marginBottom: "var(--space-6)" }} aria-label="Your work">
-          <div className="fig fig-hero">
-            <span className="fig-label">Awaiting your action</span>
-            <span className="fig-value">{ranked.length}</span>
-          </div>
-          <div className="fig fig-lg">
-            <span className="fig-label">Overdue</span>
-            <span className="fig-value">{overdue}</span>
-          </div>
-          <div className="fig fig-lg">
-            <span className="fig-label">Decisions this month</span>
-            <span className="fig-value">{decidedThisMonth}</span>
-          </div>
-        </section>
-      )}
-
-      <section aria-labelledby="h-next" style={{ marginBottom: "var(--space-6)" }}>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
-          <h2 id="h-next">What needs you</h2>
-          <Link className="small" href="/queue">
-            My Action Queue →
-          </Link>
+            </>
+          ) : (
+            <>
+              <h2 id="h-next">Nothing is waiting for you</h2>
+              <p>New requests that need you will appear here first.</p>
+            </>
+          )}
         </div>
-        {ranked.length ? (
-          <ul className="home-list">
-            {ranked.slice(0, 6).map((r) => (
-              <li key={r.task_id}>
-                <Link href={`/requests/${r.application_id}?task=${r.task_id}`} className="home-row">
-                  <span className="home-main">
-                    <strong>{r.customer_name ?? r.ref}</strong>
-                    <span className="small muted">
-                      {r.ref} · {r.product_label ?? "WakeelBoost"} · {STAGE_LABELS[r.stage as Stage]} · waiting {formatDuration(now.getTime() - new Date(r.assigned_at).getTime())}
-                    </span>
+        <ul className="side">
+          {ranked.slice(1, 3).map((r) => (
+            <li key={r.task_id}>
+              <Link href={`/requests/${r.application_id}?task=${r.task_id}`} className={`srow p-${r.p.toLowerCase()}`}>
+                <span className="who">
+                  <span className="l1">
+                    <b className="tnum">{r.ref}</b> · {r.customer_name ?? "Customer not entered yet"}
                   </span>
-                  {r.p !== "OTHER" && <span className={`badge ${r.p === "OVERDUE" ? "badge-red" : r.p === "URGENT" ? "badge-warn" : r.p === "RETURNED" ? "badge-yellow" : "badge-blue"}`}>{PRIORITY_LABEL[r.p]}</span>}
-                  <Money size="table" as="span" kobo={r.requested_amount_kobo} private />
-                  <ArrowRight className="icon" aria-hidden="true" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">You&apos;re all caught up. New applications requiring your attention will appear here.</p>
-        )}
+                  <span className="small muted">
+                    {STAGE_LABELS[r.stage as Stage]} · waiting {waiting(r)}
+                  </span>
+                </span>
+                {flag(r)}
+              </Link>
+            </li>
+          ))}
+          <li>
+            <Link href="/queue" className="srow all">
+              <span className="who">
+                <b>{ranked.length ? `See all ${ranked.length} in your Action Queue` : "Open your Action Queue"}</b>
+                <span className="small muted">Most pressing first</span>
+              </span>
+              <ArrowRight className="icon" aria-hidden="true" />
+            </Link>
+          </li>
+        </ul>
       </section>
+
+      {figures ? (
+        <section className="kpis" aria-label={`Your financing, ${PERIOD_LABEL[period].toLowerCase()}`}>
+          <div className="kpi">
+            <Money size="lg" label="Requested" kobo={figures.initiated.kobo} private hint={`${figures.initiated.count} submitted · drafts not counted`} />
+          </div>
+          <div className="kpi">
+            <Money size="lg" label="Approved" kobo={figures.approved.kobo} private hint={`${figures.approved.count} final approval${figures.approved.count === 1 ? "" : "s"}`} />
+          </div>
+          <div className="kpi">
+            <Money size="lg" label="Disbursed" kobo={figures.disbursed.kobo} private hint={`${figures.disbursed.count} disbursement${figures.disbursed.count === 1 ? "" : "s"} recorded`} />
+          </div>
+          <div className="kpi">
+            <span className="fig-label">Awaiting your action</span>
+            <span className="kpi-v">{ranked.length}</span>
+            <span className="fig-hint">{overdue ? `${overdue} overdue` : "none overdue"}</span>
+          </div>
+        </section>
+      ) : (
+        <section className="kpis kpis-3" aria-label="Your work">
+          <div className="kpi">
+            <span className="fig-label">Awaiting your action</span>
+            <span className="kpi-v">{ranked.length}</span>
+          </div>
+          <div className="kpi">
+            <span className="fig-label">Overdue</span>
+            <span className="kpi-v">{overdue}</span>
+          </div>
+          <div className="kpi">
+            <span className="fig-label">Decisions this month</span>
+            <span className="kpi-v">{decidedThisMonth}</span>
+          </div>
+        </section>
+      )}
+
+      {initiator && (
+        <div className="home-grid">
+          <section className="card" aria-labelledby="h-funnel">
+            <div className="card-head">
+              <h2 id="h-funnel">From submission to disbursement</h2>
+              <span className="small muted">{PERIOD_LABEL[period]}</span>
+            </div>
+            <div className="home-funnel">
+              {funnel.map((f) => (
+                <div key={f.k} className="frow">
+                  <span>{f.k}</span>
+                  <span className="fbar">
+                    <i className={f.hi ? "hi" : undefined} style={{ width: `${(f.n / funnelMax) * 100}%` }}>
+                      {f.n > 0 && <b>{f.n}</b>}
+                    </i>
+                  </span>
+                  {f.n === 0 && <span className="small muted">0</span>}
+                </div>
+              ))}
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>Requests submitted, finally approved and disbursed in this period.</p>
+          </section>
+          <section className="card" aria-labelledby="h-where">
+            <div className="card-head">
+              <h2 id="h-where">Where your requests are</h2>
+              <Link className="small" href="/requests">
+                View all
+              </Link>
+            </div>
+            {pipeline.length ? (
+              <ul className="stage-list">
+                {pipeline.map((s) => (
+                  <li key={s.stage}>
+                    <span>{STAGE_LABELS[s.stage as Stage] ?? s.stage}</span>
+                    {s.overdue > 0 && <span className="badge badge-red">{s.overdue} overdue</span>}
+                    <b className="tnum">{s.n}</b>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">No open requests. Requests you start appear here until they finish.</p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {initiator && times.length > 0 && (
+        <section className="card" aria-labelledby="h-times" style={{ marginBottom: "var(--space-6)" }}>
+          <div className="card-head">
+            <h2 id="h-times">Average time at each stage</h2>
+            <span className="legend small">
+              <span><i className="ok" />Within service time</span>
+              <span><i className="over" />Over service time</span>
+            </span>
+          </div>
+          <ul className="times">
+            {times.map((t) => {
+              const over = t.targetHours !== null && t.avgHours > t.targetHours;
+              return (
+                <li key={t.stage}>
+                  <span className="tl">{STAGE_LABELS[t.stage as Stage] ?? t.stage}</span>
+                  <span className="tb">
+                    <i className={over ? "over" : "ok"} style={{ width: `${Math.max(1.5, (t.avgHours / timeMax) * 100)}%` }} />
+                    {t.targetHours !== null && <b className="target" style={{ left: `${Math.min(100, (t.targetHours / timeMax) * 100)}%` }} title={`Service target ${hrs(t.targetHours)}`} />}
+                  </span>
+                  <span className={`tv tnum${over ? " over" : ""}`}>{hrs(t.avgHours)}</span>
+                  <span className="tt small muted">{t.targetHours !== null ? `target ${hrs(t.targetHours)}` : "no target"}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="small muted" style={{ margin: 0 }}>Stage steps on your requests completed {PERIOD_LABEL[period].toLowerCase()}; compared with the service target set for each stage.</p>
+        </section>
+      )}
 
       {initiator && returned.length > 0 && (
         <section aria-labelledby="h-ret" style={{ marginBottom: "var(--space-6)" }}>
@@ -156,7 +271,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           <h2 id="h-drafts">Resume a draft</h2>
           {drafts.length ? (
             <ul className="home-list">
-              {drafts.map((d) => (
+              {drafts.slice(0, 5).map((d) => (
                 <li key={d.id} className="home-row">
                   <Link href={`/requests/${d.id}/edit`} className="home-main">
                     <strong>{d.customer_name || "Customer not entered yet"}</strong>
@@ -169,7 +284,13 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : null}
+          {drafts.length > 5 && (
+            <p className="small" style={{ marginTop: 8 }}>
+              <Link href="/requests">See all {drafts.length} drafts</Link>
+            </p>
+          )}
+          {!drafts.length && (
             <p className="muted">No drafts. Applications you start and save appear here until you submit them.</p>
           )}
         </section>
