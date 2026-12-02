@@ -741,9 +741,8 @@ describe("RM daily request wallet", () => {
     // Return and resubmit with a changed amount: the submitted amount and day are retained.
     await act(a, "RETURN", { reason: "Please increase the amount" });
     await saveRetailDraft(await ctxFor("rm.bola@altbank.ng"), a, { data: { requestedAmountKobo: N(1_500_000), proposedMonthlyObligationKobo: N(150_000) } });
-    // The March Seed Score is older than 30 days by now: a fresh check is needed before resubmitting.
-    await expect(act(a, "RESUBMIT")).rejects.toThrow(/not ready|SeedFi credit check/);
-    await passRetailCreditChecks(await ctxFor("rm.bola@altbank.ng"), a);
+    // The March Seed Score is older than 30 days by now, but the request was already submitted with it: a
+    // resubmission keeps that result and is not blocked again (only a changed BVN needs a new check).
     await act(a, "RESUBMIT");
     const day = await walletDay(db, rm, "2026-04-01");
     expect(day.count).toBe(1);

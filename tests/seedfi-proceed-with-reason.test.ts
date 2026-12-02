@@ -14,7 +14,7 @@ import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/re
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
 import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-credit";
 import { submitApplication } from "@/server/domain/workflow";
-import { retailReadiness } from "@/server/domain/retail";
+import { retailReadiness, saveRetailDraft } from "@/server/domain/retail";
 import { acknowledgeCreditException, creditExceptionFor, proceedWithReason } from "@/server/domain/credit-exception";
 import { DomainError } from "@/server/errors";
 
@@ -127,6 +127,29 @@ describe("SeedFi Proceed with Reason for Fair and Fail", () => {
     const t = await openTaskOf(id);
     await acknowledgeCreditException(await ctxFor(t.email!), id, { acknowledged: true, recommendation: "DECLINE", remarks: "Repayment behaviour does not support an exception." });
     await expect(act(id, "RECOMMEND", TL_DECISION)).rejects.toThrow(/can only be declined/);
+  });
+
+  it("a request returned for correction later in the process is not blocked again by its SeedFi result or its age", async () => {
+    const id = await draft();
+    const rm = await ctxFor(RM);
+    bureau.score = 536; // Fair, accepted at submission with a justification
+    await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
+    await proceedWithReason(rm, id, REASON, (q) => currentLowScores(q, id, rm.now));
+    await submitApplication(rm, id, randomUUID());
+    // Looked at 45 days later (e.g. returned at the offer and contract pack stage): the old result still stands.
+    const blockers = (await retailReadiness(db, id, new Date(Date.now() + 45 * 86_400_000))).blockers.join(" ");
+    expect(blockers).not.toMatch(/SeedFi|offline/i);
+  });
+
+  it("a request whose BVN changed in a correction needs a new check for the new BVN", async () => {
+    const id = await draft();
+    const rm = await ctxFor(RM);
+    await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
+    await submitApplication(rm, id, randomUUID());
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).not.toMatch(/SeedFi|BVN/);
+    await act(id, "RETURN", { reason: "Please correct the customer's BVN on the request." });
+    await saveRetailDraft(rm, id, { data: {}, bvn: "33333333333" });
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/BVN for .* changed/);
   });
 
   it("an unavailable SeedFi result can never be bypassed with a reason", async () => {

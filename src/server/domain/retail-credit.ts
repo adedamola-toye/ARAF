@@ -81,13 +81,26 @@ export async function currentLowScores(q: Db, appId: string, now: Date): Promise
     .map((p) => ({ checkId: p.latest!.id, person: p.label, score: p.latest!.score === null ? null : Number(p.latest!.score), outcome: p.latest!.outcome as string, checkedAt: new Date(p.latest!.created_at).toISOString() }));
 }
 
-/** Blockers for submission. A current Pass continues; a Fair or Fail needs the RM's recorded reason first. */
+/**
+ * Blockers for submission. A current Pass continues; a Fair or Fail needs the RM's recorded reason first.
+ *
+ * The gate applies to the first submission. A request that was already submitted (for example one returned to the
+ * RM for a correction at the offer and contract pack stage) keeps the SeedFi result it went through with: its
+ * resubmission is not blocked again by that result or by the 30-day validity. Only a person whose BVN changed in the
+ * correction, and so has no completed check for the BVN now on the request, needs a new check.
+ */
 export async function retailCreditBlockers(q: Db, appId: string, now: Date): Promise<string[]> {
   const st = await retailCreditStatus(q, appId, now);
+  const submitted = !!(await q.query<{ submitted_at: Date | null }>("SELECT submitted_at FROM applications WHERE id = $1", [appId])).rows[0]?.submitted_at;
   const justified = !!(await openCreditException(q, appId));
   const out: string[] = [];
   for (const p of st) {
     if (!p.bvnHash) continue;
+    if (submitted) {
+      const checked = (await q.query("SELECT 1 FROM credit_checks WHERE application_id = $1 AND person_key = $2 AND bvn_hash = $3 AND status = 'COMPLETED' LIMIT 1", [appId, p.key, p.bvnHash])).rowCount;
+      if (!checked) out.push(`The BVN for ${p.label} changed. Run the SeedFi credit check for the new BVN.`);
+      continue;
+    }
     if (p.needsReason) {
       if (justified) continue;
       out.push(
