@@ -17,7 +17,9 @@ import {
   bandByRoute,
   bandFor,
   defaultDefinition,
+  definitionWarnings,
   diffDefinitions,
+  normalizeDefinition,
   parseDefinition,
   sameDefinition,
   validateDefinition,
@@ -42,6 +44,15 @@ export interface WorkflowVersion {
   published_role: string | null;
   published_at: Date;
   restored_from_id: string | null;
+}
+
+/** Stored definitions may be version 1; every reader gets version 2 (identical routing). */
+function norm<T extends { product_code: string; definition: WorkflowDefinition; previous_definition?: WorkflowDefinition | null } | undefined>(w: T): T {
+  if (!w) return w;
+  const fam = familyOf(w.product_code);
+  w.definition = normalizeDefinition(w.definition, fam);
+  if (w.previous_definition) w.previous_definition = normalizeDefinition(w.previous_definition, fam);
+  return w;
 }
 
 const V1_REASON = "Version 1: the approval routing in force before workflows became configurable.";
@@ -69,7 +80,7 @@ export async function activeWorkflow(q: Db, productCode: string): Promise<Workfl
       WHERE w.product_code = $1 ORDER BY w.version DESC LIMIT 1`,
     [productCode],
   );
-  return r.rows[0];
+  return norm(r.rows[0]);
 }
 
 export async function workflowHistory(q: Db, productCode: string): Promise<WorkflowVersion[]> {
@@ -80,22 +91,35 @@ export async function workflowHistory(q: Db, productCode: string): Promise<Workf
         WHERE w.product_code = $1 ORDER BY w.version DESC`,
       [productCode],
     )
-  ).rows;
+  ).rows.map(norm);
 }
 
 export async function workflowVersionById(q: Db, id: string): Promise<WorkflowVersion | null> {
-  return (await q.query<WorkflowVersion>("SELECT w.*, s.full_name AS published_by_name FROM approval_workflows w LEFT JOIN staff s ON s.id = w.published_by WHERE w.id = $1", [id])).rows[0] ?? null;
+  return norm((await q.query<WorkflowVersion>("SELECT w.*, s.full_name AS published_by_name FROM approval_workflows w LEFT JOIN staff s ON s.id = w.published_by WHERE w.id = $1", [id])).rows[0]) ?? null;
 }
 
 const productCodeOf = (app: Pick<AppRow, "workflow" | "product_code">) => (app.workflow === "RETAIL" ? app.product_code! : "WAKEELBOOST");
 
+/** The active version for a product, for pinning at submission (serialised with publication). */
+export async function pinActive(tx: Tx, code: string, now: Date): Promise<WorkflowVersion> {
+  await ensureVersionOne(tx, code, now);
+  await tx.query("SELECT pg_advisory_xact_lock(hashtext('approval_workflow:' || $1))", [code]);
+  return norm((await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [code])).rows[0]);
+}
+
+/** A definition by version id (Altphones sales pin one at submission), or the product's original routing. */
+export async function definitionById(q: Db, id: string | null | undefined, family: Family): Promise<WorkflowDefinition> {
+  if (id) {
+    const r = (await q.query<{ definition: WorkflowDefinition }>("SELECT definition FROM approval_workflows WHERE id = $1", [id])).rows[0];
+    if (r) return normalizeDefinition(r.definition, family);
+  }
+  return defaultDefinition(family);
+}
+
 /** Record the active workflow version on a request at submission (same transaction as the submission). */
 export async function pinWorkflow(tx: Tx, app: AppRow & { workflow_version_id?: string | null }, now: Date): Promise<WorkflowVersion> {
-  const code = productCodeOf(app);
-  await ensureVersionOne(tx, code, now);
   // Serialise with publication for this product so a submission never sees a half-published version.
-  await tx.query("SELECT pg_advisory_xact_lock(hashtext('approval_workflow:' || $1))", [code]);
-  const w = (await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [code])).rows[0];
+  const w = await pinActive(tx, productCodeOf(app), now);
   app.workflow_version_id = w.id;
   await tx.query("UPDATE applications SET workflow_version_id = $2 WHERE id = $1", [app.id, w.id]);
   return w;
@@ -108,11 +132,7 @@ export async function pinWorkflow(tx: Tx, app: AppRow & { workflow_version_id?: 
 export async function definitionForApp(q: Db, app: Pick<AppRow, "id" | "workflow" | "product_code"> & { workflow_version_id?: string | null }): Promise<WorkflowDefinition> {
   let id = app.workflow_version_id;
   if (id === undefined) id = (await q.query<{ workflow_version_id: string | null }>("SELECT workflow_version_id FROM applications WHERE id = $1", [app.id])).rows[0]?.workflow_version_id ?? null;
-  if (id) {
-    const r = (await q.query<{ definition: WorkflowDefinition }>("SELECT definition FROM approval_workflows WHERE id = $1", [id])).rows[0];
-    if (r) return r.definition;
-  }
-  return defaultDefinition(app.workflow === "RETAIL" ? "RETAIL" : "WAKEELBOOST");
+  return definitionById(q, id, app.workflow === "RETAIL" ? "RETAIL" : "WAKEELBOOST");
 }
 
 /** The credit route for an amount under the request's workflow (throws a validation error when none covers it). */
@@ -145,6 +165,7 @@ export interface PublishResult {
   publishedAt: Date;
   auditReference: string;
   changes: Change[];
+  warnings: string[];
 }
 
 export async function publishWorkflow(ctx: Ctx, p: PublishInput): Promise<PublishResult> {
@@ -159,7 +180,7 @@ export async function publishWorkflow(ctx: Ctx, p: PublishInput): Promise<Publis
       if (reason.length < 20) throw invalid("Enter the reason for this change (at least 20 characters).", { reason: "Explain why the workflow is changing (at least 20 characters)." });
       await ensureVersionOne(tx, product.code, ctx.now);
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('approval_workflow:' || $1))", [product.code]);
-      const current = (await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [product.code])).rows[0];
+      const current = norm((await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [product.code])).rows[0]);
       if (current.version !== p.expectedVersion) throw conflict(`Version ${current.version} was published while you were editing. Reload the workflow and apply your changes again.`);
       let restoredFrom: WorkflowVersion | null = null;
       let def: WorkflowDefinition;
@@ -176,6 +197,7 @@ export async function publishWorkflow(ctx: Ctx, p: PublishInput): Promise<Publis
       }
       const problems = validateDefinition(def, product.family);
       if (problems.length) throw invalid(`The workflow cannot be published: ${problems.join(" ")}`, { definition: problems.join("\n") });
+      const warnings = definitionWarnings(def, product.family);
       const changes = diffDefinitions(current.definition, def);
       if (sameDefinition(def, current.definition) || !changes.length) throw invalid("There are no changes to publish.");
       const row = (
@@ -198,11 +220,12 @@ export async function publishWorkflow(ctx: Ctx, p: PublishInput): Promise<Publis
           previousDefinition: current.definition,
           newDefinition: def,
           changes,
+          warnings,
           restoredFromVersion: restoredFrom?.version ?? null,
           outcome: "PUBLISHED",
         },
       });
-      return { id: row.id, productCode: product.code, productName: product.name, version: row.version, publishedAt: ctx.now, auditReference: auditReference(product.code, row.version, row.id), changes };
+      return { id: row.id, productCode: product.code, productName: product.name, version: row.version, publishedAt: ctx.now, auditReference: auditReference(product.code, row.version, row.id), changes, warnings };
     });
   } catch (e) {
     if (e instanceof DomainError) {

@@ -9,6 +9,7 @@
  * Payments are only ever marked successful from a Paystack verification of the exact reference,
  * amount and currency; webhooks are re-verified through the API before they change anything.
  */
+import { pinSaleWorkflow, nextSaleStatus, saleRoute } from "./route";
 import { randomUUID } from "node:crypto";
 import { otherFacilities } from "./repayments";
 import type { Db, Tx } from "../db";
@@ -901,7 +902,10 @@ export async function submitForApproval(ctx: Ctx, id: string, p: { comments?: st
       const blockers = submissionBlockers(app);
       if (!paid) blockers.unshift("The down payment is not verified.");
       if (blockers.length) throw gate(blockers.join(" "));
-      if (app.channel === "DO") {
+      // The approval route configured in Approval workflows (pinned at the first submission).
+      await pinSaleWorkflow(tx, app, ctx.now);
+      const route = await saleRoute(tx, app);
+      if (app.channel === "DO" && route.includes("UNDER_UNIT_HEAD_REVIEW")) {
         const uh = await routeUnitHead(tx, app);
         if (uh.problem && !uh.id) throw gate(`Submission is blocked: ${uh.problem}`);
       }
@@ -909,7 +913,7 @@ export async function submitForApproval(ctx: Ctx, id: string, p: { comments?: st
       // Without a usable BPM for the location, the sale goes to the Placeholder BPM and waits for a mapping.
       let routedBpm: { id: string; name: string | null } | null = null;
       let placeholder: string | null = null;
-      if (app.channel === "SA") {
+      if (app.channel === "SA" && route.includes("UNDER_BPM_REVIEW")) {
         const o = await originLocation(tx, app.origin_location_id, ["ALTSHOP", "ALTBOX"]);
         if (o.problem) throw gate(`Submission is blocked: ${o.problem}`);
         const bpm = await bpmForLocation(tx, app.origin_location_id);
@@ -917,13 +921,22 @@ export async function submitForApproval(ctx: Ctx, id: string, p: { comments?: st
         if (bpm.id) routedBpm = { id: bpm.id, name: bpm.name };
         if (!bpm.id || bpm.placeholder) placeholder = bpm.problem ?? "no BPM is mapped to its location";
       }
-      const to: AltStatus = app.channel === "SA" ? "UNDER_BPM_REVIEW" : "UNDER_PM_REVIEW";
+      const to: AltStatus = await nextSaleStatus(tx, app, null);
       app = await transition(tx, ctx, app, {
         action: app.submission_count > 0 ? "RESUBMITTED" : "SUBMITTED",
         to,
         role: app.originator_role,
         comments: p.comments?.trim() || null,
-        set: { submission_count: app.submission_count + 1, submitted_at: ctx.now, bpm_reviewer_id: null, pm_reviewer_id: null, unit_head_id: null, routed_bpm_id: routedBpm?.id ?? null, routed_to_placeholder: app.channel === "SA" && placeholder !== null },
+        set: {
+          submission_count: app.submission_count + 1,
+          submitted_at: ctx.now,
+          bpm_reviewer_id: null,
+          pm_reviewer_id: null,
+          unit_head_id: null,
+          routed_bpm_id: routedBpm?.id ?? null,
+          routed_to_placeholder: app.channel === "SA" && route.includes("UNDER_BPM_REVIEW") && placeholder !== null,
+          ...(to === "APPROVED" ? { approved_at: ctx.now } : {}),
+        },
         details: app.channel !== "SA" ? undefined : placeholder !== null ? { routedTo: routedBpm ? `${routedBpm.name} (${PLACEHOLDER_BPM})` : `${PLACEHOLDER_BPM} (not set)`, reason: placeholder } : { routedTo: routedBpm?.name },
       });
       if (to === "UNDER_BPM_REVIEW" && routedBpm)
@@ -932,7 +945,11 @@ export async function submitForApproval(ctx: Ctx, id: string, p: { comments?: st
         ]);
       if (to === "UNDER_BPM_REVIEW" && placeholder !== null)
         await notifyRole(tx, ctx, app, "PLACEHOLDER_BPM", [PM_ROLE], "Altphones application routed to the Placeholder BPM", [`${app.ref} (Smile Associate sale) is with the ${PLACEHOLDER_BPM}${routedBpm ? ` (${routedBpm.name})` : ", but no Placeholder BPM is set, so nobody can review it yet"}: ${placeholder}.`, "Request a BPM mapping for the location (Altphones → Locations → BPM mapping); once the Unit Head approves it, the application moves to that BPM if it is still at the BPM stage."], [app.originator_id]);
-      else await notifyRole(tx, ctx, app, "PM_QUEUE", [PM_ROLE], "Altphones application awaiting product review", [`${app.ref} is waiting for Product Manager review.`], [app.originator_id]);
+      else if (to === "UNDER_PM_REVIEW") await notifyRole(tx, ctx, app, "PM_QUEUE", [PM_ROLE], "Altphones application awaiting product review", [`${app.ref} is waiting for Product Manager review.`], [app.originator_id]);
+      else if (to === "UNDER_UNIT_HEAD_REVIEW") {
+        const uh = await routeUnitHead(tx, app);
+        if (uh.id) await notifyStaffIds(tx, ctx, app, "UH_QUEUE", [uh.id], "Altphones application awaiting final approval", [`${app.ref} is waiting for your approval.`]);
+      } else if (to === "APPROVED") await notifyStaffIds(tx, ctx, app, "APPROVED", [app.originator_id], "Approved — Ready for Disbursement", [`${app.ref} needs no review on the configured approval route. Open it to hand over the phone and confirm disbursement.`]);
       return { lockVersion: app.lock_version };
     }),
   );

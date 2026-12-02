@@ -6,52 +6,60 @@
  * validateDefinition in the browser and again on the server before publication.
  */
 import { useState, type DragEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, GripVertical, Lock, Plus, X } from "lucide-react";
-import { BUSINESS_STAGE_ROLE, BUSINESS_STAGE_TYPES, CREDIT_AUTHORITY, MAX_KOBO, MIN_KOBO, ROLE_NAMES, STAGE_NAMES, conditionLabel, naira, type BusinessStage, type BusinessStageType, type CreditBand } from "@/lib/approval-workflow";
+import { ArrowLeft, ArrowRight, GripVertical, Plus, X } from "lucide-react";
+import {
+  CREDIT_AUTHORITY,
+  MAX_KOBO,
+  MIN_KOBO,
+  ROLE_NAMES,
+  STAGE_APPROVER,
+  STAGE_SCOPE,
+  conditionLabel,
+  naira,
+  stageName,
+  type ApprovalStage,
+  type CreditBand,
+  type RouteKey,
+  type RouteStage,
+} from "@/lib/approval-workflow";
 
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
-/** A locked card for a mandatory stage. */
-export function FixedCard({ name, roles, note }: { name: string; roles: string; note?: string }) {
-  return (
-    <li className="wfs-card is-fixed">
-      <div className="wfs-card-top">
-        <Lock className="icon" aria-hidden="true" />
-        <span className="wfs-tag">Mandatory</span>
-      </div>
-      <strong className="wfs-name">{name}</strong>
-      <span className="wfs-role">{roles}</span>
-      {note && <span className="wfs-note">{note}</span>}
-    </li>
-  );
+/** Who approves a stage, as shown on its card. */
+export function approverText(stage: ApprovalStage, route: RouteKey): string {
+  if (route === "cx" && stage === "FIRST_CREDIT_REVIEW") return ROLE_NAMES.CX_CREDIT_REVIEWER;
+  if (stage === "FIRST_CREDIT_REVIEW" || stage === "SECOND_CREDIT_REVIEW") return "By credit route (amount)";
+  if (stage === "BUSINESS_ENDORSEMENT") return "RBE / Merchant Officer Lead / ANM Lead";
+  return STAGE_APPROVER[stage].map((r) => ROLE_NAMES[r] ?? r).join(" / ");
 }
 
-type Drag = { kind: "route"; index: number } | { kind: "tray"; stage: BusinessStageType } | null;
+type Drag = { kind: "route"; index: number } | { kind: "tray"; stage: ApprovalStage } | null;
 
 /**
- * One approval route as a row of connected cards. Business-review cards (between `before` and `after`, which are
- * fixed) can be dragged to reorder, dragged back to the tray to remove, or dragged in from the tray to add. Clicking
- * a card opens its settings (amount conditions).
+ * One approval route as a row of connected cards. Every card can be dragged to reorder, dragged back to the tray to
+ * remove, or dragged in from the tray to add; nothing is locked. Clicking a card opens its settings.
  */
 export function RouteBoard({
   stages,
   onChange,
-  before,
-  after,
+  available,
+  routeKey,
   renderSettings,
   label,
 }: {
-  stages: BusinessStage[];
-  onChange: (s: BusinessStage[]) => void;
-  before: ReactNode;
-  after: ReactNode;
-  renderSettings: (s: BusinessStage, i: number, set: (patch: Partial<BusinessStage>) => void) => ReactNode;
+  stages: RouteStage[];
+  onChange: (s: RouteStage[]) => void;
+  /** Every stage this product can use. */
+  available: ApprovalStage[];
+  routeKey: RouteKey;
+  renderSettings: (s: RouteStage, i: number, set: (patch: Partial<RouteStage>) => void) => ReactNode;
   label: string;
 }) {
   const [drag, setDrag] = useState<Drag>(null);
   const [over, setOver] = useState<{ at: number; side: "before" | "after" } | "tray" | null>(null);
-  const [open, setOpen] = useState<BusinessStageType | null>(null);
-  const tray = BUSINESS_STAGE_TYPES.filter((t) => !stages.some((s) => s.stage === t));
+  const [open, setOpen] = useState<ApprovalStage | null>(null);
+  const tray = available.filter((t) => !stages.some((s) => s.stage === t));
+  const nm = (st: ApprovalStage) => stageName(st, routeKey);
 
   const insertAt = (target: number) => {
     if (!drag) return;
@@ -126,7 +134,7 @@ export function RouteBoard({
   return (
     <div className="wfs">
       <ol className="wfs-flow" aria-label={`${label}: stages in order`}>
-        {before}
+        {stages.length === 0 && <li className="wfs-empty small muted">No approval stages: requests on this route go straight to offer preparation. Drag a stage in from below.</li>}
         {stages.map((s, i) => (
           <li
               key={s.stage}
@@ -139,35 +147,35 @@ export function RouteBoard({
               <div className="wfs-card-top">
                 <GripVertical className="icon wfs-grip" aria-hidden="true" />
                 <span className="wfs-tag is-step">Step {i + 1}</span>
-                <button type="button" className="wfs-x" aria-label={`Remove ${STAGE_NAMES[s.stage]}`} onClick={() => remove(i)}>
+                <button type="button" className="wfs-x" aria-label={`Remove ${nm(s.stage)}`} onClick={() => remove(i)}>
                   <X className="icon" aria-hidden="true" />
                 </button>
               </div>
               <button type="button" className="wfs-open" aria-expanded={open === s.stage} onClick={() => setOpen(open === s.stage ? null : s.stage)}>
-                <strong className="wfs-name">{STAGE_NAMES[s.stage]}</strong>
-                <span className="wfs-role">{ROLE_NAMES[BUSINESS_STAGE_ROLE[s.stage]]}</span>
+                <strong className="wfs-name">{nm(s.stage)}</strong>
+                <span className="wfs-role">{approverText(s.stage, routeKey)}</span>
                 <span className="wfs-note">
                   {conditionLabel(s) ? `Applies ${conditionLabel(s)}` : "All amounts"}
                   {s.followProductConfig ? " · when the product requires it" : ""}
                 </span>
+                {STAGE_SCOPE[s.stage] && <span className="wfs-note">{STAGE_SCOPE[s.stage]}</span>}
               </button>
               <div className="wfs-move">
-                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Move ${STAGE_NAMES[s.stage]} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>
+                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Move ${nm(s.stage)} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>
                   <ArrowLeft className="icon" aria-hidden="true" />
                 </button>
-                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Move ${STAGE_NAMES[s.stage]} later`} disabled={i === stages.length - 1} onClick={() => move(i, 1)}>
+                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Move ${nm(s.stage)} later`} disabled={i === stages.length - 1} onClick={() => move(i, 1)}>
                   <ArrowRight className="icon" aria-hidden="true" />
                 </button>
               </div>
             </li>
         ))}
-        {after}
       </ol>
 
       {openStage >= 0 && (
-        <div className="wfs-settings" role="region" aria-label={`${STAGE_NAMES[stages[openStage].stage]} settings`}>
+        <div className="wfs-settings" role="region" aria-label={`${nm(stages[openStage].stage)} settings`}>
           <div className="wfs-settings-head">
-            <strong>{STAGE_NAMES[stages[openStage].stage]}</strong>
+            <strong>{nm(stages[openStage].stage)}</strong>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(null)}>
               Done
             </button>
@@ -177,13 +185,13 @@ export function RouteBoard({
       )}
 
       <div className={`wfs-tray${drag?.kind === "route" ? " is-live" : ""}${over === "tray" ? " is-over" : ""}`} {...trayDrop}>
-        <span className="small muted">{tray.length ? "Available stages: drag one into the route, or tap Add." : "Every optional stage is on the route. Drag a card here to remove it."}</span>
+        <span className="small muted">{tray.length ? "Available stages: drag one into the route, or tap Add." : "Every stage is on the route. Drag a card here to remove it."}</span>
         {tray.map((t) => (
           <div key={t} className="wfs-chip-card" draggable onDragStart={start({ kind: "tray", stage: t })} onDragEnd={end}>
             <GripVertical className="icon wfs-grip" aria-hidden="true" />
             <span>
-              <strong>{STAGE_NAMES[t]}</strong>
-              <span className="small muted"> · {ROLE_NAMES[BUSINESS_STAGE_ROLE[t]]}</span>
+              <strong>{nm(t)}</strong>
+              <span className="small muted"> · {approverText(t, routeKey)}</span>
             </span>
             <button
               type="button"

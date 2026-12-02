@@ -5,18 +5,23 @@ import {
   MAX_KOBO,
   MIN_KOBO,
   ROLE_NAMES,
-  STAGE_NAMES,
+  ROUTES,
+  STAGES_BY_FAMILY,
+  definitionWarnings,
   diffDefinitions,
+  stageName,
   naira,
   planRoute,
   sameDefinition,
   validateDefinition,
   type Family,
   type RetailPolicy,
+  type RouteKey,
+  type RouteStage,
   type WorkflowDefinition,
 } from "@/lib/approval-workflow";
 import { publishWorkflowAction } from "./actions";
-import { CreditBoard, FixedCard, RouteBoard } from "./StudioBoards";
+import { CreditBoard, RouteBoard } from "./StudioBoards";
 
 type ProductConfigInfo = { policy: RetailPolicy; headOfUnitDistinct: boolean; version: number } | null;
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -160,136 +165,83 @@ export function WorkflowEditor({ product, current, version, productConfig }: { p
   const [reason, setReason] = useState("");
   const family = product.family;
   const problems = useMemo(() => validateDefinition(draft, family), [draft, family]);
+  const warnings = useMemo(() => definitionWarnings(draft, family), [draft, family]);
   const changes = useMemo(() => diffDefinitions(current, draft), [current, draft]);
   const changed = !sameDefinition(current, draft);
   const ready = changed && problems.length === 0 && reason.trim().length >= 20;
   const sampleAmounts = [100_000_000, 1_000_000_000, 3_000_000_000];
-
-  if (family === "ALTPHONES") {
-    return (
-      <>
-        <section className="card">
-          <div className="card-head">
-            <h2>Approval route</h2>
-          </div>
-          <ol className="wfs-flow" aria-label="Altphones approval route">
-            <FixedCard name={STAGE_NAMES.ALT_BPM} roles="Business Performance Manager" note="Smile Associate sales only; the BPM mapped to the sale's location" />
-            <FixedCard name={STAGE_NAMES.ALT_PM} roles="Altphones Product Manager" />
-            <FixedCard name={STAGE_NAMES.ALT_UH} roles="Unit Head" />
-          </ol>
-          <p className="small muted" style={{ marginBottom: 0 }}>
-            Every Altphones approval stage is mandatory under the approved governance, so there is nothing to change here. Pricing, the ₦29,000 down payment, tenors and stock rules are managed under Altphones settings and are unaffected.
-          </p>
-        </section>
-        <Simulation family={family} current={current} draft={draft} productConfig={productConfig} changed={false} />
-      </>
-    );
-  }
+  const usesBands = family !== "ALTPHONES" && Object.entries(draft.routes).some(([k, list]) => (list ?? []).some((s) => s.stage === "SECOND_CREDIT_REVIEW" || (s.stage === "FIRST_CREDIT_REVIEW" && k !== "cx")));
+  const setRoute = (k: RouteKey, list: RouteStage[]) => setDraft({ ...draft, routes: { ...draft.routes, [k]: list } });
+  const sampleInput = (a: number) => ({ amountKobo: a, initiatorRole: family === "ALTPHONES" ? "SMILE_ASSOCIATE" : "RM", channel: "SA" as const, policy: productConfig?.policy ?? "STANDARD", headOfUnitDistinct: productConfig?.headOfUnitDistinct ?? true });
 
   return (
     <>
       <div className="wf-layout">
         <div className="stack">
-          {family === "RETAIL" && (
-            <>
-              {(["standard", "cx"] as const).map((k) => (
-                <section key={k} className="card" aria-labelledby={`${uid}-${k}`}>
-                  <div className="card-head">
-                    <h2 id={`${uid}-${k}`}>{k === "standard" ? "Standard route" : "CX route"}</h2>
-                    {productConfig && productConfig.policy === (k === "standard" ? "STANDARD" : "RETAIL_CX_V1") && <span className="badge badge-blue">Used by the current product configuration</span>}
-                  </div>
-                  <p className="small muted" style={{ marginTop: 0 }}>
-                    {k === "standard" ? "Business reviews, then credit review by amount, then the Unit Head and Divisional Head." : "Team Lead certification, then independent CX credit review, then the Unit Head and Divisional Head."} Approvals run one after another, left to right; parallel approval is not supported. Drag the optional cards to reorder them, or click one to set when it applies.
-                  </p>
-                  <RouteBoard
-                    label={k === "standard" ? "Standard route" : "CX route"}
-                    stages={draft[k]?.businessStages ?? []}
-                    onChange={(st) => setDraft({ ...draft, [k]: { businessStages: st } })}
-                    before={k === "standard" ? <FixedCard name={STAGE_NAMES.OSS_REVIEW} roles="Outlet Service Supervisor" note="only requests started by a Delight Officer before that channel was retired" /> : null}
-                    after={
-                      <>
-                        {k === "standard" ? (
-                          <>
-                            <FixedCard name={STAGE_NAMES.FIRST_CREDIT_REVIEW} roles="By credit route (below)" />
-                            <FixedCard name={STAGE_NAMES.SECOND_CREDIT_REVIEW} roles="By credit route (below)" />
-                          </>
-                        ) : (
-                          <FixedCard name={STAGE_NAMES.CX_CREDIT_REVIEW} roles="CX Credit Reviewer" note="a Team Lead's or Unit Head's own request comes straight here" />
-                        )}
-                        <FixedCard name={STAGE_NAMES.UNIT_HEAD_REVIEW} roles="Unit Head" note={k === "cx" ? "a Unit Head's own request goes to the Divisional Head instead" : undefined} />
-                        <FixedCard name={STAGE_NAMES.DIVISIONAL_HEAD_REVIEW} roles="Divisional Head" />
-                      </>
-                    }
-                    renderSettings={(st, _i, set) =>
-                      st.stage === "TEAM_LEAD_REVIEW" ? (
-                        <p className="small muted" style={{ margin: 0 }}>
-                          Team Lead review applies to every amount and must stay first on the route.
-                        </p>
-                      ) : (
-                        <div className="wf-cond">
-                          <div className="field">
-                            <label htmlFor={`${uid}-${k}-${st.stage}-min`}>Applies from (₦, optional)</label>
-                            <NairaInput key={`${k}-${st.stage}-min`} id={`${uid}-${k}-${st.stage}-min`} label={`${STAGE_NAMES[st.stage]} applies from`} value={st.minKobo} onChange={(v) => set({ minKobo: v })} placeholder="Any amount" />
-                          </div>
-                          <div className="field">
-                            <label htmlFor={`${uid}-${k}-${st.stage}-max`}>Up to (₦, optional)</label>
-                            <NairaInput key={`${k}-${st.stage}-max`} id={`${uid}-${k}-${st.stage}-max`} label={`${STAGE_NAMES[st.stage]} applies up to`} value={st.maxKobo} onChange={(v) => set({ maxKobo: v })} placeholder="Any amount" />
-                          </div>
-                          {st.stage === "HEAD_OF_UNIT_APPROVAL" && (
-                            <label className="check small">
-                              <input type="checkbox" checked={!!st.followProductConfig} onChange={(e) => set({ followProductConfig: e.target.checked || undefined })} />
-                              <span>Only when the product configuration requires a distinct Head of Unit stage</span>
-                            </label>
-                          )}
-                        </div>
-                      )
-                    }
-                  />
-                </section>
-              ))}
-            </>
-          )}
-          {family === "WAKEELBOOST" && (
-            <section className="card">
+          {ROUTES[family].map(({ key, label, help }) => (
+            <section key={key} className="card" aria-labelledby={`${uid}-${key}`}>
               <div className="card-head">
-                <h2>Approval route</h2>
+                <h2 id={`${uid}-${key}`}>{label}</h2>
+                {family === "RETAIL" && productConfig && key !== "nonDbc" && productConfig.policy === (key === "standard" ? "STANDARD" : "RETAIL_CX_V1") && <span className="badge badge-blue">Used by the current product configuration</span>}
               </div>
-              <ol className="wfs-flow" aria-label="WakeelBoost approval route">
-                <FixedCard name={STAGE_NAMES.BUSINESS_ENDORSEMENT} roles="RBE / Merchant Officer Lead / ANM Lead" note="by originating channel" />
-                <FixedCard name={STAGE_NAMES.FIRST_CREDIT_REVIEW} roles="By credit route (below)" />
-                <FixedCard name={STAGE_NAMES.SECOND_CREDIT_REVIEW} roles="By credit route (below)" />
-                <FixedCard name={STAGE_NAMES.UNIT_HEAD_REVIEW} roles="Unit Head" />
-                <FixedCard name={STAGE_NAMES.DIVISIONAL_HEAD_REVIEW} roles="Divisional Head" />
-              </ol>
-              <p className="small muted" style={{ marginBottom: 0 }}>
-                Every WakeelBoost stage is mandatory. Who reviews credit at each amount is set on the credit route cards below.
+              <p className="small muted" style={{ marginTop: 0 }}>
+                {help} Approvals run one after another, left to right. Every stage is optional: drag cards to reorder them, drag one to the tray to remove it, or click a card to set when it applies. A stage only reaches requests it can serve (shown on the card), and nobody ever approves their own request: that stage passes to the next approver.
               </p>
+              <RouteBoard
+                label={label}
+                routeKey={key}
+                available={STAGES_BY_FAMILY[family]}
+                stages={draft.routes[key] ?? []}
+                onChange={(st) => setRoute(key, st)}
+                renderSettings={(st, _i, set) => (
+                  <div className="wf-cond">
+                    <div className="field">
+                      <label htmlFor={`${uid}-${key}-${st.stage}-min`}>Applies from (₦, optional)</label>
+                      <NairaInput key={`${key}-${st.stage}-min`} id={`${uid}-${key}-${st.stage}-min`} label={`${stageName(st.stage, key)} applies from`} value={st.minKobo} onChange={(v) => set({ minKobo: v })} placeholder="Any amount" />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`${uid}-${key}-${st.stage}-max`}>Up to (₦, optional)</label>
+                      <NairaInput key={`${key}-${st.stage}-max`} id={`${uid}-${key}-${st.stage}-max`} label={`${stageName(st.stage, key)} applies up to`} value={st.maxKobo} onChange={(v) => set({ maxKobo: v })} placeholder="Any amount" />
+                    </div>
+                    {st.stage === "HEAD_OF_UNIT_APPROVAL" && (
+                      <label className="check small">
+                        <input type="checkbox" checked={!!st.followProductConfig} onChange={(e) => set({ followProductConfig: e.target.checked || undefined })} />
+                        <span>Only when the product configuration requires a distinct Head of Unit stage</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+              />
+            </section>
+          ))}
+          {family !== "ALTPHONES" && (
+            <section className="card" aria-labelledby={`${uid}-bands`}>
+              <div className="card-head">
+                <h2 id={`${uid}-bands`}>Credit routes by amount</h2>
+              </div>
+              <p className="small muted" style={{ marginTop: 0 }}>
+                {usesBands
+                  ? `Who does the first and concurring credit reviews at each amount. Routes must cover ${naira(MIN_KOBO)} – ${naira(MAX_KOBO)} without gaps or overlaps so every request can be routed. A role above its usual credit authority is allowed and shown as a warning.`
+                  : "No route uses the first or concurring credit review at the moment, so these credit routes are not used. They are kept in case a credit review stage is added back."}
+              </p>
+              <CreditBoard
+                bands={draft.creditBands ?? []}
+                onChange={(b) => setDraft({ ...draft, creditBands: b })}
+                amountField={(b, i, which) => (
+                  <div className="field" key={which}>
+                    <label htmlFor={`${uid}-b${i}-${which}`}>{which === "min" ? "From (₦)" : "Up to (₦)"}</label>
+                    <NairaInput
+                      key={`${which}-${i}-${(draft.creditBands ?? []).length}`}
+                      id={`${uid}-b${i}-${which}`}
+                      label={`Route ${i + 1} ${which === "min" ? "from" : "up to"}`}
+                      value={which === "min" ? b.minKobo : b.maxKobo}
+                      onChange={(v) => setDraft({ ...draft, creditBands: (draft.creditBands ?? []).map((x, j) => (j === i ? { ...x, [which === "min" ? "minKobo" : "maxKobo"]: v ?? Number.NaN } : x)) })}
+                    />
+                  </div>
+                )}
+              />
             </section>
           )}
-          <section className="card" aria-labelledby={`${uid}-bands`}>
-            <div className="card-head">
-              <h2 id={`${uid}-bands`}>Credit routes by amount</h2>
-            </div>
-            <p className="small muted" style={{ marginTop: 0 }}>
-              {family === "RETAIL" ? "Used by the standard route. " : ""}Routes must cover {naira(MIN_KOBO)} – {naira(MAX_KOBO)} without gaps or overlaps. Each role may be given only amounts within its existing credit authority; the first reviewer and the concurring reviewer must be different roles.
-            </p>
-            <CreditBoard
-              bands={draft.creditBands ?? []}
-              onChange={(b) => setDraft({ ...draft, creditBands: b })}
-              amountField={(b, i, which) => (
-                <div className="field" key={which}>
-                  <label htmlFor={`${uid}-b${i}-${which}`}>{which === "min" ? "From (₦)" : "Up to (₦)"}</label>
-                  <NairaInput
-                    key={`${which}-${i}-${(draft.creditBands ?? []).length}`}
-                    id={`${uid}-b${i}-${which}`}
-                    label={`Route ${i + 1} ${which === "min" ? "from" : "up to"}`}
-                    value={which === "min" ? b.minKobo : b.maxKobo}
-                    onChange={(v) => setDraft({ ...draft, creditBands: (draft.creditBands ?? []).map((x, j) => (j === i ? { ...x, [which === "min" ? "minKobo" : "maxKobo"]: v ?? Number.NaN } : x)) })}
-                  />
-                </div>
-              )}
-            />
-          </section>
         </div>
 
         <aside className="card wf-preview" aria-labelledby={`${uid}-prev`}>
@@ -308,14 +260,13 @@ export function WorkflowEditor({ product, current, version, productConfig }: { p
               </ul>
               <p className="eyebrow">Example routes: published → proposed</p>
               {sampleAmounts.map((a) => {
-                const input = { amountKobo: a, initiatorRole: "RM", policy: productConfig?.policy ?? "STANDARD", headOfUnitDistinct: productConfig?.headOfUnitDistinct ?? true };
-                const before = planRoute(current, input).stages.map((s) => s.name);
-                const after = planRoute(draft, input).stages.map((s) => s.name);
+                const before = planRoute(current, sampleInput(a)).stages.filter((s) => s.stage !== "NOTE").map((s) => s.name);
+                const after = planRoute(draft, sampleInput(a)).stages.filter((s) => s.stage !== "NOTE").map((s) => s.name);
                 return (
                   <div key={a} className="wf-compare small">
                     <strong>{naira(a)}</strong>
-                    <span className="muted">{before.join(" → ")}</span>
-                    {before.join() !== after.join() ? <span>{after.join(" → ") || "No route"}</span> : <span className="muted">(unchanged)</span>}
+                    <span className="muted">{before.join(" → ") || "No approval"}</span>
+                    {before.join() !== after.join() ? <span>{after.join(" → ") || "No approval: straight to offer preparation"}</span> : <span className="muted">(unchanged)</span>}
                   </div>
                 );
               })}
@@ -328,6 +279,18 @@ export function WorkflowEditor({ product, current, version, productConfig }: { p
                 <ul className="small">
                   {problems.map((p) => (
                     <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+          {changed && warnings.length > 0 && (
+            <div className="alert alert-info" role="status">
+              <div>
+                <strong>Please note (recorded with the published version):</strong>
+                <ul className="small">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
                   ))}
                 </ul>
               </div>
@@ -356,7 +319,7 @@ export function WorkflowEditor({ product, current, version, productConfig }: { p
                   )}
                 </div>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Publishing takes effect immediately for requests submitted afterwards. No second approval is needed; the change is recorded with your name and reason.
+                  Only a Super Admin can publish. It takes effect immediately for requests submitted afterwards; requests already submitted keep their route. The change is recorded with your name and reason.
                 </p>
               </>
             )}

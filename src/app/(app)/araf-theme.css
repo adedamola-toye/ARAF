@@ -531,3 +531,4 @@
 /* Remove a document: inline reason */
 .shell .del-doc { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .shell .del-doc input { min-height: 34px; padding: 4px 10px; font-size: 13px; width: 240px; max-width: 100%; }
+.shell .wfs-empty { list-style: none; padding: 14px 16px; border: 2px dashed var(--line-strong); border-radius: 12px; width: 100%; }

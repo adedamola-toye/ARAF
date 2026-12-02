@@ -4,7 +4,11 @@ import { resetDb } from "./helpers";
 import { ctxFor } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, driveBusinessReview, syntheticConfig } from "@/server/demo/retail-scenario";
 import { activeWorkflow, publishWorkflow, workflowHistory } from "@/server/domain/approval-workflows";
-import { DEFAULT_CREDIT_BANDS, defaultDefinition, planRoute, validateDefinition, type WorkflowDefinition } from "@/lib/approval-workflow";
+import { DEFAULT_CREDIT_BANDS, defaultDefinition, normalizeDefinition, planRoute, validateDefinition, type RouteStage, type WorkflowDefinition } from "@/lib/approval-workflow";
+import { act, openTaskOf } from "@/server/demo/scenario";
+import { approvedRetailAssessment } from "@/server/domain/retail";
+import { nextSaleStatus, saleRoute } from "@/server/altphones/route";
+import { randomUUID } from "node:crypto";
 import { CREDIT_ROUTES } from "@/server/domain/routing";
 
 const N = (naira: number) => naira * 100;
@@ -18,7 +22,7 @@ const app = async (id: string) => (await db.query("SELECT * FROM applications WH
 /** Version 2 for Vendor Financing: no Head of Retail Sales on the standard route; route 2 split at ₦10m. */
 function v2(): WorkflowDefinition {
   const d = defaultDefinition("RETAIL");
-  d.standard!.businessStages = d.standard!.businessStages.filter((s) => s.stage !== "HRS_REVIEW");
+  d.routes.standard = d.routes.standard!.filter((s) => s.stage !== "HRS_REVIEW");
   d.creditBands = [
     DEFAULT_CREDIT_BANDS[0],
     { ...DEFAULT_CREDIT_BANDS[1], maxKobo: N(10_000_000) },
@@ -92,7 +96,7 @@ describe("Test F: versions are pinned at submission", () => {
     expect(plan.stages.map((s) => s.stage).slice(-2)).toEqual(["UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"]);
     // Amount conditions apply live too: Head of Unit only from ₦20m.
     const v3 = v2();
-    v3.standard!.businessStages = [{ stage: "TEAM_LEAD_REVIEW", minKobo: null, maxKobo: null }, { stage: "HEAD_OF_UNIT_APPROVAL", minKobo: N(20_000_000), maxKobo: null }];
+    v3.routes.standard = v3.routes.standard!.map((s) => (s.stage === "HEAD_OF_UNIT_APPROVAL" ? { stage: s.stage, minKobo: N(20_000_000), maxKobo: null } : s));
     await publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: v3, reason: "Head of Unit approval only for larger requests (memo 22).", expectedVersion: 2 });
     const small = await vfCase();
     await driveBusinessReview(small);
@@ -102,18 +106,14 @@ describe("Test F: versions are pinned at submission", () => {
 
 describe("Test G: governance", () => {
   const bad: [string, (d: WorkflowDefinition) => void, RegExp][] = [
-    ["no Team Lead review", (d) => (d.standard!.businessStages = d.standard!.businessStages.filter((s) => s.stage !== "TEAM_LEAD_REVIEW")), /Team Lead review is mandatory/],
-    ["Team Lead not first", (d) => d.standard!.businessStages.reverse(), /must be the first business review/],
-    ["a stage twice", (d) => d.cx!.businessStages.push({ stage: "TEAM_LEAD_REVIEW", minKobo: null, maxKobo: null }), /appears twice/],
+    ["a stage twice", (d) => d.routes.cx!.push({ stage: "TEAM_LEAD_REVIEW", minKobo: null, maxKobo: null }), /appears twice/],
+    ["a stage from another product", (d) => d.routes.standard!.push({ stage: "ALT_PM", minKobo: null, maxKobo: null }), /not available for this product/],
     ["gap in amounts", (d) => (d.creditBands![1].minKobo = N(6_000_000)), /No credit route covers/],
     ["overlap", (d) => (d.creditBands![1].minKobo = N(4_000_000)), /overlap/],
     ["not covering ₦50m", (d) => (d.creditBands![2].maxKobo = N(40_000_000)), /must end at/],
-    ["authority exceeded", (d) => (d.creditBands![2].firstReviewRoles = ["CREDIT_OFFICER_1"]), /authority only up to/],
-    ["no concurrence", (d) => (d.creditBands![0].secondReviewRoles = []), /concurrence is mandatory/],
-    ["same role reviews twice", (d) => d.creditBands![0].secondReviewRoles.push("CREDIT_OFFICER_1"), /not an authorised second credit reviewer|cannot be both/],
-    ["unknown role", (d) => (d.creditBands![0].firstReviewRoles = ["RM"]), /not an authorised first credit reviewer/],
-    ["unreachable stage", (d) => (d.standard!.businessStages[1].minKobo = N(60_000_000)), /can never be reached/],
-    ["no credit route", (d) => (d.creditBands = []), /no credit approval route/],
+    ["no concurring role", (d) => (d.creditBands![0].secondReviewRoles = []), /concurring reviewer role/],
+    ["unknown role", (d) => (d.creditBands![0].firstReviewRoles = ["RM"]), /not a credit reviewer role/],
+    ["no credit route while credit stages remain", (d) => (d.creditBands = []), /Add at least one credit route/],
   ];
   for (const [name, mutate, msg] of bad) {
     it(`refuses ${name}`, async () => {
@@ -137,3 +137,80 @@ describe("Test G: governance", () => {
     expect(refused.rowCount).toBe(5);
   });
 });
+
+describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admin builds it", () => {
+  const publish = async (d: WorkflowDefinition, reason = "Pilot route agreed by the credit committee (memo 31).") => publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: d, reason, expectedVersion: (await activeWorkflow(db, "VENDOR_FINANCING")).version });
+  const only = (...stages: RouteStage["stage"][]): RouteStage[] => stages.map((stage) => ({ stage, minKobo: null, maxKobo: null }));
+  const stageOf = async (id: string) => (await app(id)).stage;
+
+  it("version 1 definitions convert to the identical route", () => {
+    const v1 = { schema: 1, family: "RETAIL", standard: { businessStages: [{ stage: "TEAM_LEAD_REVIEW", minKobo: null, maxKobo: null }] }, cx: { businessStages: [] }, creditBands: DEFAULT_CREDIT_BANDS };
+    const d = normalizeDefinition(v1, "RETAIL");
+    expect(d.routes.standard!.map((s) => s.stage)).toEqual(["OSS_REVIEW", "MO_HEAD_REVIEW", "TEAM_LEAD_REVIEW", "FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"]);
+    expect(d.routes.cx!.map((s) => s.stage)).toEqual(["MO_HEAD_REVIEW", "FIRST_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"]);
+  });
+
+  it("Team Lead review, credit review and the Unit Head can all be removed, and stages can run in any order", async () => {
+    const d = defaultDefinition("RETAIL");
+    d.routes.standard = only("DIVISIONAL_HEAD_REVIEW", "HRS_REVIEW");
+    await publish(d);
+    const id = await vfCase();
+    expect(await stageOf(id)).toBe("DIVISIONAL_HEAD_REVIEW");
+    await act(id, "APPROVE", { reason: "Approved under the pilot route." });
+    expect(await stageOf(id)).toBe("HRS_REVIEW");
+    await act(id, "ENDORSE", { reason: "Endorsed under the pilot route." });
+    expect(await stageOf(id)).toBe("OFFER_PREPARATION");
+    // No credit review: recorded, and the offer and disbursement use the submitted terms.
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'NO_CREDIT_REVIEW_ON_ROUTE' AND application_id = $1", [id])).rowCount).toBe(1);
+    const terms = await approvedRetailAssessment(db, id);
+    expect(terms).not.toBeNull();
+    expect(Number(terms.inputs.principalKobo ?? terms.inputs.requestedAmountKobo ?? N(15_000_000))).toBeGreaterThan(0);
+  });
+
+  it("an empty route goes straight to offer preparation", async () => {
+    const d = defaultDefinition("RETAIL");
+    d.routes.standard = [];
+    const r = await publish(d);
+    expect(r.warnings.join(" ")).toMatch(/no approval stages/);
+    const id = await vfCase();
+    expect(await stageOf(id)).toBe("OFFER_PREPARATION");
+  });
+
+  it("nobody approves their own request: a Team Lead's request skips Team Lead review", async () => {
+    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.approvalPolicy = "RETAIL_CX_V1")));
+    const d = defaultDefinition("RETAIL");
+    d.routes.cx = only("TEAM_LEAD_REVIEW", "FIRST_CREDIT_REVIEW", "DIVISIONAL_HEAD_REVIEW");
+    await publish(d);
+    const id = await createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(15_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
+    expect(await stageOf(id)).not.toBe("TEAM_LEAD_REVIEW");
+    const rule = (await db.query("SELECT details FROM audit_events WHERE action = 'ROUTING_RULE_APPLIED' AND application_id = $1", [id])).rows;
+    expect(rule.map((r) => r.details.rule)).toContain("TL_ORIGINATOR_CERTIFICATION");
+  });
+
+  it("a role above its credit authority is allowed: published with the warning recorded", async () => {
+    const d = defaultDefinition("RETAIL");
+    d.creditBands![1].firstReviewRoles = ["CREDIT_OFFICER_1"];
+    const r = await publish(d);
+    expect(r.warnings.join(" ")).toMatch(/authority only up to/);
+    const ev = (await db.query("SELECT details FROM audit_events WHERE action = 'APPROVAL_WORKFLOW_PUBLISHED' ORDER BY occurred_at DESC LIMIT 1")).rows[0];
+    expect(ev.details.warnings.join(" ")).toMatch(/authority only up to/);
+    const id = await vfCase(15_000_000);
+    await driveBusinessReview(id);
+    expect((await openTaskOf(id)).assignee_role).toBe("CREDIT_OFFICER_1");
+  });
+
+  it("Altphones sales follow the configured route, pinned at submission", async () => {
+    const d = defaultDefinition("ALTPHONES");
+    d.routes.standard = only("ALT_UH", "ALT_PM");
+    const r = await publishWorkflow(await ctxFor(ADMIN), { productCode: "ALTPHONES", definition: d, reason: "Unit Head first for the pilot outlets (memo 40).", expectedVersion: 1 });
+    const sale = { id: randomUUID(), channel: "SA", originator_role: "SMILE_ASSOCIATE", financed_kobo: N(300_000), workflow_version_id: r.id };
+    expect(await saleRoute(db, sale)).toEqual(["UNDER_UNIT_HEAD_REVIEW", "UNDER_PM_REVIEW"]);
+    expect(await nextSaleStatus(db, sale, null)).toBe("UNDER_UNIT_HEAD_REVIEW");
+    expect(await nextSaleStatus(db, sale, "UNDER_UNIT_HEAD_REVIEW")).toBe("UNDER_PM_REVIEW");
+    expect(await nextSaleStatus(db, sale, "UNDER_PM_REVIEW")).toBe("APPROVED");
+    // A sale submitted before configurable routes keeps the original route.
+    expect(await saleRoute(db, { ...sale, workflow_version_id: null })).toEqual(["UNDER_BPM_REVIEW", "UNDER_PM_REVIEW", "UNDER_UNIT_HEAD_REVIEW"]);
+    expect(await saleRoute(db, { ...sale, channel: "DO", workflow_version_id: null })).toEqual(["UNDER_PM_REVIEW", "UNDER_UNIT_HEAD_REVIEW"]);
+  });
+});
+

@@ -40,7 +40,7 @@ import { isRetailInitiatorRole, regionScopeValues, ROLE_LABELS, type Role } from
 import { routeForAmount } from "./routing";
 import { creditBandForApp, definitionForApp, pinWorkflow } from "./approval-workflows";
 import { pinRouting } from "./rm-routing";
-import { nextBusinessStage, retailBusinessStages } from "@/lib/approval-workflow";
+import { routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
 import { STAGE_LABELS, stageLabel, type Stage } from "./stages";
 import { recordRequestLedger, noteLatestRequestedAmount } from "./wallet";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
@@ -52,6 +52,7 @@ import {
   ensureWorkingVersion,
   assertCanEdit,
   lockApp,
+  advance,
   moveTo,
   persistApp,
   recordDecision,
@@ -671,25 +672,20 @@ const isCx = (app: AppRow) => app.approval_policy === "RETAIL_CX_V1";
 export const ROUTING_RULES = {
   TL_ORIGINATOR_CERTIFICATION: "Originated by a Team Lead: their own analysis is the first-level analysis and they cannot certify it, so the request goes to independent CX credit review.",
   UH_ORIGINATOR_CERTIFICATION: "Originated by a Unit Head: Team Lead certification of a Unit Head's own request is not independent, so the request goes to independent CX credit review.",
-  UH_ORIGINATOR_UNIT_HEAD_STAGE: "Originated by a Unit Head: requests move forward to the next approver above the originator, so after CX credit review the request goes to the Divisional Head (never to another Unit Head).",
+  UH_ORIGINATOR_UNIT_HEAD_STAGE: "Originated by a Unit Head: requests move forward to the next approver above the originator, so the Unit Head stage passes to the next approver on the route (never to another Unit Head).",
+  OWN_REQUEST: "The stage's approver role is the originator's role. Nobody approves their own request, so the stage passes to the next approver on the route.",
 } as const;
-async function applyRoutingRule(tx: Tx, ctx: Ctx, app: AppRow, rule: keyof typeof ROUTING_RULES, skipped: Stage) {
-  await audit(tx, ctx, { action: "ROUTING_RULE_APPLIED", applicationId: app.id, stage: skipped, reason: ROUTING_RULES[rule], details: { rule, skippedStage: skipped, policy: app.approval_policy, initiatorRole: app.initiator_role } });
-}
-
-/** The business-review stages for this request under its approval workflow (Outlet Service Supervisor first for
- *  requests started by a Delight Officer; under the CX policy a Team Lead's or Unit Head's own request skips Team
- *  Lead certification). */
-async function businessStages(tx: Tx, app: AppRow, now: Date): Promise<Stage[]> {
+/** The approval route for this request under its pinned workflow version (product configuration in force). */
+export async function retailRoute(tx: Tx, app: AppRow, now: Date): Promise<ResolvedRoute> {
   const def = await definitionForApp(tx, app);
   const { cfg } = await currentConfigFor(tx, app, now);
-  return retailBusinessStages(def, {
+  return routeFor(def, {
     policy: isCx(app) ? "RETAIL_CX_V1" : "STANDARD",
     amountKobo: Number(app.requested_amount_kobo),
     initiatorRole: app.initiator_role,
     headOfUnitDistinct: cfg.config.businessReview.headOfUnitStage === "DISTINCT",
-    segment: app.routing_segment === "NON_DBC" ? "NON_DBC" : null,
-  }) as Stage[];
+    segment: app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
+  });
 }
 
 /**
@@ -737,31 +733,24 @@ async function enterBusinessStage(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, n
   return chosen;
 }
 
-/** Route to the first business stage (or straight to credit under a routing rule). Returns the outcome message. */
+/** Route to the first stage on the configured approval route. Returns the outcome message. */
 async function routeFromSubmission(tx: Tx, ctx: Ctx, app: AppRow, note?: string): Promise<string> {
-  const stage = nextBusinessStage(await businessStages(tx, app, ctx.now), null) as Stage | null;
-  if (stage === null) {
-    if (app.initiator_role === "TEAM_LEAD" || app.initiator_role === "UNIT_HEAD")
-      await applyRoutingRule(tx, ctx, app, app.initiator_role === "TEAM_LEAD" ? "TL_ORIGINATOR_CERTIFICATION" : "UH_ORIGINATOR_CERTIFICATION", "TEAM_LEAD_REVIEW");
-    return enterCredit(tx, ctx, app);
-  }
-  const chosen = await enterBusinessStage(tx, ctx, app, stage, note);
-  return chosen.staffId
-    ? `Submitted to ${stageLabel(stage, app.approval_policy).toLowerCase()} (${chosen.pool.find((p) => p.staff_id === chosen.staffId)?.full_name}).`
-    : `Submitted. No eligible reviewer is in scope for ${stageLabel(stage, app.approval_policy).toLowerCase()}; the request is in the assignment exception queue.`;
+  return `Submitted. ${await advance(tx, ctx, app, null, note)}`;
 }
 
-/** After CX credit review: the Unit Head; a Unit Head's own request moves forward to the Divisional Head. */
-async function enterUnitHead(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
-  if (app.initiator_role === "UNIT_HEAD") {
-    await applyRoutingRule(tx, ctx, app, "UH_ORIGINATOR_UNIT_HEAD_STAGE", "UNIT_HEAD_REVIEW");
-    const dh = await chooseAssignee(tx, app, "DIVISIONAL_HEAD_REVIEW", {});
-    await moveTo(tx, ctx, app, "DIVISIONAL_HEAD_REVIEW", dh);
-    return dh.staffId ? "CX credit review approved. The originator is a Unit Head, so the request goes to the Divisional Head." : "CX credit review approved. No eligible Divisional Head is available; the request is in the assignment exception queue.";
-  }
-  const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW", {});
-  await moveTo(tx, ctx, app, "UNIT_HEAD_REVIEW", chosen);
-  return chosen.staffId ? "CX credit review approved. Sent to the Unit Head." : "CX credit review approved. No eligible Unit Head is available; the request is in the assignment exception queue.";
+const BUSINESS_ENTRY: Stage[] = ["BUSINESS_ENDORSEMENT", "CX_CREDIT_REVIEW", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"];
+
+/** Enter a retail approval stage (business reviews and first credit review; the shared stages are entered by the engine). */
+export async function enterRetailStage(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, note?: string): Promise<string> {
+  if (stage === "FIRST_CREDIT_REVIEW") return enterCredit(tx, ctx, app);
+  if (!BUSINESS_ENTRY.includes(stage)) throw gate(`${STAGE_LABELS[stage] ?? stage} is not available for this product.`);
+  const chosen = await enterBusinessStage(tx, ctx, app, stage, note);
+  const label = stageLabel(stage, app.approval_policy);
+  if (!chosen.staffId)
+    return stage === "HEAD_OF_UNIT_APPROVAL"
+      ? "No eligible Head of Unit is available (the Head of Unit must be a different person); the request is in the assignment exception queue."
+      : `No eligible reviewer is in scope for ${label.toLowerCase()}; the request is in the assignment exception queue.`;
+  return `Sent to ${label.toLowerCase()} (${chosen.pool.find((p) => p.staff_id === chosen.staffId)?.full_name ?? "assigned"}).`;
 }
 
 export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<ActionResult> {
@@ -949,23 +938,9 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       else if (task.stage === "TEAM_LEAD_REVIEW") app.team_lead_id = ctx.actor!.staffId;
       else if (task.stage === "HRS_REVIEW") app.hrs_id = ctx.actor!.staffId;
       else app.hou_id = ctx.actor!.staffId;
-      // Next business review on this request's approval workflow, or credit when business review is complete.
-      const next = nextBusinessStage(await businessStages(tx, app, ctx.now), task.stage) as Stage | null;
+      // Next stage on this request's configured approval route.
       const done = task.stage === "BUSINESS_ENDORSEMENT" ? "Approved by the RBE." : task.stage === "CX_CREDIT_REVIEW" ? "CX credit review recommended." : task.stage === "MO_HEAD_REVIEW" ? "Endorsed by the Merchant Officer Head." : task.stage === "OSS_REVIEW" ? "Recommended." : task.stage === "TEAM_LEAD_REVIEW" ? (isCx(app) ? "Certified." : "Recommended.") : task.stage === "HRS_REVIEW" ? "Endorsed." : "Approved.";
-      if (next === null) {
-        const m = await enterCredit(tx, ctx, app);
-        return task.stage === "HRS_REVIEW" || task.stage === "HEAD_OF_UNIT_APPROVAL" ? m : `${done} ${m}`;
-      }
-      if (next === "CX_CREDIT_REVIEW") {
-        const cx = await enterBusinessStage(tx, ctx, app, next);
-        return cx.staffId ? `${done} Sent to CX credit review.` : `${done} No eligible CX Credit Reviewer is available; the request is in the assignment exception queue.`;
-      }
-      const chosen = await enterBusinessStage(tx, ctx, app, next);
-      if (next === "TEAM_LEAD_REVIEW") return `${done} Sent to the Team Lead for first review.`;
-      if (next === "HRS_REVIEW") return `${done} Sent to the Head of Retail Sales for second review.`;
-      if (next === "HEAD_OF_UNIT_APPROVAL")
-        return chosen.staffId ? `${done} Sent to the Head of Unit for business approval.` : `${done} No eligible Head of Unit is available (the Head of Unit must be a different person); the request is in the assignment exception queue.`;
-      return `${done} Sent to ${STAGE_LABELS[next]}.`;
+      return `${done} ${await advance(tx, ctx, app, task.stage as Stage)}`;
     }
     case "FIRST_CREDIT_REVIEW": {
       if (a !== "APPROVE") return null;
@@ -991,11 +966,7 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       await assessmentGate(tx, app.id, rules, task.id, ctx.now);
       await recordDecision(tx, ctx, app, task, a, reason, null, finalRow.id);
       await completeTask(tx, ctx, task, a, { retailAssessmentId: finalRow.id, configVersion: cfg.version, attestedAt: ctx.now.toISOString() });
-      if (isCx(app)) return enterUnitHead(tx, ctx, app);
-      const chosen = await chooseAssignee(tx, app, "SECOND_CREDIT_REVIEW", { preferred: app.second_reviewer_id, random: true });
-      app.second_reviewer_id = chosen.staffId;
-      await moveTo(tx, ctx, app, "SECOND_CREDIT_REVIEW", chosen);
-      return "Credit appraisal approved. Assigned for independent second credit review.";
+      return `${isCx(app) ? "CX credit review approved." : "Credit appraisal approved."} ${await advance(tx, ctx, app, "FIRST_CREDIT_REVIEW")}`;
     }
     case "CREDIT_CORRECTION": {
       if (a !== "RESUBMIT") return null;
@@ -1183,13 +1154,26 @@ export async function recordFinalAssessment(ctx: Ctx, appId: string, f: FinalAss
 
 /** The final assessment the credit approval was based on (offers and booking use this snapshot). */
 export async function approvedRetailAssessment(q: Db, appId: string) {
-  return (
+  const approved = (
     await q.query(
       `SELECT ra.* FROM decisions d JOIN retail_assessments ra ON ra.id = d.retail_assessment_id
         WHERE d.application_id = $1 AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
         ORDER BY d.seq DESC LIMIT 1`,
       [appId],
     )
+  ).rows[0];
+  if (approved) return approved;
+  // A route configured with no credit review: once approvals are complete, the offer and the disbursement check use
+  // the terms on record (a final assessment if one was recorded, otherwise the RM's submitted assessment).
+  const noCredit = await q.query(
+    `SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage NOT IN ('DRAFT','INITIATOR_CORRECTION')
+        AND EXISTS (SELECT 1 FROM audit_events e WHERE e.application_id = a.id AND e.action = 'NO_CREDIT_REVIEW_ON_ROUTE')
+        AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.invalidated_at IS NULL)`,
+    [appId],
+  );
+  if (!noCredit.rowCount) return null;
+  return (
+    await q.query("SELECT * FROM retail_assessments WHERE application_id = $1 AND superseded_at IS NULL ORDER BY (kind = 'FINAL') DESC, created_at DESC LIMIT 1", [appId])
   ).rows[0] ?? null;
 }
 
