@@ -7,7 +7,7 @@ import { BULK_PACKAGE_LIMIT } from "@/server/domain/document-centre";
 import { cutoffLabel, cutoffTime, processingDay } from "@/server/domain/cutoff";
 import { CutoffForm } from "./CutoffForm";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
-import { formatDuration, formatLagos, fromLagos, lagosParts } from "@/server/time";
+import { formatDuration, formatLagos, fromLagos, lagosDate, lagosParts } from "@/server/time";
 import { Money } from "@/components/Money";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -84,11 +84,17 @@ function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: str
                 {r.hold_reason ? ` · held: ${r.hold_reason}` : ""}
               </span>
             </span>
-            {cutoff && r.assigned_at && processingDay(new Date(r.assigned_at), cutoff).afterCutoff && (
-              <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff`}>
-                Next business day ({processingDay(new Date(r.assigned_at), cutoff).date})
-              </span>
-            )}
+            {cutoff && r.assigned_at && (() => {
+              // Shown only while the facility is waiting for a later business day (after the cutoff or a weekend).
+              const pd = processingDay(new Date(r.assigned_at), cutoff);
+              if (!pd.afterCutoff || pd.date <= lagosDate(new Date(now))) return null;
+              const day = new Date(`${pd.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+              return (
+                <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff or at a weekend`}>
+                  For {day} (after cutoff)
+                </span>
+              );
+            })()}
             {r.mine && <span className="badge badge-blue">Yours</span>}
             <Money size="table" as="span" kobo={r.amount_kobo} />
             <ArrowRight className="icon" aria-hidden="true" />
