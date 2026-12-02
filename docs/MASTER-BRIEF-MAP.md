@@ -1,5 +1,12 @@
 # Master brief: current-state map (Dec 2026)
 
+> **Decision (Dec 2026): do not change the user interface.** The redesign in the master brief is not to be built: no
+> landing page, workspace, People directory, tour or timeline visual changes. The preview stays for reference only. New
+> rules work behind the current screens.
+>
+> Decided since: the cutoff is 4:00 pm Lagos; CRMS readiness is evidence that the code was logged; no transaction above
+> ₦50,000,000 is processed; Staff Salary Advance is removed for everyone.
+
 Read-only map taken before the redesign and the facility/disbursement handoff work. Paths are relative to the repository.
 
 ## Gaps against the brief
