@@ -27,17 +27,25 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB"
 /** RM: Fair or Fail result with Proceed with Reason (before submission). */
 export function ProceedWithReason({ applicationId, failed, existingReason, action }: { applicationId: string; failed: { person: string; score: number | null; outcome?: string }[]; existingReason: string | null; action: (p: object, fd: FormData) => Promise<object> }) {
   const [open, setOpen] = useState(!!existingReason);
+  const anyFail = failed.some((f) => f.outcome !== "FAIR");
   return (
     <section className="card credit-exception" aria-labelledby="ce-h">
       <h2 id="ce-h">
-        <ShieldAlert className="icon" aria-hidden="true" /> SeedFi result needs a reason
+        <ShieldAlert className="icon" aria-hidden="true" /> {anyFail ? "SeedFi Fail: give your reason" : "SeedFi Fair: give your justification"}
       </h2>
       <p style={{ marginTop: 0 }}>
-        SeedFi did not return a Pass{failed.length ? ` (${failed.map((f) => `${f.person}: ${f.outcome === "FAIR" ? "Fair" : "Fail"}, Seed Score ${f.score ?? "not returned"}`).join("; ")})` : ""}. To continue online, give your reason. The request then goes for review, and <strong>each reviewer must concur with your reason</strong> before it can move forward; a reviewer who does not concur can only return or decline it. Otherwise, continue the application offline with the bank. <strong>Concurrence is not credit approval.</strong>
+        SeedFi returned{failed.length ? ` ${failed.map((f) => `${f.outcome === "FAIR" ? "Fair" : "Fail"} for ${f.person} (Seed Score ${f.score ?? "not returned"})`).join("; ")}` : " a result below Pass"}.{" "}
+        {anyFail ? (
+          <>
+            Give your reason to submit the request. <strong>Each reviewer must concur with your reason</strong> before the request moves forward; a reviewer who does not concur can only return or decline it.
+          </>
+        ) : (
+          <>Give your justification to submit the request. The reviewers will see it with the SeedFi result.</>
+        )}
       </p>
       {existingReason && (
         <p className="small">
-          <span className="badge badge-warn">Credit Score Exception — Pending Review</span> Your justification: “{existingReason}”
+          <span className="badge badge-warn">Recorded</span> Your {anyFail ? "reason" : "justification"}: “{existingReason}”
         </p>
       )}
       {!open ? (
@@ -48,9 +56,9 @@ export function ProceedWithReason({ applicationId, failed, existingReason, actio
         <ActionForm action={action as never}>
           <input type="hidden" name="applicationId" value={applicationId} />
           <div className="field">
-            <label htmlFor="ce-reason">Reason for proceeding despite the SeedFi result</label>
+            <label htmlFor="ce-reason">{anyFail ? "Reason for proceeding despite the SeedFi Fail result" : "Justification for the SeedFi Fair result"}</label>
             <textarea id="ce-reason" name="exceptionReason" rows={4} required minLength={20} defaultValue={existingReason ?? ""} placeholder="Explain the customer's circumstances and why the request merits review (e.g. verified recent income, settled obligations)." />
-            <span className="hint">Recorded against the SeedFi result, which is kept unchanged. The Team Lead and Unit Head will each decide whether they concur.</span>
+            <span className="hint">{anyFail ? "Recorded against the SeedFi result, which is kept unchanged. The Team Lead and Unit Head will each decide whether they concur." : "Recorded against the SeedFi result, which is kept unchanged. The reviewers will see it."}</span>
           </div>
           <div>
             <SubmitButton>{existingReason ? "Update justification" : "Save justification and continue"}</SubmitButton>

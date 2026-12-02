@@ -1,15 +1,16 @@
 # SeedFi credit check (all routes)
 
 Every origination route runs the SeedFi Seed Score before a request can be submitted, with the same bands:
-**Pass** (≥ 620) and **Fair** (530–619) continue; **Fail** (< 530) stops the request. The Relationship Manager
-retail route is stricter: only a Pass continues on its own (see "Proceed with Reason" below). The bands are SeedFi's
+**Pass** (≥ 620) and **Fair** (530–619) continue; **Fail** (< 530) stops the request. On the Relationship Manager
+retail route a Fair needs the RM's justification and a Fail needs the RM's reason plus reviewer concurrence (see
+"Proceed with Reason" below). There is no offline route. The bands are SeedFi's
 documented decision bands, held in Altphones settings → Credit policy and routing (Super Admin) and applied
 to every route. The decision uses SeedFi's `reviewed_seedfi_score`.
 
 | Route | Who runs it | Whose BVN | On Fail |
 |---|---|---|---|
 | Delight Officer / Smile Associate (Altphones) | The officer, first step of a credit sale | Customer (entered first) | Application closed: "Credit assessment failed" |
-| Relationship Manager (retail products) | The initiating RM, on the draft before submission | Applicant (individual or proprietor), or **every director** of a limited company — the BVNs saved in the draft | Fair **or** Fail: Proceed with Reason (below), or continue offline with the bank |
+| Relationship Manager (retail products) | The initiating RM, on the draft before submission | Applicant (individual or proprietor), or **every director** of a limited company — the BVNs saved in the draft | Fair: RM's justification, then submit. Fail: RM's reason, and each reviewer must concur (below) |
 | Staff Request | The applicant, before submission | Their own (entered in the check) | Request declined |
 
 - The officer enters first name, last name, date of birth, gender and phone (SeedFi's required inputs) and confirms consent.
@@ -37,16 +38,17 @@ banking for Alternative Bank accounts.
 
 ## Proceed with Reason (Relationship Manager retail route, December 2026)
 
-On the RM retail route, a **Pass** continues online. A **Fair** or **Fail** result can continue online only through
-**Proceed with Reason**; otherwise the customer continues offline with the bank.
+Every request goes through SeedFi on ARAF. There is no offline route.
 
-1. The RM records a justification on the draft (at least 20 characters, in full sentences). The SeedFi result is kept
-   exactly as returned.
-2. The request goes to review as normal. The Team Lead and the Unit Head (or, where neither reviews, the Divisional
-   Head) each record whether they **concur** with the reason, with remarks, before their decision is accepted.
-3. **Concurrence is required to move forward.** A reviewer who does not concur can only return the request to the
-   RM or decline it; approving or recommending it is refused.
-4. The RM can never record a concurrence on their own request. Concurrence is not credit approval: every other
-   approval, document, invoice-confirmation and disbursement control still applies.
-5. A later Pass for every person sets the justification aside (kept, marked superseded). An unavailable SeedFi
-   result can never be bypassed with a reason.
+| SeedFi result | What the RM does | Review |
+|---|---|---|
+| **Pass** | Submits as normal | Normal review |
+| **Fair** | Records a justification, then submits | Normal review; reviewers see the justification and the SeedFi result |
+| **Fail** | Records a reason, then submits | The Team Lead and the Unit Head (or, where neither reviews, the Divisional Head) must each record whether they **concur**, with remarks, before their decision is accepted. Without concurrence the request can only be returned to the RM or declined. |
+
+- The justification or reason must be meaningful (at least 20 characters, in full sentences). The SeedFi result is
+  kept exactly as returned.
+- The RM can never record a concurrence on their own request. Concurrence is not credit approval: every other
+  approval, document, invoice-confirmation and disbursement control still applies.
+- A later Pass for every person sets the justification aside (kept, marked superseded). An unavailable SeedFi
+  result can never be bypassed with a reason.

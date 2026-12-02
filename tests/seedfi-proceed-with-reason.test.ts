@@ -1,7 +1,8 @@
 /**
- * SeedFi Proceed with Reason (restored, Dec 2026): a Fair or a Fail result can continue online only with the RM's
- * reason, and each reviewer must concur with that reason before the request moves forward. A reviewer who does not
- * concur can only return or decline it. A Pass continues as before; an unavailable result is never bypassed.
+ * SeedFi Proceed with Reason (Dec 2026). Every request goes through SeedFi on ARAF; there is no offline route.
+ * Pass: submitted as normal. Fair: submitted with the RM's justification. Fail: submitted with the RM's reason, and
+ * each reviewer must concur before the request moves forward (otherwise only return or decline). An unavailable
+ * result is never bypassed.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -88,8 +89,18 @@ describe("SeedFi Proceed with Reason for Fair and Fail", () => {
     expect(await creditExceptionFor(db, id)).toBeNull();
   });
 
-  it("the Team Lead must decide whether they concur before recording a decision; the RM cannot", async () => {
+  it("a Fair result goes through with the justification: no concurrence step, the reason stays visible", async () => {
     const id = await submittedWith(536);
+    expect((await app(id)).stage).toBe("TEAM_LEAD_REVIEW");
+    await act(id, "RECOMMEND", TL_DECISION);
+    expect((await app(id)).stage).not.toBe("TEAM_LEAD_REVIEW");
+    const e = await creditExceptionFor(db, id);
+    expect(e?.rm_reason).toBe(REASON);
+    expect(e?.tl_ack_at).toBeNull();
+  });
+
+  it("on a Fail the Team Lead must decide whether they concur before recording a decision; the RM cannot", async () => {
+    const id = await submittedWith(500);
     const t = await openTaskOf(id);
     expect(t.stage).toBe("TEAM_LEAD_REVIEW");
     await expect(act(id, "RECOMMEND", TL_DECISION)).rejects.toThrow(/concur|acknowledge/i);
@@ -112,7 +123,7 @@ describe("SeedFi Proceed with Reason for Fair and Fail", () => {
   });
 
   it("a non-concurring decline cannot be approved either", async () => {
-    const id = await submittedWith(536);
+    const id = await submittedWith(500);
     const t = await openTaskOf(id);
     await acknowledgeCreditException(await ctxFor(t.email!), id, { acknowledged: true, recommendation: "DECLINE", remarks: "Repayment behaviour does not support an exception." });
     await expect(act(id, "RECOMMEND", TL_DECISION)).rejects.toThrow(/can only be declined/);

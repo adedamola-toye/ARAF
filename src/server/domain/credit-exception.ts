@@ -1,10 +1,11 @@
 /**
- * SeedFi "Proceed with Reason": a controlled exception for RM retail requests whose SeedFi credit check returned a
- * Fair or a Fail result. The RM may submit the request for review with a meaningful justification. The original
- * SeedFi result is never changed. The exception stays visible throughout, and the Team Lead and the Unit Head (or,
- * where neither reviews, the Divisional Head) must each record whether they concur with the reason, with remarks,
- * before their decision is saved. Concurrence is required to move the request forward: a reviewer who does not
- * concur can only return or decline it. It bypasses nothing: approvals, documents, invoice confirmation and
+ * SeedFi "Proceed with Reason" for RM retail requests whose SeedFi credit check returned a Fair or a Fail result.
+ * Every request goes through SeedFi on ARAF; there is no offline route. The RM submits with a meaningful
+ * justification and the original SeedFi result is never changed; the justification stays visible throughout.
+ *   Fair: the justification is enough; the request continues through the normal review.
+ *   Fail: the Team Lead and the Unit Head (or, where neither reviews, the Divisional Head) must each record whether
+ *         they concur with the reason, with remarks, before their decision is saved. Concurrence is required to
+ *         move the request forward: a reviewer who does not concur can only return or decline it. It bypasses nothing: approvals, documents, invoice confirmation and
  * disbursement controls all still apply.
  *
  * Only a completed check with a Fair or Fail outcome qualifies. A SeedFi outage, timeout or invalid response is "unavailable"
@@ -119,8 +120,14 @@ export async function proceedWithReason(ctx: Ctx, appId: string, reason: string,
   });
 }
 
-/** Which reviewer must acknowledge the exception at this stage (null: none). */
+/** A Fail result needs each reviewer's concurrence; a Fair result needs only the RM's justification. */
+export function needsConcurrence(e: Pick<CreditExceptionRow, "failed_checks">): boolean {
+  return e.failed_checks.some((f) => f.outcome === "FAIL");
+}
+
+/** Which reviewer must record their concurrence at this stage (null: none). */
 export function ackSlot(e: CreditExceptionRow, stage: string): "tl" | "uh" | "dh" | null {
+  if (!needsConcurrence(e)) return null;
   if (stage === "TEAM_LEAD_REVIEW" && !e.tl_ack_at) return "tl";
   if (stage === "UNIT_HEAD_REVIEW" && !e.uh_ack_at) return "uh";
   // Unit Head-originated CX requests have neither a Team Lead nor a Unit Head review: the Divisional Head acknowledges.
@@ -157,7 +164,7 @@ function ackAt(e: CreditExceptionRow, stage: string): Recommendation | null {
  */
 export async function requireExceptionConcurrence(tx: Tx, app: AppRow, task: TaskRow, action: string) {
   const e = await openCreditException(tx, app.id);
-  if (!e) return;
+  if (!e || !needsConcurrence(e)) return;
   const rec = ackAt(e, task.stage);
   if (!rec || rec === "PROCEED") return;
   if (FORWARD_ACTIONS.includes(action)) {

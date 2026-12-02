@@ -1,10 +1,12 @@
 /**
  * SeedFi credit check on the Relationship Manager retail route. The initiator runs it before submission on the
  * applicant (individual or enterprise proprietor) or, for a limited company, on each director, using the BVN
- * already captured in the draft. A Pass lets the request be submitted online. A Fair or a Fail can be submitted only
- * through "Proceed with Reason" (credit-exception.ts): the RM records a justification, the original result is kept,
- * and each reviewer must concur before the request moves forward; otherwise the customer continues offline with the
- * bank. An unavailable result can never be bypassed.
+ * already captured in the draft. Every request goes through SeedFi on ARAF; there is no offline route.
+ *   Pass: submitted as normal.
+ *   Fair: submitted once the RM records a justification (Proceed with Reason); reviewers see it.
+ *   Fail: submitted once the RM records a reason; each reviewer must concur before it moves forward, and a reviewer
+ *         who does not concur can only return or decline it (credit-exception.ts).
+ * The original SeedFi result is always kept. An unavailable result can never be bypassed.
  * A check counts only for the BVN currently on the draft and for 30 days.
  */
 import type { Db } from "../db";
@@ -25,8 +27,8 @@ export interface CreditPerson {
   bvnLast4: string | null;
   latest: CreditCheckRow | undefined;
   current: boolean;
-  /** Fair or Fail: online only through Proceed with Reason (with reviewer concurrence); otherwise offline. */
-  offline: boolean;
+  /** Fair or Fail: the RM must give a reason (Proceed with Reason) before submitting. */
+  needsReason: boolean;
 }
 
 async function persons(q: Db, appId: string): Promise<{ key: string; label: string; bvnEnc: string | null; bvnLast4: string | null }[]> {
@@ -56,7 +58,7 @@ export async function retailCreditStatus(q: Db, appId: string, now: Date): Promi
     const h = p.bvnEnc ? bvnHash(decryptField(p.bvnEnc)) : null;
     const l = latest.get(p.key);
     const latestForBvn = l && l.bvn_hash === h ? l : undefined;
-    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now) && latestForBvn?.outcome === "PASS", offline: isCurrentNonPass(latestForBvn, h, now) };
+    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now) && latestForBvn?.outcome === "PASS", needsReason: isCurrentNonPass(latestForBvn, h, now) };
   });
 }
 
@@ -79,20 +81,20 @@ export async function currentLowScores(q: Db, appId: string, now: Date): Promise
     .map((p) => ({ checkId: p.latest!.id, person: p.label, score: p.latest!.score === null ? null : Number(p.latest!.score), outcome: p.latest!.outcome as string, checkedAt: new Date(p.latest!.created_at).toISOString() }));
 }
 
-/**
- * Blockers for submission. A current Pass continues online. A Fair or Fail needs a recorded Proceed with Reason
- * justification (then the reviewers must concur); without one the customer continues offline with the bank.
- */
+/** Blockers for submission. A current Pass continues; a Fair or Fail needs the RM's recorded reason first. */
 export async function retailCreditBlockers(q: Db, appId: string, now: Date): Promise<string[]> {
   const st = await retailCreditStatus(q, appId, now);
   const justified = !!(await openCreditException(q, appId));
   const out: string[] = [];
   for (const p of st) {
     if (!p.bvnHash) continue;
-    if (p.offline) {
+    if (p.needsReason) {
       if (justified) continue;
-      const band = p.latest?.outcome === "FAIR" ? "Fair" : "Fail";
-      out.push(`SeedFi returned a ${band} result for ${p.label}. Use Proceed with Reason to send the request for review (each reviewer must concur), or continue offline with the bank.`);
+      out.push(
+        p.latest?.outcome === "FAIR"
+          ? `SeedFi returned a Fair result for ${p.label}. Give your justification under Proceed with Reason to submit the request.`
+          : `SeedFi returned a Fail result for ${p.label}. Give your reason under Proceed with Reason to submit the request; each reviewer must concur with it before the request moves forward.`,
+      );
       continue;
     }
     if (p.current) continue;
@@ -147,7 +149,9 @@ export async function runRetailCreditCheck(ctx: Ctx, appId: string, personKey: s
       r.status === "UNAVAILABLE"
         ? `Integration unavailable — not assessed. ${r.error}`
         : r.outcome === "FAIL" || r.outcome === "FAIR"
-          ? `SeedFi returned ${r.outcome === "FAIR" ? "a Fair result" : "a low credit score"} (${r.score}) for ${label}. Use Proceed with Reason to send the request for review, or continue offline with the bank.`
+          ? r.outcome === "FAIR"
+            ? `Seed Score ${r.score} for ${label}: Fair. Give your justification under Proceed with Reason, then submit.`
+            : `Seed Score ${r.score} for ${label}: Fail. Give your reason under Proceed with Reason, then submit; each reviewer must concur with it.`
           : `Seed Score ${r.score} for ${label}: Pass. You can submit your request.`;
     return { outcome: r.outcome ?? "UNAVAILABLE", message };
   });

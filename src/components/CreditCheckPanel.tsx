@@ -10,7 +10,8 @@ export interface PanelPerson {
   bvnLast4: string | null;
   latest: CreditCheckRow | undefined;
   current: boolean;
-  offline?: boolean;
+  /** Fair or Fail on the retail route: the RM gives a reason (Proceed with Reason) before submitting. */
+  needsReason?: boolean;
 }
 
 const OUTCOME = { PASS: ["Pass", "badge-green"], FAIR: ["Fair", "badge-warn"], FAIL: ["Fail", "badge-red"] } as const;
@@ -39,7 +40,7 @@ function Result({ c }: { c: CreditCheckRow }) {
 }
 
 /**
- * SeedFi credit check panel (Pass and Fair continue online; Fail is redirected to the offline process). Used by
+ * SeedFi credit check panel (the submission rule differs by route and is passed in as `rule`). Used by
  * the Relationship Manager retail route (BVN from the saved draft) and Staff Request (the applicant enters their BVN).
  */
 export function CreditCheckPanel({
@@ -49,7 +50,7 @@ export function CreditCheckPanel({
   canRun,
   askBvn = false,
   subjectNoun = "the customer",
-  rule = "Pass or Fair lets the request continue online. A Fail result must continue offline with the bank. A Seed Score is valid for 30 days.",
+  rule = "Pass or Fair lets the request continue. A Fail declines the request. A Seed Score is valid for 30 days.",
 }: {
   persons: PanelPerson[];
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
@@ -80,12 +81,12 @@ export function CreditCheckPanel({
             {p.bvnLast4 && <span className="small muted mono">BVN •••••••{p.bvnLast4}</span>}
           </div>
           {p.latest && <Result c={p.latest} />}
-          {p.offline && (
-            <p className="small err" role="status">
-              Not a Pass: use Proceed with Reason below to send this request for review (each reviewer must concur), or continue the application offline with the bank.
+          {p.needsReason && (
+            <p className="small" role="status">
+              {p.latest?.outcome === "FAIR" ? "Fair: give your justification under Proceed with Reason below, then submit." : "Fail: give your reason under Proceed with Reason below, then submit. Each reviewer must concur with it."}
             </p>
           )}
-          {canRun && !p.current && !p.offline && (
+          {canRun && !p.current && !p.needsReason && (
             <ActionForm action={action} className="stack credit-form">
               {Object.entries({ ...hidden, personKey: p.key }).map(([k, v]) => (
                 <input key={k} type="hidden" name={k} value={v} />

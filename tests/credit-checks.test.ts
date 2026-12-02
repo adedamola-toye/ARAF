@@ -47,7 +47,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect(r.outcome).toBe("FAIR");
     expect(bureau.calls[0]).toMatchObject({ firstName: "Synthetic", bvn: expect.stringMatching(/^\d{11}$/) }); // BVN from the saved draft
     // A Fair result no longer continues on its own: the RM gives a reason and the reviewers must concur.
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fair result.*Proceed with Reason/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fair result.*justification.*Proceed with Reason/);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
     bureau.score = 700; // Pass (620+), checked a minute later
     expect((await runRetailCreditCheck(await ctxFor("rm.bola@altbank.ng", new Date(rm.now.getTime() + 60_000)), id, "APPLICANT", CREDIT_PERSON)).outcome).toBe("PASS");
@@ -57,7 +57,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect((await appRow(id)).stage).not.toBe("DRAFT");
   });
 
-  it("a low score needs Proceed with Reason or continues offline; an unavailable check never counts", async () => {
+  it("a low score needs a reason under Proceed with Reason; an unavailable check never counts", async () => {
     const id = await draft();
     const rm = await ctxFor("rm.bola@altbank.ng");
     setCreditBureauForTests(null);
@@ -68,7 +68,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect(r.outcome).toBe("FAIL");
     expect((await appRow(id)).stage).toBe("DRAFT");
     expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'CREDIT_CHECK_LOW_SCORE' AND application_id = $1", [id])).rowCount).toBe(1);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Proceed with Reason.*continue offline/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fail result.*Proceed with Reason.*concur/);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
   });
 

@@ -70,7 +70,7 @@ describe("1. WakeelBoost is offered to Relationship Managers", () => {
   });
 });
 
-describe("2–5. SeedFi Fail: Proceed with Reason or offline", () => {
+describe("2–5. SeedFi Fail: Proceed with Reason", () => {
   it("a low score is kept on record and cannot be submitted online without a reason", async () => {
     const id = await vf({ submit: false });
     const rm = await ctxFor(RM);
@@ -79,7 +79,7 @@ describe("2–5. SeedFi Fail: Proceed with Reason or offline", () => {
     expect((await app(id)).stage).toBe("DRAFT");
     expect((await audits("CREDIT_CHECK_LOW_SCORE")).length).toBe(1);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Proceed with Reason.*continue offline/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fail result.*Proceed with Reason.*concur/);
     expect((await db.query("SELECT outcome FROM credit_checks WHERE application_id = $1", [id])).rows[0].outcome).toBe("FAIL");
   });
 });
