@@ -13,17 +13,35 @@ export async function isEnabled(q: Db, key: SwitchKey): Promise<boolean> {
   return !!(await q.query<{ enabled: boolean }>("SELECT enabled FROM feature_switches WHERE key = $1", [key])).rows[0]?.enabled;
 }
 
-export async function setSwitch(ctx: Ctx, key: SwitchKey, enabled: boolean, reason: string) {
+/** Switches whose ON position records the Bank's approval (the Super Admin confirms it and gives its reference). */
+export const NEEDS_BANK_APPROVAL: Partial<Record<SwitchKey, string>> = {
+  AI_DOCUMENT_READER: "The Bank has approved sending customer documents to Anthropic for ARAF document reading (D-15).",
+};
+
+export interface BankApproval {
+  confirmed: boolean;
+  reference: string;
+}
+
+export async function setSwitch(ctx: Ctx, key: SwitchKey, enabled: boolean, reason: string, approval?: BankApproval) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   return withTx(async (tx) => {
     if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only a Super Admin can change this setting.");
     const why = (reason ?? "").trim();
     if (why.length < 5) throw invalid("Give the reason for the change.", { reason: "Reason required." });
+    const statement = NEEDS_BANK_APPROVAL[key];
+    let bankApproval: { statement: string; reference: string } | undefined;
+    if (enabled && statement) {
+      const ref = (approval?.reference ?? "").trim();
+      if (!approval?.confirmed) throw invalid("Confirm the Bank's approval to turn this on.", { confirmed: "Confirm the Bank's approval." });
+      if (ref.length < 3) throw invalid("Give the Bank's approval reference.", { reference: "Approval reference required (e.g. memo or ticket number)." });
+      bankApproval = { statement, reference: ref.slice(0, 200) };
+    }
     const r = await tx.query<{ enabled: boolean }>("SELECT enabled FROM feature_switches WHERE key = $1 FOR UPDATE", [key]);
     if (!r.rows[0]) throw notFound();
     await tx.query("UPDATE feature_switches SET enabled = $2, updated_by = $3, updated_at = $4 WHERE key = $1", [key, enabled, actor.staffId, ctx.now]);
-    await audit(tx, ctx, { action: "FEATURE_SWITCH_CHANGED", actorRole: "SUPER_ADMIN", reason: why, details: { key, before: r.rows[0].enabled, after: enabled } });
+    await audit(tx, ctx, { action: "FEATURE_SWITCH_CHANGED", actorRole: "SUPER_ADMIN", reason: why, details: { key, before: r.rows[0].enabled, after: enabled, ...(bankApproval ? { bankApproval } : {}) } });
   });
 }
 
@@ -39,8 +57,9 @@ export async function switchState(q: Db, key: SwitchKey) {
 /** Change history of a switch (from the audit trail). */
 export async function switchHistory(q: Db, key: SwitchKey) {
   return (
-    await q.query<{ occurred_at: Date; actor: string | null; reason: string | null; before: boolean; after: boolean }>(
-      `SELECT e.occurred_at, s.full_name AS actor, e.reason, (e.details->>'before')::boolean AS before, (e.details->>'after')::boolean AS after
+    await q.query<{ occurred_at: Date; actor: string | null; reason: string | null; before: boolean; after: boolean; approval_ref: string | null }>(
+      `SELECT e.occurred_at, s.full_name AS actor, e.reason, (e.details->>'before')::boolean AS before, (e.details->>'after')::boolean AS after,
+              e.details->'bankApproval'->>'reference' AS approval_ref
          FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.action = 'FEATURE_SWITCH_CHANGED' AND e.details->>'key' = $1 ORDER BY e.occurred_at DESC LIMIT 50`,
       [key],
     )

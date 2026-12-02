@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { cadOverview, type CadRow } from "@/server/domain/cad";
+import { BULK_PACKAGE_LIMIT } from "@/server/domain/document-centre";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, fromLagos, lagosParts } from "@/server/time";
 import { Money } from "@/components/Money";
@@ -20,13 +21,59 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
+const BULK_URL = "/api/disbursements/documents";
+
+/**
+ * Bulk document download: tick facilities and download their documents as one ZIP (a folder per facility), or take
+ * the whole tab at once. The server checks the role and each facility's access, and audits every facility.
+ */
+function BulkDownload({ ids, children }: { ids: string[]; children: React.ReactNode }) {
+  const all = ids.slice(0, BULK_PACKAGE_LIMIT);
+  return (
+    <form method="get" action={BULK_URL} className="bulk-docs">
+      <div className="bulk-bar">
+        <span className="small muted">Documents: tick facilities to download them as one ZIP, a folder per facility (up to {BULK_PACKAGE_LIMIT} at a time).</span>
+        <span className="bulk-actions">
+          <button type="submit" className="btn btn-sm">
+            <Download className="icon" aria-hidden="true" /> Download selected
+          </button>
+          <a className="btn btn-sm btn-primary" href={`${BULK_URL}?${all.map((id) => `ids=${id}`).join("&")}`} download>
+            <Download className="icon" aria-hidden="true" /> {ids.length > BULK_PACKAGE_LIMIT ? `Download first ${BULK_PACKAGE_LIMIT} in this tab` : `Download all ${ids.length} in this tab`}
+          </a>
+        </span>
+      </div>
+      {children}
+    </form>
+  );
+}
+
+function Pick({ id, label }: { id: string; label: string }) {
+  return (
+    <label className="bulk-pick">
+      <input type="checkbox" name="ids" value={id} />
+      <span className="sr-only">Include documents for {label}</span>
+    </label>
+  );
+}
+
+function DocsLink({ id, label }: { id: string; label: string }) {
+  return (
+    <a className="bulk-one" href={`/api/requests/${id}/documents`} download title={`Download documents for ${label}`}>
+      <Download className="icon" aria-hidden="true" />
+      <span className="sr-only">Download documents for {label}</span>
+    </a>
+  );
+}
+
 function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
   if (!rows.length) return <p className="muted">Nothing here.</p>;
   return (
-    <ul className="home-list">
-      {rows.map((r) => (
-        <li key={r.application_id}>
-          <Link className="home-row" href={`/requests/${r.application_id}${r.mine && r.task_id ? `?task=${r.task_id}` : ""}`}>
+    <BulkDownload ids={rows.map((r) => r.application_id)}>
+      <ul className="home-list">
+        {rows.map((r) => (
+          <li key={r.application_id} className="bulk-li">
+            <Pick id={r.application_id} label={r.customer_name ?? r.ref} />
+            <Link className="home-row" href={`/requests/${r.application_id}${r.mine && r.task_id ? `?task=${r.task_id}` : ""}`}>
             <span className="home-main">
               <strong>{r.customer_name ?? r.ref}</strong>
               <span className="small muted">
@@ -38,10 +85,12 @@ function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
             {r.mine && <span className="badge badge-blue">Yours</span>}
             <Money size="table" as="span" kobo={r.amount_kobo} />
             <ArrowRight className="icon" aria-hidden="true" />
-          </Link>
-        </li>
-      ))}
-    </ul>
+            </Link>
+            <DocsLink id={r.application_id} label={r.customer_name ?? r.ref} />
+          </li>
+        ))}
+      </ul>
+    </BulkDownload>
   );
 }
 
@@ -110,20 +159,30 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
         ))}
       {tab === "done" &&
         (o.done.length ? (
+          <BulkDownload ids={o.done.map((d) => d.application_id)}>
           <div className="table-wrap">
             <table className="data responsive">
               <thead>
                 <tr>
+                  <th>
+                    <span className="sr-only">Select</span>
+                  </th>
                   <th>Customer</th>
                   <th className="num">Amount</th>
                   <th>Reference</th>
                   <th>Value date</th>
                   <th>Recorded by</th>
+                  <th>
+                    <span className="sr-only">Documents</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {o.done.map((d) => (
                   <tr key={d.application_id}>
+                    <td data-label="Select">
+                      <Pick id={d.application_id} label={d.customer_name ?? d.ref} />
+                    </td>
                     <td data-label="Customer">
                       <Link href={`/disbursements/${d.application_id}`}>{d.customer_name ?? d.ref}</Link>
                       <div className="small muted">{d.ref}</div>
@@ -139,11 +198,15 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
                       {d.recorded_by_name}
                       <div className="small muted">{formatLagos(d.recorded_at)}</div>
                     </td>
+                    <td data-label="Documents">
+                      <DocsLink id={d.application_id} label={d.customer_name ?? d.ref} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          </BulkDownload>
         ) : (
           <p className="muted">No disbursements recorded yet.</p>
         ))}

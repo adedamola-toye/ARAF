@@ -451,3 +451,13 @@
 .shell .have-ready li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--action); box-shadow: 0 0 0 3px var(--accent-soft); }
 .shell .have-ready p { margin: 0; }
 @media (max-width: 1080px) { .shell .new-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Disbursements: bulk document download */
+.shell .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.shell .bulk-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.shell .bulk-li { display: flex; align-items: center; gap: var(--space-2); }
+.shell .bulk-li > .home-row { flex: 1; min-width: 0; }
+.shell .bulk-pick { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+.shell .bulk-pick input { width: 18px; height: 18px; }
+.shell .bulk-one { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border-radius: var(--radius-sm, 8px); color: inherit; }
+.shell .bulk-one:hover, .shell .bulk-one:focus-visible { background: var(--surface-2, rgba(0,0,0,.05)); }
