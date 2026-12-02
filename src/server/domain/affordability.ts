@@ -167,10 +167,17 @@ export interface AffordabilityOutput {
   guidance?: string;
 }
 
+/** A rational in lowest terms (keeps compound-interest figures small enough to read back as numbers). */
+function reduce(r: Rat): Rat {
+  let a = r.n < 0n ? -r.n : r.n;
+  let b = r.d;
+  while (b) [a, b] = [b, a % b];
+  return a > 1n ? { n: r.n / a, d: r.d / a } : r;
+}
 /** (1 + r)^n for a rational r and a whole number n, exactly. */
 function powRat(r: Rat, n: number): Rat {
   let out = rat(1);
-  for (let k = 0; k < n; k++) out = mul(out, r);
+  for (let k = 0; k < n; k++) out = reduce(mul(out, r));
   return out;
 }
 
@@ -227,14 +234,14 @@ export function computeAffordability(rules: AssessmentRules, i: AffordabilityInp
     let total: Rat;
     if (rules.rateConvention === "REDUCING_BALANCE") {
       // Equal monthly instalment (PMT): P × r ÷ (1 − (1 + r)^−n), with r = annual rate ÷ 12.
-      const r = rat(rateE4!, 12_000_000);
+      const r = reduce(rat(rateE4!, 12_000_000));
       if (r.n === 0n) monthly = div(rat(financed), rat(tenor));
       else {
-        const g = powRat(add(rat(1), r), tenor);
-        monthly = div(mul(mul(rat(financed), r), g), add(g, rat(-1)));
+        const g = powRat(reduce(add(rat(1), r)), tenor);
+        monthly = reduce(div(mul(mul(rat(financed), r), g), reduce(add(g, rat(-1)))));
       }
-      total = mul(monthly, rat(tenor));
-      profit = add(total, rat(-financed));
+      total = reduce(mul(monthly, rat(tenor)));
+      profit = reduce(add(total, rat(-financed)));
     } else {
       const factor = rules.rateConvention === "FLAT_PER_ANNUM" ? rat(tenor, 12) : rules.rateConvention === "FLAT_PER_MONTH" ? rat(tenor) : rat(1);
       profit = mul(mul(rat(financed), rat(rateE4!, 1_000_000)), factor);

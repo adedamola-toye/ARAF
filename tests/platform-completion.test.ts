@@ -361,14 +361,14 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     const id = await vf();
     await toOfferPreparation(id);
     const rm = await ctxFor(RM);
-    const good = await uploadDocument(rm, { applicationId: id, category: "KYC", filename: "kyc.pdf", data: makePdf("kyc") });
-    const wrong = await uploadDocument(rm, { applicationId: id, category: "KYC", filename: "other-customer-kyc.pdf", data: makePdf("wrong customer") });
-    const cur = async () => (await db.query("SELECT id FROM documents WHERE application_id = $1 AND category = 'KYC' AND superseded_at IS NULL", [id])).rows.map((r) => r.id);
+    const good = await uploadDocument(rm, { applicationId: id, category: "SIGNED_OFFER", filename: "signed-offer.pdf", data: makePdf("signed offer") });
+    const wrong = await uploadDocument(rm, { applicationId: id, category: "SIGNED_OFFER", filename: "other-customer-offer.pdf", data: makePdf("wrong customer") });
+    const cur = async () => (await db.query("SELECT id FROM documents WHERE application_id = $1 AND category = 'SIGNED_OFFER' AND superseded_at IS NULL", [id])).rows.map((r) => r.id);
     expect(await cur()).toEqual([wrong.id]);
     // Nobody else can remove it, and the RM must say why.
     await expect(removeDocument(await ctxFor("tl.lagos@altbank.ng"), wrong.id, "Wrong file uploaded")).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(removeDocument(rm, wrong.id, "")).rejects.toMatchObject({ code: "VALIDATION" });
-    await removeDocument(rm, wrong.id, "Another customer's KYC uploaded by mistake");
+    await removeDocument(rm, wrong.id, "Another customer's signed offer uploaded by mistake");
     expect(await cur()).toEqual([good.id]);
     const a = (await audits("DOCUMENT_REMOVED")).at(-1);
     expect(a.reason).toMatch(/by mistake/);
