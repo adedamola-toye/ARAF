@@ -461,3 +461,73 @@
 .shell .bulk-pick input { width: 18px; height: 18px; }
 .shell .bulk-one { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border-radius: var(--radius-sm, 8px); color: inherit; }
 .shell .bulk-one:hover, .shell .bulk-one:focus-visible { background: var(--surface-2, rgba(0,0,0,.05)); }
+
+/* Workflow Studio: connected stage cards, tray, credit route cards with approver slots */
+.shell .wfs { display: flex; flex-direction: column; gap: var(--space-3); }
+.shell .wfs-flow { list-style: none; margin: 0; padding: 4px 2px 8px; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; row-gap: var(--space-3); }
+.shell .wfs-card { position: relative; width: 196px; display: flex; flex-direction: column; gap: 4px; padding: 12px 12px 10px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .06); margin-right: 28px; }
+.shell .wfs-card::after { content: ""; position: absolute; right: -24px; top: 50%; width: 20px; border-top: 2px solid var(--line-strong); }
+.shell .wfs-card::before { content: ""; position: absolute; right: -25px; top: calc(50% - 4px); border: 5px solid transparent; border-left-color: var(--line-strong); border-right: 0; }
+.shell .wfs-flow > .wfs-card:last-child { margin-right: 0; }
+.shell .wfs-flow > .wfs-card:last-child::after, .shell .wfs-flow > .wfs-card:last-child::before { display: none; }
+.shell .wfs-card.is-fixed { background: var(--surface-2); border-style: dashed; box-shadow: none; }
+.shell .wfs-card.is-movable { cursor: grab; border-color: #e0b100; border-left: 4px solid #ffc928; }
+.shell .wfs-card.is-movable:hover { box-shadow: 0 4px 14px rgba(16, 24, 40, .12); }
+.shell .wfs-card.is-open { outline: 2px solid #ffc928; outline-offset: 2px; }
+.shell .wfs-card.is-dragging { opacity: .45; }
+.shell .wfs-card.is-over-before { box-shadow: -7px 0 0 -3px #ffc928; }
+.shell .wfs-card.is-over-after { box-shadow: 7px 0 0 -3px #ffc928; }
+.shell .wfs-card-top { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.shell .wfs-card-top .icon { width: 16px; height: 16px; color: var(--muted); }
+.shell .wfs-tag { font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.shell .wfs-tag.is-step { color: var(--text, inherit); background: #fff4cc; color: #5c4600; padding: 1px 8px; border-radius: 999px; }
+.shell .wfs-name { font-size: 14px; line-height: 1.3; }
+.shell .wfs-role { font-size: 13px; color: var(--text, inherit); }
+.shell .wfs-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.shell .wfs-open { all: unset; display: flex; flex-direction: column; gap: 3px; cursor: pointer; border-radius: 6px; }
+.shell .wfs-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shell .wfs-x { all: unset; margin-left: auto; display: inline-flex; padding: 4px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+.shell .wfs-x:hover, .shell .wfs-x:focus-visible { background: var(--surface-3); color: var(--danger); }
+.shell .wfs-move { display: flex; justify-content: flex-end; gap: 2px; margin-top: auto; }
+.shell .wfs-grip { cursor: grab; }
+.shell .wfs-settings { border: 1px solid #ffc928; border-radius: 12px; padding: 12px 14px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.shell .wfs-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shell .wfs-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 2px dashed var(--line-strong); border-radius: 12px; background: var(--surface-2); }
+.shell .wfs-tray.is-live { border-color: var(--danger); }
+.shell .wfs-tray.is-over { background: var(--danger-bg); }
+.shell .wfs-chip-card { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); cursor: grab; }
+.shell .wfs-chip-card .icon { width: 16px; height: 16px; }
+.shell .wfs-palette { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.shell .wfs-palette-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.shell .wfs-palette-row > .wfs-slot-label { min-width: 190px; }
+.shell .wfs-slot-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); }
+.shell .wfs-role-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); font-size: 13px; cursor: grab; }
+.shell .wfs-role-chip.is-source { padding-left: 4px; padding-right: 10px; }
+.shell .wfs-role-chip .icon { width: 14px; height: 14px; }
+.shell .wfs-role-chip button { all: unset; display: inline-flex; padding: 3px; border-radius: 999px; cursor: pointer; color: var(--muted); }
+.shell .wfs-role-chip button:hover, .shell .wfs-role-chip button:focus-visible { background: var(--surface-3); color: var(--danger); }
+.shell .wfs-role-chip.is-short { border-color: var(--danger); background: var(--danger-bg); color: var(--danger); }
+.shell .wfs-bands { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
+.shell .wfs-band { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line-strong); border-left: 4px solid #ffc928; border-radius: 12px; background: var(--surface); }
+.shell .wfs-band.is-add { border: 2px dashed var(--line-strong); align-items: center; justify-content: center; min-height: 120px; background: var(--surface-2); }
+.shell .wfs-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shell .wfs-range .field { min-width: 0; }
+.shell .wfs-slot { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line-strong); border-radius: 10px; }
+.shell .wfs-slot.is-live { border-color: #e0b100; }
+.shell .wfs-slot.is-over { background: #fff4cc; border-style: solid; }
+.shell .wfs-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+.shell .wfs-assign { font-size: 13px; padding: 4px 8px; min-height: 34px; max-width: 100%; }
+@media (max-width: 640px) {
+  .shell .wfs-flow { flex-direction: column; }
+  .shell .wfs-card { width: auto; margin-right: 0; margin-bottom: 22px; }
+  .shell .wfs-card::after { right: auto; left: 50%; top: auto; bottom: -20px; width: 0; height: 16px; border-top: 0; border-left: 2px solid var(--line-strong); }
+  .shell .wfs-card::before { right: auto; left: calc(50% - 4px); top: auto; bottom: -22px; border: 5px solid transparent; border-top-color: var(--line-strong); border-bottom: 0; }
+  .shell .wfs-flow > .wfs-card:last-child { margin-bottom: 0; }
+  .shell .wfs-palette-row > .wfs-slot-label { min-width: 0; width: 100%; }
+}
+:root[data-theme="dark"] .shell .wfs-tag.is-step, :root[data-theme="dark"] .shell .wfs-slot.is-over { background: #3d3200; color: #ffe08a; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .shell .wfs-tag.is-step, :root:not([data-theme]) .shell .wfs-slot.is-over { background: #3d3200; color: #ffe08a; } }
+
+/* Remove a document: inline reason */
+.shell .del-doc { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.shell .del-doc input { min-height: 34px; padding: 4px 10px; font-size: 13px; width: 240px; max-width: 100%; }

@@ -16,7 +16,7 @@ import { closingStatus, generateClosingDocuments, remitaValues, saveRepaymentAcc
 import { saveCorporateGsiTemplate } from "@/server/domain/document-settings";
 import { buildGsiPdf, GSI_DECLARATIONS } from "@/server/domain/closing-pdfs";
 import { completeConfirmation, dispatchForApplication, invoiceConfirmationBlocker, returnConfirmation } from "@/server/domain/invoice-confirmation";
-import { uploadDocument } from "@/server/domain/documents";
+import { removeDocument, uploadDocument } from "@/server/domain/documents";
 import { checklistStatus, saveChecklist, STANDARD_CHECKLIST } from "@/server/domain/closing-checklist";
 import { archiveOne, runFacilityArchives, updateHandover } from "@/server/domain/facility-archive";
 import { explainAccess } from "@/app/(app)/requests/new/catalogue";
@@ -355,6 +355,27 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     await uploadDocument(rm, { applicationId: id, category: "REMITA_MANDATE", filename: "remita.pdf", data: makePdf("remita") });
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     expect((await app(id)).stage).toBe("CO3_PACK_REVIEW");
+  });
+
+  it("the RM can remove a file uploaded in error at the pack stage, with a reason; the earlier version comes back", async () => {
+    const id = await vf();
+    await toOfferPreparation(id);
+    const rm = await ctxFor(RM);
+    const good = await uploadDocument(rm, { applicationId: id, category: "KYC", filename: "kyc.pdf", data: makePdf("kyc") });
+    const wrong = await uploadDocument(rm, { applicationId: id, category: "KYC", filename: "other-customer-kyc.pdf", data: makePdf("wrong customer") });
+    const cur = async () => (await db.query("SELECT id FROM documents WHERE application_id = $1 AND category = 'KYC' AND superseded_at IS NULL", [id])).rows.map((r) => r.id);
+    expect(await cur()).toEqual([wrong.id]);
+    // Nobody else can remove it, and the RM must say why.
+    await expect(removeDocument(await ctxFor("tl.lagos@altbank.ng"), wrong.id, "Wrong file uploaded")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(removeDocument(rm, wrong.id, "")).rejects.toMatchObject({ code: "VALIDATION" });
+    await removeDocument(rm, wrong.id, "Another customer's KYC uploaded by mistake");
+    expect(await cur()).toEqual([good.id]);
+    const a = (await audits("DOCUMENT_REMOVED")).at(-1);
+    expect(a.reason).toMatch(/by mistake/);
+    expect(a.details.restoredVersion).toBe(good.version);
+    // A file a reviewer has already marked cannot be removed this way.
+    await db.query("UPDATE documents SET review_status = 'ACCEPTED' WHERE id = $1", [good.id]);
+    await expect(removeDocument(rm, good.id, "Changed my mind about it")).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("disbursement waits for the invoice confirmation", async () => {

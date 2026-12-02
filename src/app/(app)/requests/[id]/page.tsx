@@ -620,7 +620,11 @@ function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, 
                       <Link className="btn btn-sm" href={tabHref("documents", { doc: d.id })} aria-label={`Preview ${d.filename} version ${d.version_no}`}><Eye {...ic} />Preview</Link>
                       <a className="btn btn-sm" href={link(d.id, "download")} aria-label={`Download ${d.filename} version ${d.version_no}`}><Download {...ic} />Download</a>
                       {canReview && !d.superseded_at && !d.generated && <DocReview documentId={d.id} />}
-                      {(uploadStage === "DRAFT" || uploadStage === "INITIATOR_CORRECTION") && !d.superseded_at && !d.generated && <DeleteDocumentButton documentId={d.id} />}
+                      {!d.superseded_at && !d.generated && (uploadStage === "DRAFT" || uploadStage === "INITIATOR_CORRECTION" ? (
+                        <DeleteDocumentButton documentId={d.id} />
+                      ) : (
+                        myTask && d.uploaded_by === myTask.assignee_id && new Date(d.uploaded_at) >= new Date(myTask.assigned_at) && !d.review_status && <DeleteDocumentButton documentId={d.id} needsReason />
+                      ))}
                     </div>
                   ) : (
                     <span className="small muted">Unavailable</span>
