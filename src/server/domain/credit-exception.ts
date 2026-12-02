@@ -1,11 +1,13 @@
 /**
  * SeedFi "Proceed with Reason": a controlled exception for RM retail requests whose SeedFi credit check returned a
- * low score (Fail band). The RM may submit the request for review with a meaningful justification. The original
- * SeedFi result is never changed. The exception stays visible throughout, the Team Lead and the Unit Head must each
- * acknowledge it (with a recommendation and remarks) before their decision is saved, and it bypasses nothing:
- * approvals, documents, invoice confirmation and disbursement controls all still apply.
+ * Fair or a Fail result. The RM may submit the request for review with a meaningful justification. The original
+ * SeedFi result is never changed. The exception stays visible throughout, and the Team Lead and the Unit Head (or,
+ * where neither reviews, the Divisional Head) must each record whether they concur with the reason, with remarks,
+ * before their decision is saved. Concurrence is required to move the request forward: a reviewer who does not
+ * concur can only return or decline it. It bypasses nothing: approvals, documents, invoice confirmation and
+ * disbursement controls all still apply.
  *
- * Only a completed check with a Fail outcome qualifies. A SeedFi outage, timeout or invalid response is "unavailable"
+ * Only a completed check with a Fair or Fail outcome qualifies. A SeedFi outage, timeout or invalid response is "unavailable"
  * and can never be bypassed (the check must be run again).
  */
 import type { Db, Tx } from "../db";
@@ -21,7 +23,7 @@ import type { AppRow } from "./assignment";
 import type { TaskRow } from "./workflow";
 
 export type Recommendation = "PROCEED" | "RETURN" | "DECLINE";
-export const RECOMMENDATION_LABELS: Record<Recommendation, string> = { PROCEED: "Recommend proceeding", RETURN: "Return to the RM", DECLINE: "Decline" };
+export const RECOMMENDATION_LABELS: Record<Recommendation, string> = { PROCEED: "Concur: proceed with the review", RETURN: "Do not concur: return to the RM", DECLINE: "Do not concur: decline" };
 
 export interface FailedCheck {
   checkId: string;
@@ -60,7 +62,7 @@ export interface CreditExceptionRow {
 /** A justification must say something: at least 20 characters and 4 words, not filler or a repeated character. */
 export function meaningfulReason(text: string | null | undefined): string | null {
   const t = (text ?? "").trim().replace(/\s+/g, " ");
-  if (t.length < 20) return "Explain why the request should be considered despite the low score (at least 20 characters).";
+  if (t.length < 20) return "Explain why the request should be considered despite the SeedFi result (at least 20 characters).";
   const words = t.split(" ").filter((w) => /[a-z]{2,}/i.test(w));
   if (words.length < 4) return "Write the justification in full sentences (at least four words).";
   const letters = t.replace(/[^a-z]/gi, "").toLowerCase();
@@ -101,7 +103,7 @@ export async function proceedWithReason(ctx: Ctx, appId: string, reason: string,
     if (app.initiator_id !== actor.staffId) throw forbidden("Only the RM who originated the request can proceed with a reason.");
     if (!["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage)) throw gate("The justification is recorded before the request is submitted.");
     const failed = await currentFailures(tx);
-    if (!failed.length) throw gate("Proceed with Reason applies only when SeedFi has returned a low credit score.");
+    if (!failed.length) throw gate("Proceed with Reason applies only when SeedFi has returned a Fair or Fail result.");
     const text = reason.trim().replace(/\s+/g, " ");
     const open = await openCreditException(tx, appId);
     if (open) {
@@ -138,6 +140,31 @@ export async function requireExceptionAck(tx: Tx, app: AppRow, task: TaskRow) {
   if (e && ackSlot(e, task.stage)) throw gate("This request carries a credit score exception. Acknowledge it (with your recommendation and remarks) before recording your decision.");
 }
 
+/** Actions that move a request forward (as opposed to returning or declining it). */
+const FORWARD_ACTIONS = ["APPROVE", "PROCEED", "ENDORSE", "OKAY", "RECOMMEND"];
+
+/** The acknowledgement this stage's reviewer recorded, if any. */
+function ackAt(e: CreditExceptionRow, stage: string): Recommendation | null {
+  if (stage === "TEAM_LEAD_REVIEW") return e.tl_ack_at ? e.tl_recommendation : null;
+  if (stage === "UNIT_HEAD_REVIEW") return e.uh_ack_at ? e.uh_recommendation : null;
+  if (stage === "DIVISIONAL_HEAD_REVIEW") return e.dh_ack_at ? e.dh_recommendation : null;
+  return null;
+}
+
+/**
+ * Concurrence before the request moves forward: a reviewer who did not concur with the RM's reason can only return
+ * the request (Do not concur: return) or decline it (Do not concur: decline).
+ */
+export async function requireExceptionConcurrence(tx: Tx, app: AppRow, task: TaskRow, action: string) {
+  const e = await openCreditException(tx, app.id);
+  if (!e) return;
+  const rec = ackAt(e, task.stage);
+  if (!rec || rec === "PROCEED") return;
+  if (FORWARD_ACTIONS.includes(action)) {
+    throw gate(rec === "RETURN" ? "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be returned to the RM." : "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be declined.");
+  }
+}
+
 /** The assigned reviewer acknowledges the exception, with a recommendation and remarks. */
 export async function acknowledgeCreditException(ctx: Ctx, appId: string, ack: ExceptionAck) {
   const actor = ctx.actor;
@@ -146,7 +173,7 @@ export async function acknowledgeCreditException(ctx: Ctx, appId: string, ack: E
   if (!ack?.acknowledged) fields.exceptionAcknowledged = "Acknowledge the credit score exception.";
   if (!ack || !["PROCEED", "RETURN", "DECLINE"].includes(ack.recommendation)) fields.exceptionRecommendation = "Choose your recommendation on the exception.";
   if ((ack?.remarks ?? "").trim().length < 10) fields.exceptionRemarks = "Record your remarks on the exception (at least 10 characters).";
-  if (Object.keys(fields).length) throw invalid("Complete the acknowledgement.", fields);
+  if (Object.keys(fields).length) throw invalid("Record whether you concur with the reason.", fields);
   return withTx(async (tx) => {
     const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
     const task = (await tx.query<TaskRow>("SELECT * FROM tasks WHERE application_id = $1 AND status = 'OPEN' FOR UPDATE", [appId])).rows[0];
@@ -169,15 +196,15 @@ export async function settleCreditException(tx: Tx, appId: string, stage: string
   await tx.query("UPDATE credit_exceptions SET status = $2, closed_at = $3 WHERE application_id = $1 AND status = 'PENDING_REVIEW'", [appId, status, now]);
 }
 
-/** A later Pass/Fair on every person makes the exception unnecessary (kept, marked superseded). */
+/** A later Pass on every person makes the exception unnecessary (kept, marked superseded). */
 export async function supersedeIfCleared(tx: Tx, ctx: Ctx, appId: string, stillFailing: number) {
   if (stillFailing > 0) return;
   const r = await tx.query<{ id: string }>("UPDATE credit_exceptions SET status = 'SUPERSEDED', closed_at = $2 WHERE application_id = $1 AND status = 'PENDING_REVIEW' RETURNING id", [appId, ctx.now]);
-  if (r.rowCount) await audit(tx, ctx, { action: "CREDIT_EXCEPTION_SUPERSEDED", applicationId: appId, details: { exceptionId: r.rows[0].id, reason: "A later SeedFi check returned Pass or Fair for every person." } });
+  if (r.rowCount) await audit(tx, ctx, { action: "CREDIT_EXCEPTION_SUPERSEDED", applicationId: appId, details: { exceptionId: r.rows[0].id, reason: "A later SeedFi check returned Pass for every person." } });
 }
 
 const HEADING: Record<"tl" | "uh" | "dh", string> = {
-  tl: "CREDIT SCORE EXCEPTION — SEEDFI LOW SCORE",
+  tl: "CREDIT SCORE EXCEPTION — SEEDFI FAIR OR LOW SCORE",
   uh: "CREDIT SCORE EXCEPTION — REQUIRES ATTENTION",
   dh: "CREDIT SCORE EXCEPTION — REQUIRES ATTENTION",
 };
@@ -189,7 +216,7 @@ export async function notifyExceptionReviewer(tx: Tx, ctx: Ctx, app: AppRow, tas
   const slot = ackSlot(e, stage);
   if (!slot) return;
   const who = (await tx.query<{ email: string; full_name: string }>("SELECT email, full_name FROM staff WHERE id = $1", [staffId])).rows[0];
-  const failed = e.failed_checks.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (${f.outcome === "FAIL" ? "low score" : f.outcome.toLowerCase()}), assessed ${formatLagos(f.checkedAt)}`);
+  const failed = e.failed_checks.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (${f.outcome === "FAIL" ? "Fail, low score" : f.outcome === "FAIR" ? "Fair" : f.outcome.toLowerCase()}), assessed ${formatLagos(f.checkedAt)}`);
   const lines = [
     HEADING[slot],
     "",
@@ -200,7 +227,7 @@ export async function notifyExceptionReviewer(tx: Tx, ctx: Ctx, app: AppRow, tas
     `RM's justification: ${e.rm_reason}`,
     ...(slot !== "tl" && e.tl_ack_at ? [`Team Lead acknowledgement: ${formatLagos(e.tl_ack_at)} · ${e.tl_recommendation ? RECOMMENDATION_LABELS[e.tl_recommendation] : ""} · ${e.tl_remarks ?? ""}`] : []),
     "",
-    "You must acknowledge the exception, choose a recommendation and record your remarks before completing your review. Proceeding does not constitute credit approval.",
+    "Before completing your review, record whether you concur with the RM's reason, with your remarks. Without your concurrence the request can only be returned or declined. Concurring does not constitute credit approval.",
     "",
     caseLink(app.id, taskId),
   ];
@@ -241,7 +268,7 @@ export function exceptionView(e: CreditExceptionRow) {
     rmReason: e.rm_reason,
     raisedBy: e.raised_by_name ?? null,
     raisedAt: new Date(e.raised_at).toISOString(),
-    failed: e.failed_checks.map((f) => ({ person: f.person, score: f.score, checkedAt: f.checkedAt })),
+    failed: e.failed_checks.map((f) => ({ person: f.person, score: f.score, checkedAt: f.checkedAt, outcome: f.outcome })),
     tl: { name: e.tl_name ?? null, at: iso(e.tl_ack_at), recommendation: e.tl_recommendation, remarks: e.tl_remarks },
     uh: { name: e.uh_name ?? null, at: iso(e.uh_ack_at), recommendation: e.uh_recommendation, remarks: e.uh_remarks },
     dh: { name: e.dh_name ?? null, at: iso(e.dh_ack_at), recommendation: e.dh_recommendation, remarks: e.dh_remarks },

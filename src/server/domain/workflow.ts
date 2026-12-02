@@ -15,7 +15,7 @@ import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs"
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
-import { requireExceptionAck, settleCreditException } from "./credit-exception";
+import { requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
 import { enterTeamLeadReview } from "./photo-review";
 import { activeHold, bookingBlockers } from "./cad";
 import { checkVerification, recordVerification } from "./verification";
@@ -603,7 +603,10 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         ctx.actor = { ...actor, activeRole: task.assignee_role };
         const subject = { kind: "APPLICATION" as const, id: app.id, ref: app.ref, lockVersion: app.lock_version, versionId: task.version_id, stage: task.stage, action: input.action, role: task.assignee_role, policy: app.approval_policy ?? null, workflow: app.workflow, taskId: task.id };
         const checklist = checkVerification(subject, input.verification);
-        if (app.workflow === "RETAIL") await requireExceptionAck(tx, app, task);
+        if (app.workflow === "RETAIL") {
+          await requireExceptionAck(tx, app, task);
+          await requireExceptionConcurrence(tx, app, task, input.action);
+        }
         // A CAD hold blocks moving the request forward at disbursement (returns and corrections stay available).
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
           const hold = await activeHold(tx, app.id);
@@ -1009,7 +1012,10 @@ export async function creditCorrection(tx: Tx, ctx: Ctx, app: AppRow, task: Task
  */
 export async function concurAsDivisionalHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, reason: string, details: Record<string, unknown>): Promise<string> {
   if (task.stage !== "DIVISIONAL_HEAD_REVIEW" || task.status !== "OPEN") throw conflict(`${app.ref} is no longer awaiting Divisional Head concurrence.`);
-  if (app.workflow === "RETAIL") await requireExceptionAck(tx, app, task);
+  if (app.workflow === "RETAIL") {
+    await requireExceptionAck(tx, app, task);
+    await requireExceptionConcurrence(tx, app, task, "APPROVE");
+  }
   const actor = ctx.actor!;
   ctx.actor = { ...actor, activeRole: task.assignee_role };
   try {

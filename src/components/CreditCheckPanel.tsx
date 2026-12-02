@@ -49,6 +49,7 @@ export function CreditCheckPanel({
   canRun,
   askBvn = false,
   subjectNoun = "the customer",
+  rule = "Pass or Fair lets the request continue online. A Fail result must continue offline with the bank. A Seed Score is valid for 30 days.",
 }: {
   persons: PanelPerson[];
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
@@ -56,6 +57,8 @@ export function CreditCheckPanel({
   canRun: boolean;
   askBvn?: boolean;
   subjectNoun?: string;
+  /** The submission rule shown under the heading (the retail route and Staff Request differ). */
+  rule?: string;
 }) {
   const done = persons.length > 0 && persons.every((p) => p.current);
   return (
@@ -67,7 +70,7 @@ export function CreditCheckPanel({
         <span className={`badge ${done ? "badge-green" : "badge-warn"}`}>{done ? "Done" : "Required before submission"}</span>
       </div>
       <p className="small muted" style={{ margin: 0 }}>
-        Pass or Fair lets the request continue online. A Fail result must continue offline with the bank. A Seed Score is valid for 30 days.
+        {rule}
       </p>
       {persons.length === 0 && <p className="small">Save the BVN in the request first.</p>}
       {persons.map((p) => (
@@ -79,7 +82,7 @@ export function CreditCheckPanel({
           {p.latest && <Result c={p.latest} />}
           {p.offline && (
             <p className="small err" role="status">
-              This customer must continue the application offline with the bank. Do not submit it online.
+              Not a Pass: use Proceed with Reason below to send this request for review (each reviewer must concur), or continue the application offline with the bank.
             </p>
           )}
           {canRun && !p.current && !p.offline && (

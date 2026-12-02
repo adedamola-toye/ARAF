@@ -8,13 +8,13 @@ export interface ExceptionView {
   rmReason: string;
   raisedBy: string | null;
   raisedAt: string;
-  failed: { person: string; score: number | null; checkedAt: string }[];
+  failed: { person: string; score: number | null; checkedAt: string; outcome?: string }[];
   tl: { name: string | null; at: string | null; recommendation: string | null; remarks: string | null };
   uh: { name: string | null; at: string | null; recommendation: string | null; remarks: string | null };
   dh: { name: string | null; at: string | null; recommendation: string | null; remarks: string | null };
 }
 
-const REC: Record<string, string> = { PROCEED: "Recommend proceeding", RETURN: "Return to the RM", DECLINE: "Decline" };
+const REC: Record<string, string> = { PROCEED: "Concurs: proceed with the review", RETURN: "Does not concur: return to the RM", DECLINE: "Does not concur: decline" };
 const STATUS: Record<string, string> = {
   PENDING_REVIEW: "Credit Score Exception — Pending Review",
   APPROVED: "Credit Score Exception — Approved through the workflow",
@@ -24,16 +24,16 @@ const STATUS: Record<string, string> = {
 };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
-/** RM: low-score result with Proceed with Reason (before submission). */
-export function ProceedWithReason({ applicationId, failed, existingReason, action }: { applicationId: string; failed: { person: string; score: number | null }[]; existingReason: string | null; action: (p: object, fd: FormData) => Promise<object> }) {
+/** RM: Fair or Fail result with Proceed with Reason (before submission). */
+export function ProceedWithReason({ applicationId, failed, existingReason, action }: { applicationId: string; failed: { person: string; score: number | null; outcome?: string }[]; existingReason: string | null; action: (p: object, fd: FormData) => Promise<object> }) {
   const [open, setOpen] = useState(!!existingReason);
   return (
     <section className="card credit-exception" aria-labelledby="ce-h">
       <h2 id="ce-h">
-        <ShieldAlert className="icon" aria-hidden="true" /> Credit Assessment Unsuccessful
+        <ShieldAlert className="icon" aria-hidden="true" /> SeedFi result needs a reason
       </h2>
       <p style={{ marginTop: 0 }}>
-        SeedFi returned a low credit score result{failed.length ? ` (${failed.map((f) => `${f.person}: ${f.score ?? "score not returned"}`).join("; ")})` : ""}. You may submit this application for further review by providing a justification. <strong>Proceeding does not constitute credit approval.</strong>
+        SeedFi did not return a Pass{failed.length ? ` (${failed.map((f) => `${f.person}: ${f.outcome === "FAIR" ? "Fair" : "Fail"}, Seed Score ${f.score ?? "not returned"}`).join("; ")})` : ""}. To continue online, give your reason. The request then goes for review, and <strong>each reviewer must concur with your reason</strong> before it can move forward; a reviewer who does not concur can only return or decline it. Otherwise, continue the application offline with the bank. <strong>Concurrence is not credit approval.</strong>
       </p>
       {existingReason && (
         <p className="small">
@@ -48,9 +48,9 @@ export function ProceedWithReason({ applicationId, failed, existingReason, actio
         <ActionForm action={action as never}>
           <input type="hidden" name="applicationId" value={applicationId} />
           <div className="field">
-            <label htmlFor="ce-reason">Reason for Proceeding Despite Low Credit Score</label>
+            <label htmlFor="ce-reason">Reason for proceeding despite the SeedFi result</label>
             <textarea id="ce-reason" name="exceptionReason" rows={4} required minLength={20} defaultValue={existingReason ?? ""} placeholder="Explain the customer's circumstances and why the request merits review (e.g. verified recent income, settled obligations)." />
-            <span className="hint">Recorded against the SeedFi result, which is kept unchanged. The Team Lead and Unit Head will see it.</span>
+            <span className="hint">Recorded against the SeedFi result, which is kept unchanged. The Team Lead and Unit Head will each decide whether they concur.</span>
           </div>
           <div>
             <SubmitButton>{existingReason ? "Update justification" : "Save justification and continue"}</SubmitButton>
@@ -74,7 +74,7 @@ export function ExceptionBanner({ e, heading }: { e: ExceptionView; heading: str
       <dl className="ce-grid">
         <div>
           <dt>Original SeedFi result</dt>
-          <dd>{e.failed.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (low score), ${when(f.checkedAt)}`).join("; ")}</dd>
+          <dd>{e.failed.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (${f.outcome === "FAIR" ? "Fair" : "Fail, low score"}), ${when(f.checkedAt)}`).join("; ")}</dd>
         </div>
         <div>
           <dt>RM&apos;s justification</dt>
@@ -85,7 +85,7 @@ export function ExceptionBanner({ e, heading }: { e: ExceptionView; heading: str
         {(["tl", "uh", "dh"] as const).map((k) =>
           e[k].at ? (
             <div key={k}>
-              <dt>{k === "tl" ? "Team Lead" : k === "uh" ? "Unit Head" : "Divisional Head"} acknowledgement</dt>
+              <dt>{k === "tl" ? "Team Lead" : k === "uh" ? "Unit Head" : "Divisional Head"} concurrence</dt>
               <dd>
                 {e[k].name}, {when(e[k].at)} · {REC[e[k].recommendation ?? ""] ?? ""} · “{e[k].remarks}”
               </dd>
@@ -97,36 +97,36 @@ export function ExceptionBanner({ e, heading }: { e: ExceptionView; heading: str
   );
 }
 
-/** The assigned reviewer's acknowledgement (required before their decision is accepted). */
+/** The assigned reviewer's concurrence decision (required before their decision is accepted). */
 export function ExceptionAckForm({ applicationId, action }: { applicationId: string; action: (p: object, fd: FormData) => Promise<object> }) {
   return (
     <ActionForm action={action as never} className="stack ce-ack">
       <input type="hidden" name="applicationId" value={applicationId} />
       <label className="check">
         <input type="checkbox" name="exceptionAcknowledged" required />
-        <span>I acknowledge that SeedFi returned a low credit score and that this request proceeds as an exception.</span>
+        <span>I have read the SeedFi result and the RM&apos;s reason, and I understand this request can move forward only if I concur.</span>
       </label>
       <div className="grid-2">
         <div className="field">
-          <label htmlFor="ce-rec">Your recommendation on the exception</label>
+          <label htmlFor="ce-rec">Do you concur with the RM&apos;s reason?</label>
           <select id="ce-rec" name="exceptionRecommendation" required defaultValue="">
             <option value="" disabled>
               Choose…
             </option>
-            <option value="PROCEED">Recommend proceeding</option>
-            <option value="RETURN">Return to the RM</option>
-            <option value="DECLINE">Decline</option>
+            <option value="PROCEED">I concur: proceed with the review</option>
+            <option value="RETURN">I do not concur: return to the RM</option>
+            <option value="DECLINE">I do not concur: decline</option>
           </select>
         </div>
         <div className="field">
-          <label htmlFor="ce-rem">Remarks on the exception</label>
+          <label htmlFor="ce-rem">Your remarks</label>
           <textarea id="ce-rem" name="exceptionRemarks" rows={2} required minLength={10} />
         </div>
       </div>
       <div>
-        <SubmitButton>Acknowledge exception</SubmitButton>
+        <SubmitButton>Record my concurrence decision</SubmitButton>
       </div>
-      <p className="small muted" style={{ margin: 0 }}>Then record your decision below (approve, return or decline) as usual.</p>
+      <p className="small muted" style={{ margin: 0 }}>Then record your decision below. If you do not concur, the request can only be returned or declined.</p>
     </ActionForm>
   );
 }

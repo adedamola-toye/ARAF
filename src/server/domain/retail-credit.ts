@@ -1,8 +1,10 @@
 /**
  * SeedFi credit check on the Relationship Manager retail route. The initiator runs it before submission on the
  * applicant (individual or enterprise proprietor) or, for a limited company, on each director, using the BVN
- * already captured in the draft. Pass or Fair lets the request be submitted online. A Fail must continue offline
- * with the bank and cannot be submitted online. An unavailable result can never be bypassed.
+ * already captured in the draft. A Pass lets the request be submitted online. A Fair or a Fail can be submitted only
+ * through "Proceed with Reason" (credit-exception.ts): the RM records a justification, the original result is kept,
+ * and each reviewer must concur before the request moves forward; otherwise the customer continues offline with the
+ * bank. An unavailable result can never be bypassed.
  * A check counts only for the BVN currently on the draft and for 30 days.
  */
 import type { Db } from "../db";
@@ -12,7 +14,7 @@ import { audit, auditOutsideTx } from "../audit";
 import { decryptField } from "../crypto";
 import { DomainError, forbidden, gate, invalid, notFound } from "../errors";
 import { assertCanEdit, lockApp } from "./workflow";
-import { type FailedCheck } from "./credit-exception";
+import { openCreditException, type FailedCheck } from "./credit-exception";
 import { loadRetailState } from "./retail";
 import { bvnHash, callSeedfi, isCurrentPass, SCORE_VALID_DAYS, todayIn, validatePerson, type CreditCheckRow, type PersonInput } from "../credit/seedfi";
 
@@ -23,7 +25,7 @@ export interface CreditPerson {
   bvnLast4: string | null;
   latest: CreditCheckRow | undefined;
   current: boolean;
-  /** Fail: the customer must continue offline, not submit this request online. */
+  /** Fair or Fail: online only through Proceed with Reason (with reviewer concurrence); otherwise offline. */
   offline: boolean;
 }
 
@@ -54,8 +56,14 @@ export async function retailCreditStatus(q: Db, appId: string, now: Date): Promi
     const h = p.bvnEnc ? bvnHash(decryptField(p.bvnEnc)) : null;
     const l = latest.get(p.key);
     const latestForBvn = l && l.bvn_hash === h ? l : undefined;
-    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now), offline: isCurrentFail(latestForBvn, h, now) };
+    return { key: p.key, label: p.label, bvnHash: h, bvnLast4: p.bvnLast4, latest: latestForBvn, current: isCurrentPass(latestForBvn, h, now) && latestForBvn?.outcome === "PASS", offline: isCurrentNonPass(latestForBvn, h, now) };
   });
+}
+
+/** A completed Fair or Fail check for the BVN now on the draft, within the validity period: needs Proceed with Reason. */
+export function isCurrentNonPass(c: CreditCheckRow | undefined, bvnHashNow: string | null, now: Date) {
+  if (!c || c.status !== "COMPLETED" || !bvnHashNow || c.bvn_hash !== bvnHashNow || (c.outcome !== "FAIL" && c.outcome !== "FAIR")) return false;
+  return now.getTime() - new Date(c.created_at).getTime() <= SCORE_VALID_DAYS * 86400_000;
 }
 
 /** A completed low-score (Fail) check, for the BVN now on the draft, within the validity period. */
@@ -64,21 +72,27 @@ export function isCurrentFail(c: CreditCheckRow | undefined, bvnHashNow: string 
   return now.getTime() - new Date(c.created_at).getTime() <= SCORE_VALID_DAYS * 86400_000;
 }
 
-/** People whose current SeedFi result is a low score (Fail). */
+/** People whose current SeedFi result is Fair or Fail (qualifies for Proceed with Reason). */
 export async function currentLowScores(q: Db, appId: string, now: Date): Promise<FailedCheck[]> {
   return (await retailCreditStatus(q, appId, now))
-    .filter((p) => isCurrentFail(p.latest, p.bvnHash, now))
-    .map((p) => ({ checkId: p.latest!.id, person: p.label, score: p.latest!.score === null ? null : Number(p.latest!.score), outcome: "FAIL", checkedAt: new Date(p.latest!.created_at).toISOString() }));
+    .filter((p) => isCurrentNonPass(p.latest, p.bvnHash, now))
+    .map((p) => ({ checkId: p.latest!.id, person: p.label, score: p.latest!.score === null ? null : Number(p.latest!.score), outcome: p.latest!.outcome as string, checkedAt: new Date(p.latest!.created_at).toISOString() }));
 }
 
-/** Blockers for submission. A current Pass or Fair continues online; a Fail is directed offline. */
+/**
+ * Blockers for submission. A current Pass continues online. A Fair or Fail needs a recorded Proceed with Reason
+ * justification (then the reviewers must concur); without one the customer continues offline with the bank.
+ */
 export async function retailCreditBlockers(q: Db, appId: string, now: Date): Promise<string[]> {
   const st = await retailCreditStatus(q, appId, now);
+  const justified = !!(await openCreditException(q, appId));
   const out: string[] = [];
   for (const p of st) {
     if (!p.bvnHash) continue;
     if (p.offline) {
-      out.push(`SeedFi returned a Fail result for ${p.label}. This application must continue offline with the bank; it cannot be submitted online.`);
+      if (justified) continue;
+      const band = p.latest?.outcome === "FAIR" ? "Fair" : "Fail";
+      out.push(`SeedFi returned a ${band} result for ${p.label}. Use Proceed with Reason to send the request for review (each reviewer must concur), or continue offline with the bank.`);
       continue;
     }
     if (p.current) continue;
@@ -125,16 +139,16 @@ export async function runRetailCreditCheck(ctx: Ctx, appId: string, personKey: s
       stage: app.stage,
       details: { person: label, bvnLast4: bvn.slice(-4), outcome: r.outcome, score: r.score, overallScore: r.overallScore, error: r.error },
     });
-    if (r.outcome === "FAIL") {
-      // Low score: the request stays open. The RM may Proceed with Reason; the original result is kept as returned.
-      await audit(tx, ctx, { action: "CREDIT_CHECK_LOW_SCORE", actorRole: app.initiator_role, applicationId: app.id, reason: `Seed Score ${r.score} for ${label} is in the low-score band.`, details: { person: label, score: r.score } });
+    if (r.outcome === "FAIL" || r.outcome === "FAIR") {
+      // Fair or Fail: the request stays open. The RM may Proceed with Reason; the original result is kept as returned.
+      await audit(tx, ctx, { action: "CREDIT_CHECK_LOW_SCORE", actorRole: app.initiator_role, applicationId: app.id, reason: `Seed Score ${r.score} for ${label} is in the ${r.outcome === "FAIR" ? "Fair" : "low-score"} band.`, details: { person: label, score: r.score } });
     }
     const message =
       r.status === "UNAVAILABLE"
         ? `Integration unavailable — not assessed. ${r.error}`
-        : r.outcome === "FAIL"
-          ? `Credit assessment unsuccessful: SeedFi returned a low credit score (${r.score}) for ${label}. This application must continue offline with the bank.`
-          : `Seed Score ${r.score} for ${label}: ${r.outcome === "PASS" ? "Pass" : "Fair"}. You can submit your request.`;
+        : r.outcome === "FAIL" || r.outcome === "FAIR"
+          ? `SeedFi returned ${r.outcome === "FAIR" ? "a Fair result" : "a low credit score"} (${r.score}) for ${label}. Use Proceed with Reason to send the request for review, or continue offline with the bank.`
+          : `Seed Score ${r.score} for ${label}: Pass. You can submit your request.`;
     return { outcome: r.outcome ?? "UNAVAILABLE", message };
   });
 }
