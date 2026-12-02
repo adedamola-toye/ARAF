@@ -53,6 +53,7 @@ import { activeCalculator, calculatorUsableForApproval, findCalculator } from ".
 import { currentCleanDocuments } from "./documents";
 import { isInitiatorRole, isLegacyInitiatorRole, type InitiatorRole } from "./roles";
 import { routeForAmount } from "./routing";
+import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { creditBandForApp, pinWorkflow } from "./approval-workflows";
 import { pricingSettingsAt } from "./pricing";
 import { pinRouting, resolveRouting } from "./rm-routing";
@@ -443,6 +444,7 @@ async function finaliseVersionForSubmission(tx: Tx, ctx: Ctx, app: AppRow): Prom
     now: ctx.now,
     maxTenorMonths: Math.min(6, (await pricingSettingsAt(tx, ctx.now)).maxTenorMonths),
   });
+  if (overPlatformMax(version.data.requestedAmountKobo)) errors.requestedAmountKobo = PLATFORM_MAX_MESSAGE;
   if (version.data.requestedAmountKobo !== null && !errors.requestedAmountKobo) {
     try {
       routeForAmount(version.data.requestedAmountKobo);
@@ -800,6 +802,8 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         await moveTo(tx, ctx, app, "DISBURSEMENT_CORRECTION", chosen, reason ?? undefined);
         return "Sent back to Credit Officer 3 for correction.";
       }
+      // Evidence that the CRMS code was logged, as for retail (Dec 2026).
+      if (!(await currentCleanDocuments(tx, app.id)).some((d) => d.category === "CRMS_EVIDENCE")) throw gate("Upload the evidence that the CRMS code was logged before selecting Okay.");
       if (!input.crmsLogged) throw gate('Toggle "Logged CRMS" before selecting Okay.');
       const blockers = await disbursementBlockers(tx, app);
       if (blockers.length) throw gate(`Not ready for disbursement. ${blockers.join(" ")}`);
@@ -1217,6 +1221,7 @@ export function validateBooking(b: BookingInput | undefined, approvedKobo: numbe
   const errors: Record<string, string> = {};
   if (!b) throw invalid("Enter the disbursement details.");
   if (!Number.isSafeInteger(b.amountKobo) || b.amountKobo <= 0) errors.amount = "Enter the disbursed amount.";
+  else if (overPlatformMax(b.amountKobo)) errors.amount = PLATFORM_MAX_MESSAGE;
   else if (b.amountKobo > approvedKobo) errors.amount = `Disbursed amount cannot exceed the approved amount (${formatKobo(approvedKobo)}).`;
   if (!isValidDateString(b.disbursedOn)) errors.disbursedOn = "Enter the disbursement date.";
   const ref = (b.transactionRef ?? "").trim();

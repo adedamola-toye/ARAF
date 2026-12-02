@@ -1,7 +1,6 @@
 import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, Radar, BookOpen } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
-import { staffFinancingAccess } from "@/server/staff/permission";
 import { themePreference } from "../_lib/theme";
 import { BankMark, Footer, Wordmark } from "@/components/Brand";
 import { AppearanceOptions } from "@/components/Appearance";
@@ -61,10 +60,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const canReport = roles.includes("SUPER_ADMIN") || roles.includes("REPORTING_ADMIN");
   const exceptions = isAdmin ? Number((await db.query("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id IS NULL")).rows[0].n) : 0;
   // Staff Financing appears only for profiles the backend policy authorises (e.g. never for Smile Associates).
-  const staffAccess = await staffFinancingAccess(db, session.staffId);
-  const staffOk = staffAccess.allowed;
-  // Retired: only records and payments already in motion remain (see staff/permission.ts).
-  const staffRetired = !staffAccess.allowed && staffAccess.reason === "RETIRED";
+  // Staff Salary Advance is removed for everyone: no menu, queue or count (records stay in the database).
+  const staffOk = false;
+  const staffRetired = false;
   const staffViews = staffOk || staffRetired ? viewsFor(new Set(roles)) : [];
   const staffQueueCount = staffViews.length ? await staffActionCount(db, session.staffId, new Set(roles)) : 0;
   const myOfferCount = staffOk ? Number((await db.query("SELECT count(*) AS n FROM staff_requests WHERE applicant_id = $1 AND status = 'AWAITING_SIGNED_OFFER' AND signed_offer_received_at IS NULL", [session.staffId])).rows[0].n) : 0;

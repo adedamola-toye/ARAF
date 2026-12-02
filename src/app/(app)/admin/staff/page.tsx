@@ -24,7 +24,8 @@ export default async function StaffList({ searchParams }: { searchParams: Promis
       [q, show],
     )
   ).rows;
-  const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })).sort((a, b) => a.label.localeCompare(b.label));
+  // Staff Salary Advance roles are no longer granted (the product is removed).
+  const roleOptions = ROLES.filter((r) => r !== "STAFF_APPLICANT" && r !== "SALARY_REGISTER_ADMIN").map((r) => ({ value: r, label: ROLE_LABELS[r] })).sort((a, b) => a.label.localeCompare(b.label));
   return (
     <>
       <div className="page-head">

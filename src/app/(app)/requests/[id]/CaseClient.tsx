@@ -199,7 +199,7 @@ export function CrmsOkay({ hidden, doneHref }: { hidden: Hidden; doneHref: strin
         <input type="checkbox" name="crmsLogged" checked={on} onChange={(e) => setOn(e.target.checked)} />
         Logged CRMS
       </label>
-      <span className="small muted">Staff attestation. No CRMS integration is connected.</span>
+      <span className="small muted">Staff attestation, plus evidence that the CRMS code was logged: upload it as “CRMS evidence” under Documents. No CRMS integration is connected.</span>
       {!on && (
         <p className="blocked" style={{ margin: 0 }}>
           <AlertTriangle className="icon" aria-hidden="true" />

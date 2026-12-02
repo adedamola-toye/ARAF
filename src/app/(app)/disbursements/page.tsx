@@ -4,6 +4,8 @@ import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { cadOverview, type CadRow } from "@/server/domain/cad";
 import { BULK_PACKAGE_LIMIT } from "@/server/domain/document-centre";
+import { cutoffLabel, cutoffTime, processingDay } from "@/server/domain/cutoff";
+import { CutoffForm } from "./CutoffForm";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, fromLagos, lagosParts } from "@/server/time";
 import { Money } from "@/components/Money";
@@ -65,7 +67,7 @@ function DocsLink({ id, label }: { id: string; label: string }) {
   );
 }
 
-function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
+function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: string }) {
   if (!rows.length) return <p className="muted">Nothing here.</p>;
   return (
     <BulkDownload ids={rows.map((r) => r.application_id)}>
@@ -82,6 +84,11 @@ function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
                 {r.hold_reason ? ` · held: ${r.hold_reason}` : ""}
               </span>
             </span>
+            {cutoff && r.assigned_at && processingDay(new Date(r.assigned_at), cutoff).afterCutoff && (
+              <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff`}>
+                Next business day ({processingDay(new Date(r.assigned_at), cutoff).date})
+              </span>
+            )}
             {r.mine && <span className="badge badge-blue">Yours</span>}
             <Money size="table" as="span" kobo={r.amount_kobo} />
             <ArrowRight className="icon" aria-hidden="true" />
@@ -96,7 +103,8 @@ function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
 
 /** CAD workspace. Every figure comes from records; success only from a recorded core-banking reference. */
 export default async function Disbursements({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { session } = await requireRole(["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "SUPER_ADMIN"]);
+  const { session, roles } = await requireRole(["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "SUPER_ADMIN"]);
+  const cutoff = await cutoffTime(db);
   const sp = await searchParams;
   const tab: Tab = (TABS.find(([k]) => k === sp.tab)?.[0] ?? "ready") as Tab;
   const now = new Date();
@@ -112,7 +120,8 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
   };
   return (
     <>
-      <PageHeader eyebrow="CAD" title="Disbursements" intro="ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded." />
+      <PageHeader eyebrow="CAD" title="Disbursements" intro={`ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded. Cutoff: ${cutoffLabel(cutoff)} Lagos time; a facility ready after the cutoff, or at a weekend, is for the next business day.`} />
+      {roles.includes("SUPER_ADMIN") && <CutoffForm current={cutoff} />}
       <section className="grid-3" style={{ marginBottom: "var(--space-6)" }} aria-label="Disbursement figures">
         <Money size="hero" label="Ready for disbursement" kobo={o.ready.kobo} hint={`${o.ready.rows.length} facilit${o.ready.rows.length === 1 ? "y" : "ies"} checked by DO1, awaiting booking`} />
         <Money size="lg" label="Awaiting verification (DO1)" kobo={o.checking.kobo} hint={`${o.checking.rows.length} facilit${o.checking.rows.length === 1 ? "y" : "ies"}`} />
@@ -131,8 +140,8 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
           </Link>
         ))}
       </nav>
-      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} />}
-      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} />}
+      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} cutoff={cutoff} />}
+      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} cutoff={cutoff} />}
       {tab === "processing" && <Rows rows={o.processing.rows} now={now.getTime()} />}
       {tab === "held" && <Rows rows={o.held.rows} now={now.getTime()} />}
       {tab === "failed" &&

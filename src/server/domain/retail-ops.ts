@@ -9,6 +9,7 @@
  *    net of reversals equal the booked principal, and the Disbursement team reconciles it;
  *  - completing the application's operational steps never closes an outstanding facility.
  */
+import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
 import type { Db, Tx } from "../db";
 import { withTx } from "../db";
@@ -112,6 +113,7 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
   const out = computeAffordability(rules, inputs);
   if (out.result === "BLOCKED" || out.totalPayableKobo === null) throw gate("The approved terms cannot be scheduled: the rate convention is not configured.");
   const principal = Number(inputs.principalKobo);
+  if (overPlatformMax(principal)) throw gate(PLATFORM_MAX_MESSAGE);
   if (b.principalKobo !== principal) throw invalid("The booked principal must equal the approved principal.", { principalKobo: `Approved principal is ${formatKobo(principal)}.` });
   const ben = await beneficiaryRevalidation(tx, app, ctx.now);
   if (ben.length) throw gate(`Beneficiary revalidation required: ${ben.join(" ")}`);

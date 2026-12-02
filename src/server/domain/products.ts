@@ -16,6 +16,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { isRole, ROLE_LABELS, type Role } from "./roles";
 import { CREDIT_ROUTES } from "./routing";
+import { PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { formatKobo } from "../money";
 import type { ApplicantType } from "./application-data";
 
@@ -137,7 +138,7 @@ export const profileRulesSchema = z.object({
   eligibilityNote: z.string().max(300).nullable().default(null),
   /** Smallest amount the product finances (null: no minimum beyond ₦1). */
   minAmountKobo: kobo.nullable().default(null),
-  maxAmountKobo: kobo.nullable(),
+  maxAmountKobo: kobo.nullable().refine((v) => v === null || v <= PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE),
   maxTenorMonths: z.number().int().min(1).max(360).nullable(),
   /** Minimum repayment period. Null = no minimum. */
   minTenorMonths: z.number().int().min(1).max(360).nullable().default(null),

@@ -24,7 +24,7 @@ export default async function IcAdmin() {
       <PageHeader
         eyebrow="Administration"
         title="Invoice confirmation"
-        intro="After final approval ARAF sends the current supplier or vehicle invoice to the first available officer below. Staff Salary Advance does not use invoice confirmation."
+        intro="After final approval ARAF sends the current supplier or vehicle invoice to the first available officer below."
       />
       <section className="card" aria-labelledby="ic-o">
         <h2 id="ic-o">Officers</h2>
