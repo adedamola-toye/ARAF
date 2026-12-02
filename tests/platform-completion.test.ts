@@ -350,7 +350,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     const { DEFAULT_CHECKLISTS } = await import("@/server/domain/closing-checklist");
     await saveChecklist(admin, "VENDOR_FINANCING:BUSINESS_OWNER", DEFAULT_CHECKLISTS["VENDOR_FINANCING:BUSINESS_OWNER"].map((i) => (i.code === "REMITA_MANDATE" ? { ...i, required: true } : i)), "Remita mandates are now mandatory for vendor financing.");
     void STANDARD_CHECKLIST;
-    for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Remita/);
     await uploadDocument(rm, { applicationId: id, category: "REMITA_MANDATE", filename: "remita.pdf", data: makePdf("remita") });
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
@@ -363,7 +363,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     await toOfferPreparation(id);
     const rm = await ctxFor(RM);
     await uploadDocument(rm, { applicationId: id, category: "SUPPLIER_INVOICE", filename: "inv.pdf", data: makePdf("inv") });
-    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     const co3 = await openTaskOf(id);
     await uploadDocument(await ctxFor(co3.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });

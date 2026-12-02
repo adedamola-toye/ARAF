@@ -10,7 +10,8 @@ import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { DomainError } from "@/server/errors";
 import { getCase } from "@/server/domain/views";
-import { signDocumentLink, CATEGORY_LABEL, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, PACK, type DocumentRow } from "@/server/domain/documents";
+import { signDocumentLink, CATEGORY_LABEL, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, type DocumentRow } from "@/server/domain/documents";
+import { checklistStatus } from "@/server/domain/closing-checklist";
 import { STAGE_LABELS, stageLabel, ACTION_LABELS, allowedActions, type Stage, type TaskAction } from "@/server/domain/stages";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { APPLICANT_TYPE_LABELS, assetCostKobo, type DraftData } from "@/server/domain/application-data";
@@ -1033,7 +1034,12 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const generated = c.documents.filter((d) => d.category === "GENERATED_OFFER");
       const pdfs = c.documents.filter((d) => d.category === "GENERATED_OFFER_PDF");
       const signed = c.documents.filter((d) => d.category === "SIGNED_OFFER");
-      const missing = ["GENERATED_OFFER", ...PACK].filter((p) => !has(p));
+      // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
+      // owner needs the Kafala bond; WakeelBoost does not).
+      const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
+      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER");
+      const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
+      const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(
         <div key="terms" className="summary-box small">
           <p className="eyebrow">Approved terms</p>
@@ -1062,11 +1068,11 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       body.push(
         <ul key="cl" className="checklist">
           <Check ok={has("GENERATED_OFFER")}>Offer letter generated from the bank template</Check>
-          {PACK.map((p) => <Check key={p} ok={has(p)}>{CATEGORY_LABEL[p]}</Check>)}
+          {packItems.map((p) => <Check key={p.code} ok={p.onFile}>{p.label}{p.required ? "" : " (optional)"}</Check>)}
         </ul>,
       );
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...PACK, "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
-      if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.map((m) => CATEGORY_LABEL[m]).join(", ")}.</Blocked>);
+      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...packItems.map((i) => i.code).filter((x) => uploadable.includes(x)), "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);
       body.push(<TaskButton key="s" hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={missing.length > 0} doneHref={doneHref} />);
       break;
     }
