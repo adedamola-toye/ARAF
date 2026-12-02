@@ -26,7 +26,7 @@ import {
 import { formatKobo, parsePercentE4 } from "../money";
 import { addDaysToDateString } from "../time";
 
-export const ENGINE_VERSION = "retail-affordability@2";
+export const ENGINE_VERSION = "retail-affordability@3";
 
 type Rat = { n: bigint; d: bigint };
 const rat = (n: bigint | number, d: bigint | number = 1n): Rat => ({ n: BigInt(n), d: BigInt(d) });
@@ -118,6 +118,10 @@ export interface AffordabilityInput {
   equityContributionKobo: number | null;
   charges: { label: string; amountKobo: number }[];
   firstDueDate: string | null;
+  /** Security deposit paid by the customer: deducted from the principal before pricing (engine @3). */
+  securityDepositKobo?: number | null;
+  /** Other verified monthly income added to the income used for DSR (engine @3). */
+  otherIncomeKobo?: number | null;
 }
 
 export interface RuleCheck {
@@ -157,6 +161,17 @@ export interface AffordabilityOutput {
   rateLabel: string | null;
   formula: string[];
   chargesKobo: number;
+  /** Amount priced: principal less any security deposit (engine @3). */
+  netFinancedKobo?: number | null;
+  /** What the officer should do next, as in the bank's DSR calculator (engine @3). */
+  guidance?: string;
+}
+
+/** (1 + r)^n for a rational r and a whole number n, exactly. */
+function powRat(r: Rat, n: number): Rat {
+  let out = rat(1);
+  for (let k = 0; k < n; k++) out = mul(out, r);
+  return out;
 }
 
 function addMonths(date: string, n: number): string {
@@ -204,21 +219,41 @@ export function computeAffordability(rules: AssessmentRules, i: AffordabilityInp
   const rateE4 = rules.ratePercent ? parsePercentE4(rules.ratePercent) : null;
   if (!rules.structure) blocked.push("No financing structure is selected or configured.");
   const termsConfigured = rateE4 !== null && rules.rateConvention !== null;
-  if (termsConfigured && principal && tenor && tenor > 0) {
-    const factor = rules.rateConvention === "FLAT_PER_ANNUM" ? rat(tenor, 12) : rules.rateConvention === "FLAT_PER_MONTH" ? rat(tenor) : rat(1);
-    profit = mul(mul(rat(principal), rat(rateE4!, 1_000_000)), factor);
-    const total = add(rat(principal), profit);
-    monthly = div(total, rat(tenor));
+  // Security deposit: the customer's deposit is deducted before pricing (as in the bank's DSR calculator).
+  const deposit = i.securityDepositKobo && i.securityDepositKobo > 0 ? i.securityDepositKobo : 0;
+  if (deposit && principal !== null) checks.push({ rule: "Security deposit below the principal", pass: deposit < principal, detail: `${formatKobo(deposit)} of ${formatKobo(principal)}` });
+  const financed = principal !== null ? principal - deposit : null;
+  if (termsConfigured && financed && financed > 0 && tenor && tenor > 0) {
+    let total: Rat;
+    if (rules.rateConvention === "REDUCING_BALANCE") {
+      // Equal monthly instalment (PMT): P × r ÷ (1 − (1 + r)^−n), with r = annual rate ÷ 12.
+      const r = rat(rateE4!, 12_000_000);
+      if (r.n === 0n) monthly = div(rat(financed), rat(tenor));
+      else {
+        const g = powRat(add(rat(1), r), tenor);
+        monthly = div(mul(mul(rat(financed), r), g), add(g, rat(-1)));
+      }
+      total = mul(monthly, rat(tenor));
+      profit = add(total, rat(-financed));
+    } else {
+      const factor = rules.rateConvention === "FLAT_PER_ANNUM" ? rat(tenor, 12) : rules.rateConvention === "FLAT_PER_MONTH" ? rat(tenor) : rat(1);
+      profit = mul(mul(rat(financed), rat(rateE4!, 1_000_000)), factor);
+      total = add(rat(financed), profit);
+      monthly = div(total, rat(tenor));
+    }
     source = "CALCULATED_FROM_TERMS";
     totalPayableKobo = Number(roundHalfUp(total));
     const base = Math.floor(totalPayableKobo / tenor);
     for (let k = 1; k <= tenor; k++) {
       schedule.push({ seq: k, dueDate: i.firstDueDate ? addMonths(i.firstDueDate, k - 1) : null, amountKobo: k === tenor ? totalPayableKobo - base * (tenor - 1) : base });
     }
+    if (deposit) formula.push(`Net facility amount = principal ${formatKobo(principal!)} − security deposit ${formatKobo(deposit)} = ${formatKobo(financed)}`);
     formula.push(
-      `Profit = principal ${formatKobo(principal)} × ${rules.ratePercent}% × ${rules.rateConvention === "FLAT_PER_ANNUM" ? `${tenor}/12` : rules.rateConvention === "FLAT_PER_MONTH" ? `${tenor} months` : "1 (whole tenor)"} = ${koboStr(profit)}`,
-      `Total payable = principal + profit = ${formatKobo(totalPayableKobo)}`,
-      `Proposed monthly obligation = total payable ÷ ${tenor} months = ${koboStr(monthly)} (unrounded value used for DSR)`,
+      rules.rateConvention === "REDUCING_BALANCE"
+        ? `Monthly repayment = PMT(${rules.ratePercent}% ÷ 12, ${tenor} months, ${formatKobo(financed)}) = ${koboStr(monthly)}; total markup = ${koboStr(profit)}`
+        : `Profit = ${deposit ? "net facility amount" : "principal"} ${formatKobo(financed)} × ${rules.ratePercent}% × ${rules.rateConvention === "FLAT_PER_ANNUM" ? `${tenor}/12` : rules.rateConvention === "FLAT_PER_MONTH" ? `${tenor} months` : "1 (whole tenor)"} = ${koboStr(profit)}`,
+      `Total payable = ${deposit ? "net facility amount" : "principal"} + profit = ${formatKobo(totalPayableKobo)}`,
+      `Proposed monthly obligation = ${rules.rateConvention === "REDUCING_BALANCE" ? "equal monthly instalment" : `total payable ÷ ${tenor} months`} = ${koboStr(monthly)} (unrounded value used for DSR)`,
     );
   } else {
     if (i.kind === "FINAL") {
@@ -261,6 +296,11 @@ export function computeAffordability(rules: AssessmentRules, i: AffordabilityInp
   } else {
     if (i.incomeBasisKobo === null || i.incomeBasisKobo <= 0) checks.push({ rule: "Income / business basis entered", pass: false, detail: `Enter the ${rules.denominator ? DSR_DENOMINATOR_LABELS[rules.denominator].toLowerCase() : "income basis"}.` });
     else basis = rat(i.incomeBasisKobo);
+  }
+  // Other verified monthly income adds to the income used for DSR.
+  if (basis && i.otherIncomeKobo && i.otherIncomeKobo > 0) {
+    formula.push(`Income used for DSR = ${koboStr(basis)} + other verified monthly income ${formatKobo(i.otherIncomeKobo)} = ${koboStr(add(basis, rat(i.otherIncomeKobo)))}`);
+    basis = add(basis, rat(i.otherIncomeKobo));
   }
   if (rules.denominator && maxE4 !== null && basis && basis.n > 0n) {
     const allowed = mul(basis, rat(maxE4, 1_000_000));
@@ -319,6 +359,15 @@ export function computeAffordability(rules: AssessmentRules, i: AffordabilityInp
     rateLabel: rules.ratePercent ? `${rules.ratePercent}%${rules.rateConvention ? ` · ${RATE_CONVENTION_LABELS[rules.rateConvention]}` : " · convention not configured"}` : null,
     formula,
     chargesKobo,
+    netFinancedKobo: financed,
+    guidance:
+      result === "PASS"
+        ? "Proceed to Submit for Review"
+        : dsr && !dsr.pass
+          ? "Action Required: Increase security deposit or extend tenor, then reassess DSR."
+          : result === "BLOCKED"
+            ? "The product rules are incomplete; ask the Super Admin to complete them in Product Settings."
+            : "Action Required: complete the items marked as not met, then reassess.",
   };
 }
 

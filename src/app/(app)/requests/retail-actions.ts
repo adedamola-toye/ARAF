@@ -72,6 +72,8 @@ function parseRetailPayload(raw: string) {
     statedMonthlySalaryKobo: m("statedMonthlySalaryKobo", "Monthly salary"),
     statedMonthlyTurnoverKobo: m("statedMonthlyTurnoverKobo", "Monthly turnover"),
     turnoverForCapKobo: m("turnoverForCapKobo", "Turnover for cap"),
+    securityDepositKobo: m("securityDepositKobo", "Security deposit"),
+    otherIncomeKobo: m("otherIncomeKobo", "Other verified monthly income"),
   };
   const existingObligations = p.obligations
     .filter((o) => o.lender || o.monthly)

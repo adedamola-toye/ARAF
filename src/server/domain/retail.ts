@@ -587,6 +587,8 @@ function preliminaryInput(applicantType: string, data: RetailData, docs: { categ
     equityContributionKobo: data.equityContributionKobo,
     charges: [],
     firstDueDate: null,
+    securityDepositKobo: data.securityDepositKobo,
+    otherIncomeKobo: data.otherIncomeKobo,
   };
 }
 
@@ -1118,6 +1120,8 @@ export async function recordFinalAssessment(ctx: Ctx, appId: string, f: FinalAss
       equityContributionKobo: data.equityContributionKobo,
       charges: f.charges,
       firstDueDate: null,
+      securityDepositKobo: data.securityDepositKobo ?? null,
+      otherIncomeKobo: data.otherIncomeKobo ?? null,
     };
     // Changes from the initiator's preliminary inputs need a reason; each is recorded (previous, revised, who, when).
     const pre = (await tx.query<{ inputs: AffordabilityInput }>("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'PRELIMINARY' ORDER BY created_at DESC LIMIT 1", [app.id])).rows[0]?.inputs;

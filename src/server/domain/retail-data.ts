@@ -77,6 +77,10 @@ export const retailDataSchema = z.object({
   incomeBasisNote: text(300).default(""),
   proposedMonthlyObligationKobo: koboN.default(null),
   turnoverForCapKobo: koboN.default(null),
+  /** DSR calculator (Dec 2026): customer's security deposit, deducted from the facility amount before pricing. */
+  securityDepositKobo: koboN.default(null),
+  /** DSR calculator: other verified monthly income added to the income used for DSR. */
+  otherIncomeKobo: koboN.default(null),
   // Vendor / beneficiary
   vendorId: z.string().uuid().nullable().default(null),
   vendorAccountId: z.string().uuid().nullable().default(null),
@@ -127,7 +131,7 @@ export function retailMaterialDigest(m: {
     amount: d.requestedAmountKobo,
     tenor: d.tenorMonths,
     asset: [d.assetDescription, d.assetCostKobo, d.equityContributionKobo],
-    capacity: [d.incomeBasisKobo, d.annualInflowKobo, d.proposedMonthlyObligationKobo, d.turnoverForCapKobo, d.existingObligations.map((o) => [o.lender, o.monthlyRepaymentKobo])],
+    capacity: [d.incomeBasisKobo, d.annualInflowKobo, d.proposedMonthlyObligationKobo, d.turnoverForCapKobo, d.securityDepositKobo, d.otherIncomeKobo, d.existingObligations.map((o) => [o.lender, o.monthlyRepaymentKobo])],
     vendor: d.vendorId,
     beneficiary: m.beneficiary,
     bvn: m.bvnPlain,
@@ -144,7 +148,7 @@ export function materialChanges(a: RetailData, b: RetailData): string[] {
   if (a.tenorMonths !== b.tenorMonths) out.push("tenor");
   if (a.vendorId !== b.vendorId) out.push("vendor");
   if (a.vendorAccountId !== b.vendorAccountId) out.push("beneficiary account");
-  if (a.incomeBasisKobo !== b.incomeBasisKobo || a.annualInflowKobo !== b.annualInflowKobo || a.proposedMonthlyObligationKobo !== b.proposedMonthlyObligationKobo || JSON.stringify(a.existingObligations) !== JSON.stringify(b.existingObligations)) out.push("repayment capacity");
+  if (a.incomeBasisKobo !== b.incomeBasisKobo || a.annualInflowKobo !== b.annualInflowKobo || a.proposedMonthlyObligationKobo !== b.proposedMonthlyObligationKobo || a.securityDepositKobo !== b.securityDepositKobo || a.otherIncomeKobo !== b.otherIncomeKobo || JSON.stringify(a.existingObligations) !== JSON.stringify(b.existingObligations)) out.push("repayment capacity");
   if (a.assetCostKobo !== b.assetCostKobo || a.assetDescription !== b.assetDescription) out.push("asset");
   return out;
 }
