@@ -43,8 +43,8 @@ describe("daily performance summary", () => {
     await disburse(await vf(), N(2_000_000), "2026-11-13");
     await disburse(await vf(), N(3_000_000), "2026-11-16");
     await disburse(await vf(), N(9_000_000), "2026-10-30"); // last month: not counted
-    const id = await proposeTarget(await ctxFor("superadmin@altbank.ng"), { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-11", value: N(22_000_000), reason: "November allocation" });
-    await decideTarget(await ctxFor("unit.head@altbank.ng"), id, "APPROVE", "");
+    const id = await proposeTarget(await ctxFor("superadmin@altbank.ng", MON_16_NOV), { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-11", value: N(22_000_000), reason: "November allocation" });
+    await decideTarget(await ctxFor("unit.head@altbank.ng", MON_16_NOV), id, "APPROVE", "");
     const s = (await dailySummary(db, rm, MON_16_NOV))!;
     expect(s.workingDays).toEqual({ elapsed: 11, remaining: 11, total: 21 });
     expect(s.mine).toMatchObject({
@@ -85,13 +85,13 @@ describe("daily performance summary", () => {
 describe("target maker-checker", () => {
   it("needs a different approver; a replacement supersedes and keeps history; proposals are immutable", async () => {
     const rm = await staff("rm.bola@altbank.ng");
-    const admin = await ctxFor("superadmin@altbank.ng");
-    const uh = await ctxFor("unit.head@altbank.ng");
-    await expect(proposeTarget(await ctxFor("rm.bola@altbank.ng"), { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-12", value: N(1), reason: "mine" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const admin = await ctxFor("superadmin@altbank.ng", MON_16_NOV);
+    const uh = await ctxFor("unit.head@altbank.ng", MON_16_NOV);
+    await expect(proposeTarget(await ctxFor("rm.bola@altbank.ng", MON_16_NOV), { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-12", value: N(1), reason: "mine" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const own = await proposeTarget(uh, { scopeType: "TEAM", team: "RETAIL-LAGOS-1", metric: "DISBURSED_COUNT", month: "2026-12", value: 12, reason: "Team plan" });
     await expect(decideTarget(uh, own, "APPROVE", "")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(decideTarget(await ctxFor("rm.bola@altbank.ng"), own, "APPROVE", "")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await decideTarget(await ctxFor("div.head@altbank.ng"), own, "APPROVE", "");
+    await expect(decideTarget(await ctxFor("rm.bola@altbank.ng", MON_16_NOV), own, "APPROVE", "")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await decideTarget(await ctxFor("div.head@altbank.ng", MON_16_NOV), own, "APPROVE", "");
     const first = await proposeTarget(admin, { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-12", value: N(10_000_000), reason: "Initial" });
     await expect(proposeTarget(admin, { scopeType: "STAFF", staffId: rm, metric: "DISBURSED_VALUE", month: "2026-12", value: N(11_000_000), reason: "Again" })).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(decideTarget(uh, first, "REJECT", "")).rejects.toMatchObject({ code: "VALIDATION" });
