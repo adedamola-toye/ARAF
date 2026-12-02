@@ -56,7 +56,7 @@ export default async function Landing() {
             <h2 id="workspaces" className={s["section-label"]}>
               Continue to your workspace
             </h2>
-            <div className={s.roles}>
+            <div className={s.roles} style={{ "--cards": Math.max(1, workspaces.length) } as React.CSSProperties}>
               {workspaces.map((w, i) => (
                 <a key={w.href} className={s.role} href={w.href}>
                   <div className={s["role-top"]}>
