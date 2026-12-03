@@ -768,3 +768,10 @@
 .shell .team-card .team-people .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .shell .outstanding-card .owed { display: flex; flex-wrap: wrap; gap: 6px; }
 .shell .outstanding-card .pill { white-space: normal; }
+
+/* Closing-pack confirmations (tick-boxes). */
+.shell .confirm-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.shell .confirm-tick label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; font-size: 13.5px; }
+.shell .confirm-tick input[type="checkbox"] { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--tint-green); }
+.shell .confirm-tick.is-done label { border-color: color-mix(in srgb, var(--tint-green) 40%, var(--line)); background: color-mix(in srgb, var(--tint-green) 7%, var(--surface)); }
+.shell .confirm-tick input:disabled + span { cursor: default; }

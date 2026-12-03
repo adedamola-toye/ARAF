@@ -56,3 +56,17 @@ export async function signOnDeviceAction(_p: ActionState, fd: FormData): Promise
     return toActionError(e);
   }
 }
+
+export async function setClosingConfirmationAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  const appId = s(fd, "applicationId");
+  const confirmed = s(fd, "confirmed") === "1";
+  try {
+    const { setClosingConfirmation } = await import("@/server/domain/closing-checklist");
+    await setClosingConfirmation(ctx, appId, s(fd, "code"), confirmed);
+    revalidatePath(`/requests/${appId}`);
+    return { ok: true, message: confirmed ? "Confirmation recorded." : "Confirmation withdrawn.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}

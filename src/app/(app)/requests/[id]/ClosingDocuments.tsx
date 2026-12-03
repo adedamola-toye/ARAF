@@ -6,19 +6,26 @@ import { closingStatus } from "@/server/domain/closing-docs";
 import { checklistStatus } from "@/server/domain/closing-checklist";
 import { IC_STATUS_LABELS, icForApplication } from "@/server/domain/invoice-confirmation";
 import { RepaymentAccountForm } from "./RepaymentAccountForm";
+import { ClosingConfirmations } from "./ClosingConfirmations";
+import { CONFIRMATION_STAGES } from "@/server/domain/closing-checklist";
 
 const ic = { className: "icon", "aria-hidden": true } as const;
 
 /** Offer letter, GSI mandate and Remita set-up sheet prepared by ARAF after final approval. */
-export async function ClosingDocuments({ appId, canEdit, canSign = false, link }: { appId: string; canEdit: boolean; canSign?: boolean; link: (id: string, m: "view" | "download") => string }) {
+export async function ClosingDocuments({ appId, canEdit, canSign = false, link, viewerId }: { appId: string; canEdit: boolean; canSign?: boolean; link: (id: string, m: "view" | "download") => string; viewerId?: string }) {
   const st = await closingStatus(db, appId);
   if (!st) return null;
   const banks = canEdit ? (await db.query<{ name: string }>("SELECT name FROM financial_institutions ORDER BY name")).rows.map((r) => r.name) : [];
   const needsAccount = st.items.some((i) => i.state === "NEEDS_ACCOUNT");
   const conf = (await icForApplication(db, appId))[0] ?? null;
   const emailOn = !!(await db.query("SELECT customer_email_enabled FROM document_settings WHERE id = 1")).rows[0]?.customer_email_enabled;
-  const app = (await db.query("SELECT id, workflow, product_code, customer_profile FROM applications WHERE id = $1", [appId])).rows[0];
-  const checklist = await checklistStatus(db, app);
+  const app = (await db.query("SELECT id, workflow, product_code, customer_profile, stage, initiator_id FROM applications WHERE id = $1", [appId])).rows[0];
+  const all = await checklistStatus(db, app);
+  const checklist = all.filter((c) => !c.confirmation);
+  const confirmations = all
+    .filter((c) => c.confirmation)
+    .map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }));
+  const canConfirm = !!viewerId && viewerId === app.initiator_id && CONFIRMATION_STAGES.includes(app.stage);
   // The customer's online link: opened, and whether they submitted the signed copies.
   const cl = (await db.query<{ created_at: Date; first_opened_at: Date | null; submitted_at: Date | null; expires_at: Date }>("SELECT created_at, first_opened_at, submitted_at, expires_at FROM customer_pack_links WHERE application_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1", [appId])).rows[0] ?? null;
   return (
@@ -80,6 +87,7 @@ export async function ClosingDocuments({ appId, canEdit, canSign = false, link }
           </li>
         ))}
       </ul>
+      <ClosingConfirmations applicationId={appId} items={confirmations} canEdit={canConfirm} />
       {conf && (
         <p className="small" style={{ margin: "12px 0 0" }}>
           <strong>Invoice confirmation:</strong> <span className={`badge ${conf.status === "COMPLETED" ? "badge-green" : conf.status === "RETURNED" || conf.status === "DISPATCH_FAILED" ? "badge-red" : ""}`}>{IC_STATUS_LABELS[conf.status]}</span>

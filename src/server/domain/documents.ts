@@ -57,6 +57,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "AFS", label: "Audited financial statements (AFS)", multiple: true },
   { code: "BUSINESS_OPERATIONS_EVIDENCE", label: "Evidence of business operations and financial capacity", multiple: true },
   { code: "VISIT_EVIDENCE", label: "Business / management visit evidence", multiple: true },
+  { code: "CALL_MEMO", label: "Call memo / evidence of visit", multiple: true },
   { code: "DATA_ACCESS_CONSENT", label: "Data-access permission (configured purpose)", multiple: true },
   { code: "EXCEPTION_EVIDENCE", label: "Exception supporting evidence", multiple: true },
   { code: "CONTRACT_EVIDENCE", label: "Structure-specific contracting / acquisition evidence", multiple: true },
@@ -83,6 +84,7 @@ export const COVERAGE_CATEGORIES = ["BANK_STATEMENT", "PAYSLIP"];
 export const MISSING_DOCUMENT_MESSAGES: Record<string, string> = {
   SALARY_EVIDENCE: "Upload salary evidence covering the last three months.",
   EMPLOYMENT_LETTER: "Upload the customer's employment letter.",
+  CALL_MEMO: "Upload the call memo or evidence of your visit to the customer (regulatory requirement).",
 };
 /** Shown as "Submitted — pending review" until a reviewer accepts them: their contents are not verified automatically. */
 export const REVIEW_PENDING_CATEGORIES = ["SALARY_EVIDENCE", "EMPLOYMENT_LETTER"];
@@ -93,13 +95,13 @@ export const CATEGORY_LABEL = Object.fromEntries(DOC_CATEGORIES.map((c) => [c.co
 export const ACQUISITION_EVIDENCE_MESSAGE = "Please upload evidence of delivery or acquisition before confirming disbursement.";
 export const INVOICE_CATEGORIES = ["SUPPLIER_INVOICE", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION"];
 
-const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "SUPPORTING"];
+const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO", "SUPPORTING"];
 export const PACK = ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "KAFALA_BOND"];
 
 const RETAIL_INITIAL = [
   "BANK_STATEMENT", "CAC_CERTIFICATE", "EMPLOYMENT_CONFIRMATION", "PAYSLIP", "SALARY_EVIDENCE", "EMPLOYMENT_LETTER", "CREDIT_REPORT", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION",
   "SUPPLIER_INVOICE", "VENDOR_CONFIRMATION_EMAIL", "CUSTOMER_REQUEST_LETTER", "BUSINESS_PHOTO", "AFS", "BUSINESS_OPERATIONS_EVIDENCE",
-  "VISIT_EVIDENCE", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
+  "VISIT_EVIDENCE", "CALL_MEMO", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
 ];
 /** Evidence an explicitly assigned RM supplies for a Delight Officer case (proposal visit + RM photograph). */
 export const ASSIGNED_RM_UPLOADS = ["BUSINESS_PHOTO", "VISIT_EVIDENCE", "SUPPORTING"];

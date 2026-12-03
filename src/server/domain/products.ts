@@ -475,8 +475,21 @@ export async function getProduct(q: Db, code: string): Promise<ProductRow | null
   return (await q.query<ProductRow>("SELECT * FROM products WHERE code = $1", [code])).rows[0] ?? null;
 }
 
+/** Regulatory: a call memo / evidence of visit is mandatory at origination for every product and customer type,
+ *  whatever the saved configuration says. */
+export const CALL_MEMO_REQUIREMENT: DocRequirement = { code: "CALL_MEMO", requirement: "MANDATORY", stage: "SUBMISSION", minCount: 1, coverageFrom: null, amountAboveKobo: null, structures: null, exceptionType: null, note: "Regulatory requirement: record of the customer call or visit." };
+export function withRegulatoryDocuments(config: ProductConfig): ProductConfig {
+  const profiles = { ...config.profiles };
+  for (const k of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const p = profiles[k];
+    if (!p) continue;
+    profiles[k] = { ...p, documents: [...p.documents.filter((d) => d.code !== "CALL_MEMO"), CALL_MEMO_REQUIREMENT] };
+  }
+  return { ...config, profiles };
+}
+
 function parseRow(r: ProductConfigRow): ProductConfigRow {
-  return { ...r, config: productConfigSchema.parse(r.config) };
+  return { ...r, config: withRegulatoryDocuments(productConfigSchema.parse(r.config)) };
 }
 
 /** The approved configuration in force at `at` (latest effective date, then latest version). */
