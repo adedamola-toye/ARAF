@@ -16,6 +16,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { isRole, ROLE_LABELS, type Role } from "./roles";
 import { CREDIT_ROUTES } from "./routing";
+import { PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { formatKobo } from "../money";
 import type { ApplicantType } from "./application-data";
 
@@ -46,12 +47,13 @@ export const STRUCTURE_LABELS: Record<string, string> = new Proxy(BUILTIN_LABELS
  * How a quoted rate relates to the tenor. The bank must choose one per structure before final
  * calculation and offer generation; the platform never assumes annual, monthly, flat or reducing.
  */
-export const RATE_CONVENTIONS = ["FLAT_PER_ANNUM", "FLAT_FOR_TENOR", "FLAT_PER_MONTH"] as const;
+export const RATE_CONVENTIONS = ["FLAT_PER_ANNUM", "FLAT_FOR_TENOR", "FLAT_PER_MONTH", "REDUCING_BALANCE"] as const;
 export type RateConvention = (typeof RATE_CONVENTIONS)[number];
 export const RATE_CONVENTION_LABELS: Record<RateConvention, string> = {
   FLAT_PER_ANNUM: "Flat, per annum (profit = principal × rate × tenor ÷ 12)",
   FLAT_FOR_TENOR: "Flat, once for the whole tenor (profit = principal × rate)",
   FLAT_PER_MONTH: "Flat, per month (profit = principal × rate × tenor)",
+  REDUCING_BALANCE: "Reducing balance, annual rate (equal monthly instalments at rate ÷ 12 a month, as the DSR calculator's PMT)",
 };
 
 export const INSURANCE_BEARERS = ["CUSTOMER", "BANK", "NOT_APPLICABLE"] as const;
@@ -130,12 +132,29 @@ export const docRequirementSchema = z.object({
 });
 export type DocRequirement = z.infer<typeof docRequirementSchema>;
 
+/** Regulatory: a call memo / evidence of visit is mandatory at origination for every product and customer type,
+ *  whatever the saved configuration says. */
+export const CALL_MEMO_REQUIREMENT: DocRequirement = { code: "CALL_MEMO", requirement: "MANDATORY", stage: "SUBMISSION", minCount: 1, coverageFrom: null, amountAboveKobo: null, structures: null, exceptionType: null, note: "Regulatory requirement: record of the customer call or visit." };
+export function withRegulatoryDocuments<T extends { profiles: Record<string, { documents: DocRequirement[] } | undefined> }>(config: T): T {
+  const profiles = { ...config.profiles };
+  for (const k of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const p = profiles[k];
+    if (!p) continue;
+    profiles[k] = { ...p, documents: [...p.documents.filter((d) => d.code !== "CALL_MEMO"), CALL_MEMO_REQUIREMENT] };
+  }
+  return { ...config, profiles };
+}
+
+
+
 export const profileRulesSchema = z.object({
   enabled: z.boolean(),
   eligibleApplicantTypes: z.array(z.enum(["INDIVIDUAL", "ENTERPRISE", "LIMITED"])).min(1),
   eligibilityNote: z.string().max(300).nullable().default(null),
   /** Smallest amount the product finances (null: no minimum beyond ₦1). */
   minAmountKobo: kobo.nullable().default(null),
+  // The ₦50m platform cap is checked when rules are proposed or published (platformCapErrors), not here: stored
+  // versions set before the cap must still load, or every request using them would fail to open.
   maxAmountKobo: kobo.nullable(),
   maxTenorMonths: z.number().int().min(1).max(360).nullable(),
   /** Minimum repayment period. Null = no minimum. */
@@ -162,6 +181,13 @@ export const profileRulesSchema = z.object({
   rmProposalRequired: z.boolean(),
   businessPhotos: z.object({ minDistinct: z.number().int().min(0).max(20), rmPhotoRequired: z.boolean() }).default({ minDistinct: 0, rmPhotoRequired: false }),
   afs: z.object({ thresholdKobo: kobo.nullable(), exceptionApproverRole: roleRef.nullable() }).nullable().default(null),
+  /**
+   * Automatic Statement Analysis. When required, credit approval needs a current completed analysis or an approved
+   * Manual Financial Assessment exception (decided by the configured role). Off unless configured and approved.
+   */
+  statementAnalysis: z
+    .object({ required: z.boolean(), manualExceptionApproverRole: roleRef.nullable() })
+    .default({ required: false, manualExceptionApproverRole: null }),
   documents: z.array(docRequirementSchema),
 });
 export type ProfileRules = z.infer<typeof profileRulesSchema>;
@@ -173,7 +199,14 @@ export const APPROVAL_POLICY_LABELS: Record<ApprovalPolicy, string> = {
   RETAIL_CX_V1: "CX policy: Team Lead certification → CX credit review → Unit Head → Divisional Head",
 };
 
-export const productConfigSchema = z.object({
+/** Profiles whose maximum amount is above the platform cap (₦50m): a proposal or publication is refused. */
+export function platformCapErrors(config: { profiles?: Record<string, { maxAmountKobo?: number | null } | null | undefined> }): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, r] of Object.entries(config.profiles ?? {})) if (r && typeof r.maxAmountKobo === "number" && r.maxAmountKobo > PLATFORM_MAX_KOBO) out[`profiles.${k}.maxAmountKobo`] = PLATFORM_MAX_MESSAGE;
+  return out;
+}
+
+const productConfigObject = z.object({
   profiles: z.object({ SALARY_EARNER: profileRulesSchema.optional(), BUSINESS_OWNER: profileRulesSchema.optional() }),
   /** Approval chain for requests submitted under this version (pinned on each request at first submission). */
   approvalPolicy: z.enum(APPROVAL_POLICIES).default("STANDARD"),
@@ -189,7 +222,9 @@ export const productConfigSchema = z.object({
   draftExpiryDays: z.number().int().min(1).max(365).nullable().default(null),
   privacyConsents: z.array(z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]+$/), purpose: z.string().min(10).max(500) })).default([]),
 });
-export type ProductConfig = z.infer<typeof productConfigSchema>;
+/** Every parsed configuration carries the regulatory call memo (see withRegulatoryDocuments). */
+export const productConfigSchema = productConfigObject.transform((c) => withRegulatoryDocuments(c));
+export type ProductConfig = z.infer<typeof productConfigObject>;
 
 // ------------------------------------------------------------------ initial rules (as supplied)
 
@@ -512,6 +547,8 @@ export async function proposeProductConfig(ctx: Ctx, p: { productCode: string; c
     if (!product || product.workflow !== "RETAIL") throw notFound("Retail product not found.");
     const parsed = productConfigSchema.safeParse(p.config);
     if (!parsed.success) throw invalid("The configuration is not valid.", Object.fromEntries(parsed.error.issues.map((i) => [i.path.join("."), i.message])));
+    const capErrors = platformCapErrors(parsed.data);
+    if (Object.keys(capErrors).length) throw invalid(PLATFORM_MAX_MESSAGE, capErrors);
     if ((p.reason ?? "").trim().length < 3) throw invalid("Give a reason for the change.", { reason: "Reason is required." });
     const used = [...new Set(Object.values(parsed.data.profiles).flatMap((r) => (r ? r.structures.map((x) => x.code) : [])))];
     const known = new Set((await tx.query<{ code: string }>("SELECT code FROM contract_types WHERE code = ANY($1)", [used])).rows.map((r) => r.code));

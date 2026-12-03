@@ -59,11 +59,11 @@ export interface RetailFormProps {
 }
 
 const SECTIONS = [
-  { id: "customer", label: "Customer", keys: ["customerName", "businessName", "companyName", "registrationNumber", "phone", "email", "businessAddress", "bvn", "tin", "directors", "applicantType"] },
+  { id: "customer", label: "Customer", keys: ["daoCode", "branchCode", "customerName", "businessName", "companyName", "registrationNumber", "phone", "email", "businessAddress", "bvn", "tin", "directors", "applicantType"] },
   { id: "repayment", label: "Repayment account", keys: ["repaymentBankName", "repaymentAccountNumber", "repaymentAccountName", "repaymentBranch", "repaymentTownCity"] },
   { id: "work", label: "Employment or business", keys: ["employerName", "statedMonthlySalaryKobo", "salaryHistory", "businessSector", "statedMonthlyTurnoverKobo"] },
   { id: "facility", label: "Facility", keys: ["requestedAmountKobo", "tenorMonths", "structure", "purpose", "assetDescription", "assetCostKobo", "deliveryAddress", "equityContributionKobo"] },
-  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "proposedMonthlyObligationKobo", "turnoverForCapKobo", "obligations"] },
+  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "otherIncomeKobo", "securityDepositKobo", "proposedMonthlyObligationKobo", "turnoverForCapKobo", "obligations"] },
   { id: "beneficiary", label: "Vendor and beneficiary", keys: ["vendorId", "vendorAccountId"] },
   { id: "origination", label: "Origination", keys: ["outletLocationId", "originationLocationId", "assignedRmId", "consent_"] },
   { id: "documents", label: "Documents", keys: ["doc_", "photos"] },
@@ -196,6 +196,8 @@ export function RetailDraftForm(props: RetailFormProps) {
 
   const payload = JSON.stringify({
     data: {
+      daoCode: t.daoCode,
+      branchCode: t.branchCode,
       customerName: t.customerName,
       businessName: t.businessName,
       companyName: t.companyName,
@@ -283,6 +285,12 @@ export function RetailDraftForm(props: RetailFormProps) {
           <p className="small muted">{props.productName} · {props.profileLabel} · {T === "LIMITED" ? "Limited company" : T === "ENTERPRISE" ? "Enterprise" : "Individual"}</p>
           {fe("applicantType") && <p className="err">{fe("applicantType")}</p>}
           <div className="grid-2">
+            <Field id="daoCode" label="DAO code" required error={fe("daoCode")}>
+              <input id="daoCode" value={t.daoCode ?? ""} onChange={set("daoCode")} aria-invalid={!!fe("daoCode")} autoComplete="off" maxLength={30} style={{ textTransform: "uppercase" }} />
+            </Field>
+            <Field id="branchCode" label="Branch code" required error={fe("branchCode")}>
+              <input id="branchCode" value={t.branchCode ?? ""} onChange={set("branchCode")} aria-invalid={!!fe("branchCode")} autoComplete="off" maxLength={12} style={{ textTransform: "uppercase" }} />
+            </Field>
             {T === "LIMITED" ? (
               <Field id="companyName" label="Company name" required error={fe("companyName")}>
                 <input id="companyName" value={t.companyName} onChange={set("companyName")} aria-invalid={!!fe("companyName")} />
@@ -563,6 +571,12 @@ export function RetailDraftForm(props: RetailFormProps) {
                 <AmountInput id="incomeBasisKobo" value={money.incomeBasisKobo ?? ""} onChange={setM("incomeBasisKobo")} invalid={!!fe("incomeBasisKobo")} />
               </Field>
             )}
+            <Field id="otherIncomeKobo" label="Other verified monthly income (optional)" hint="Added to the income used for DSR. Keep the evidence on file." error={fe("otherIncomeKobo")}>
+              <AmountInput id="otherIncomeKobo" value={money.otherIncomeKobo ?? ""} onChange={setM("otherIncomeKobo")} invalid={!!fe("otherIncomeKobo")} />
+            </Field>
+            <Field id="securityDepositKobo" label="Security deposit (optional)" hint="Paid by the customer and deducted from the facility amount before the markup is calculated." error={fe("securityDepositKobo")}>
+              <AmountInput id="securityDepositKobo" value={money.securityDepositKobo ?? ""} onChange={setM("securityDepositKobo")} invalid={!!fe("securityDepositKobo")} />
+            </Field>
             <Field id="proposedMonthlyObligationKobo" label="Proposed monthly repayment (estimate)" hint="Used only until the rate convention is configured; afterwards it is calculated from the terms.">
               <AmountInput id="proposedMonthlyObligationKobo" value={money.proposedMonthlyObligationKobo ?? ""} onChange={setM("proposedMonthlyObligationKobo")} />
             </Field>
@@ -584,6 +598,8 @@ export function RetailDraftForm(props: RetailFormProps) {
           <LiveAffordability
             annualInflowKobo={amountToKobo(money.annualInflowKobo ?? "")}
             incomeBasisKobo={amountToKobo(money.incomeBasisKobo ?? "")}
+            otherIncomeKobo={amountToKobo(money.otherIncomeKobo ?? "")}
+            depositKobo={amountToKobo(money.securityDepositKobo ?? "")}
             fromAnnual={!!props.limits.fromAnnual}
             recognitionPercent={props.limits.recognitionPercent ?? "100"}
             existingKobo={obligationsTotal}
@@ -818,6 +834,8 @@ export function RetailDraftForm(props: RetailFormProps) {
 function LiveAffordability(p: {
   annualInflowKobo: number | null;
   incomeBasisKobo: number | null;
+  otherIncomeKobo: number | null;
+  depositKobo: number | null;
   fromAnnual: boolean;
   recognitionPercent: string;
   existingKobo: number;
@@ -833,22 +851,27 @@ function LiveAffordability(p: {
   turnoverForCapKobo: number | null;
 }) {
   const rec = Number(p.recognitionPercent) || 0;
-  const monthlyInflow = p.fromAnnual ? (p.annualInflowKobo ? (p.annualInflowKobo * rec) / 100 / 12 : null) : p.incomeBasisKobo;
+  const baseInflow = p.fromAnnual ? (p.annualInflowKobo ? (p.annualInflowKobo * rec) / 100 / 12 : null) : p.incomeBasisKobo;
+  // Income used for DSR = salary or turnover basis + other verified monthly income (as in the bank's DSR calculator).
+  const monthlyInflow = baseInflow !== null ? baseInflow + (p.otherIncomeKobo ?? 0) : null;
+  const net = p.requestedKobo !== null ? p.requestedKobo - (p.depositKobo ?? 0) : null;
   const max = p.dsrMax !== null ? Number(p.dsrMax) : null;
   const allowed = monthlyInflow !== null && max !== null ? (monthlyInflow * max) / 100 : null;
   const rate = p.ratePercent !== null ? Number(p.ratePercent) : null;
-  const termsConfigured = rate !== null && Number.isFinite(rate) && p.rateConvention !== null && p.requestedKobo !== null && p.tenor !== null && p.tenor > 0;
+  const termsConfigured = rate !== null && Number.isFinite(rate) && p.rateConvention !== null && net !== null && net > 0 && p.tenor !== null && p.tenor > 0;
   const computedMonthly = termsConfigured
     ? (() => {
+        if (p.rateConvention === "REDUCING_BALANCE") {
+          // PMT(annual markup ÷ 12, tenor, net facility amount)
+          const r = rate! / 100 / 12;
+          return r === 0 ? net! / p.tenor! : (net! * r) / (1 - Math.pow(1 + r, -p.tenor!));
+        }
         const profit =
-          p.rateConvention === "FLAT_PER_ANNUM"
-            ? p.requestedKobo! * (rate! / 100) * (p.tenor! / 12)
-            : p.rateConvention === "FLAT_PER_MONTH"
-              ? p.requestedKobo! * (rate! / 100) * p.tenor!
-              : p.requestedKobo! * (rate! / 100);
-        return (p.requestedKobo! + profit) / p.tenor!;
+          p.rateConvention === "FLAT_PER_ANNUM" ? net! * (rate! / 100) * (p.tenor! / 12) : p.rateConvention === "FLAT_PER_MONTH" ? net! * (rate! / 100) * p.tenor! : net! * (rate! / 100);
+        return (net! + profit) / p.tenor!;
       })()
     : null;
+  const totalRepayment = computedMonthly !== null && p.tenor ? computedMonthly * p.tenor : null;
   const monthlyObligation = computedMonthly ?? p.proposedKobo;
   const total = monthlyObligation !== null ? p.existingKobo + monthlyObligation : null;
   const dsr = total !== null && monthlyInflow ? (total / monthlyInflow) * 100 : null;
@@ -870,11 +893,18 @@ function LiveAffordability(p: {
           ["Inflow recognised", `${p.recognitionPercent}%`],
         ] as [string, string][])
       : []),
-    [p.fromAnnual ? "Average monthly inflow" : "Monthly income basis", monthlyInflow !== null ? formatNaira(Math.round(monthlyInflow)) : "—"],
+    ["Income used for DSR", monthlyInflow !== null ? `${formatNaira(Math.round(monthlyInflow))}${p.otherIncomeKobo ? " (incl. other verified income)" : ""}` : "—"],
     ["Existing monthly obligations", formatNaira(p.existingKobo)],
-    ["Requested financing", formatNaira(p.requestedKobo)],
+    ["Proposed facility amount", formatNaira(p.requestedKobo)],
+    ...(p.depositKobo ? ([["Net facility amount after security deposit", formatNaira(net)]] as [string, string][]) : []),
     ["Tenor", p.tenor ? `${p.tenor} months${p.minTenor ? ` (minimum ${p.minTenor})` : ""}` : "—"],
     ["Pricing", p.ratePercent ? `${p.ratePercent}%` : "Not configured"],
+    ...(totalRepayment !== null && net !== null
+      ? ([
+          ["Total markup over tenor", formatNaira(Math.round(totalRepayment - net))],
+          ["Total facility repayment", formatNaira(Math.round(totalRepayment))],
+        ] as [string, string][])
+      : []),
     ["Proposed monthly repayment", monthlyObligation !== null ? `${formatNaira(Math.round(monthlyObligation))}${computedMonthly !== null ? " (from terms)" : " (estimate)"}` : "—"],
     ["Allowable monthly obligations", allowed !== null ? `${formatNaira(Math.round(allowed))} (${p.dsrMax}% of inflow)` : "—"],
     ...(p.capApplies ? ([["Principal-to-turnover", capPercent !== null ? `${capPercent.toFixed(2)}%${capMax !== null ? ` (maximum ${capMax}%)` : ""}` : "Enter the turnover for the cap"]] as [string, string][]) : []),
@@ -897,8 +927,13 @@ function LiveAffordability(p: {
           </div>
         ))}
       </dl>
+      {status !== "INCOMPLETE" && (
+        <p className="small" style={{ margin: 0 }}>
+          <strong>{status === "WITHIN" ? "Proceed to Submit for Review" : capExceeded ? "Action Required: reduce the amount within the principal-to-turnover cap, then reassess." : "Action Required: Increase security deposit or extend tenor, then reassess DSR."}</strong>
+        </p>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
-        DSR = (existing obligations + proposed repayment) ÷ {p.fromAnnual ? "average monthly inflow" : "monthly income basis"}. The saved assessment is calculated on the server with exact figures and kept with the request.
+        DSR = (existing obligations + proposed repayment) ÷ income used for DSR. The saved assessment is calculated on the server with exact figures and kept with the request.
       </p>
     </div>
   );

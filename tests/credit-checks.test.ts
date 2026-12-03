@@ -36,7 +36,7 @@ const draft = (o: Partial<Parameters<typeof createRetailCase>[0]> = {}) =>
   createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000), submit: false, ...o });
 
 describe("Relationship Manager route — SeedFi credit check", () => {
-  it("blocks submission until the initiator runs the check; Pass and Fair continue", async () => {
+  it("blocks submission until the initiator runs the check; a Pass continues, a Fair needs Proceed with Reason", async () => {
     const id = await draft();
     const rm = await ctxFor("rm.bola@altbank.ng");
     expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Run the SeedFi credit check for Amina Bello/);
@@ -46,13 +46,18 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     const r = await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
     expect(r.outcome).toBe("FAIR");
     expect(bureau.calls[0]).toMatchObject({ firstName: "Synthetic", bvn: expect.stringMatching(/^\d{11}$/) }); // BVN from the saved draft
+    // A Fair result no longer continues on its own: the RM gives a reason and the reviewers must concur.
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fair result.*justification.*Proceed with Reason/);
+    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
+    bureau.score = 700; // Pass (620+), checked a minute later
+    expect((await runRetailCreditCheck(await ctxFor("rm.bola@altbank.ng", new Date(rm.now.getTime() + 60_000)), id, "APPLICANT", CREDIT_PERSON)).outcome).toBe("PASS");
     const after = await retailReadiness(db, id, new Date());
     expect(after.blockers.join(" ")).not.toMatch(/SeedFi/);
     await submitApplication(rm, id, randomUUID());
     expect((await appRow(id)).stage).not.toBe("DRAFT");
   });
 
-  it("a low score is redirected offline; an unavailable check never counts", async () => {
+  it("a low score needs a reason under Proceed with Reason; an unavailable check never counts", async () => {
     const id = await draft();
     const rm = await ctxFor("rm.bola@altbank.ng");
     setCreditBureauForTests(null);
@@ -63,7 +68,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect(r.outcome).toBe("FAIL");
     expect((await appRow(id)).stage).toBe("DRAFT");
     expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'CREDIT_CHECK_LOW_SCORE' AND application_id = $1", [id])).rowCount).toBe(1);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/must continue offline/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fail result.*Proceed with Reason.*concur/);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
   });
 

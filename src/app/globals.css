@@ -854,11 +854,25 @@ table.matrix td { vertical-align: top; }
 /* ------------------------------------------------------------ performance summary */
 dialog.modal.modal-wide { max-width: 760px; }
 dialog.modal.modal-wide .modal-body { max-height: min(70vh, 640px); overflow-y: auto; }
-.perf-block { border-top: 1px solid var(--line); padding-top: var(--space-3); margin-top: var(--space-3); }
-.perf-block h3 { margin: 0 0 var(--space-2); font-size: 15px; }
-.perf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
-.perf-grid dt { font-size: 12px; color: var(--ink-3, var(--ink-2)); }
-.perf-grid dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.perf-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; font-size: 13px; margin: 0 0 var(--space-3); }
+.perf-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-3); }
+.perf-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.perf-card h3 { margin: 0; font-size: 15px; }
+.perf-group { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.perf-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: var(--muted); }
+.perf-big { font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.perf-sub { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.perf-big .perf-sub { color: var(--muted); }
+.perf-bar { display: block; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.perf-bar > span { display: block; height: 100%; min-width: 2px; background: var(--accent, var(--brand)); border-radius: inherit; }
+.perf-rows { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.perf-rows div { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.perf-rows dt { color: var(--ink-2); }
+.perf-rows dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.perf-pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.perf-pills li { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); }
+.perf-foot { font-size: 12px; color: var(--muted); }
+@media (max-width: 520px) { .perf-card { padding: var(--space-3); } .perf-big { font-size: 19px; } .perf-group { padding: 10px 12px; } }
 
 /* ------------------------------------------------------------ notification bell */
 .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 999px; color: var(--ink-2); text-decoration: none; }
@@ -1177,3 +1191,161 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .po-tip { transform: none; }
 .po-tip-right { margin-left: 12px; }
 .po-tip-left { transform: translateX(calc(-100% - 12px)); }
+
+/* Chart series (categorical slots 1-2, validated for colour-vision deficiency in both modes). */
+:root { --series-1: #257de0; --series-2: #f47230; }
+:root[data-theme="dark"] { --series-1: #338ced; --series-2: #e76624; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --series-1: #338ced; --series-2: #e76624; } }
+
+/* ------------------------------------------------------------ motion layer
+   Shared interaction patterns. The global prefers-reduced-motion rule above switches every one of them off.
+   - pulse-once: confirms a state change (e.g. a required comment is now long enough).
+   - icon-swap: two icons crossfade with a blur instead of snapping.
+   - return-item: a card expands in place to show its detail (same element, no new screen).
+   - modal-return: the dialog is revealed through a mask; the page behind is dimmed and blurred to stage the focus,
+     and the content arrives in a short, ordered sequence.
+   - btn-reach: the primary action is large and sits where the thumb or pointer ends up (Fitts's law). */
+@keyframes pulse-once { 0% { transform: scale(1); } 35% { transform: scale(1.06); } 100% { transform: scale(1); } }
+@keyframes pulse-ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); } to { box-shadow: 0 0 0 8px transparent; } }
+.pulse-once { display: inline-block; animation: pulse-once 0.36s var(--ease); }
+
+.icon-swap { display: inline-grid; place-items: center; width: 1.2em; height: 1.2em; line-height: 1; }
+.icon-swap > * { grid-area: 1 / 1; transition: opacity 0.2s var(--ease), filter 0.2s var(--ease), transform 0.2s var(--ease); }
+.icon-swap[data-state="a"] .icon-b, .icon-swap[data-state="b"] .icon-a { opacity: 0; filter: blur(4px); transform: scale(0.6); }
+
+.comment-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+.comment-meter .icon-swap { border-radius: 50%; }
+.comment-meter[data-ok] { color: var(--success); }
+.comment-meter[data-ok] .icon-swap { animation: pulse-ring 0.36s var(--ease); }
+
+dialog.modal.modal-return { max-width: 520px; overflow: hidden; }
+dialog.modal.modal-return[open] { animation: mask-reveal 0.38s var(--ease); }
+@keyframes mask-reveal { from { clip-path: inset(0 0 100% 0 round var(--radius-lg)); opacity: 0.4; } to { clip-path: inset(0 0 0 0 round var(--radius-lg)); opacity: 1; } }
+dialog.modal.modal-return::backdrop { background: rgb(10 18 32 / 50%); backdrop-filter: blur(6px) saturate(0.8); animation: backdrop-in 0.3s var(--ease); }
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+.modal-return .stage-in { animation: stage-in 0.32s var(--ease) both; }
+.modal-return .stage-in:nth-child(1) { animation-delay: 0.08s; }
+.modal-return .stage-in:nth-child(2) { animation-delay: 0.14s; }
+.modal-return .stage-in:nth-child(3) { animation-delay: 0.2s; }
+.modal-return .stage-in:nth-child(4) { animation-delay: 0.26s; }
+@keyframes stage-in { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+
+.return-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; max-height: min(46vh, 380px); overflow-y: auto; overscroll-behavior: contain; }
+.return-item { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); transition: border-color 0.2s var(--ease), background 0.2s var(--ease); }
+.return-item[data-open] { border-color: var(--line-strong, var(--line)); background: var(--surface); }
+.return-head { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 10px 14px; }
+button.return-head { cursor: pointer; }
+button.return-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
+.return-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; min-width: 0; }
+.return-meta, .return-cust { flex-basis: 100%; }
+.return-meta { margin-top: 2px; }
+.return-head .icon-swap { flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-3); font-weight: 700; }
+.return-detail { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.28s var(--ease); }
+.return-detail > div { overflow: hidden; padding: 0 14px; }
+.return-item[data-open] .return-detail { grid-template-rows: 1fr; }
+.return-item[data-open] .return-detail > div { padding-bottom: 12px; }
+
+.modal-actions-reach { align-items: center; }
+.btn-reach { min-height: 44px; padding-inline: 20px; }
+@media (max-width: 560px) {
+  .modal-actions-reach { flex-direction: column-reverse; align-items: stretch; }
+  .modal-actions-reach .btn { width: 100%; justify-content: center; }
+}
+
+/* Document Centre: folder headings inside the documents table */
+table.data tr.group-row th { background: var(--surface-2); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); padding-top: 10px; padding-bottom: 10px; text-align: left; }
+table.data tbody + tbody tr.group-row th { border-top: 1px solid var(--line); }
+
+/* Facility Timeline: the "where is it now" panel at the top of each facility */
+.facility-now { padding: 16px 20px; margin-bottom: 16px; }
+.facility-now .eyebrow { margin: 0 0 4px; }
+.fn-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px 24px; }
+.fn-grid > div { min-width: 0; }
+.fn-v { margin: 0; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+.fn-v .icon { width: 16px; height: 16px; flex: none; }
+.fn-meter { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; margin: 6px 0 4px; }
+.fn-meter i { display: block; height: 100%; border-radius: 3px; }
+.fn-delay { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fn-delay li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.fn-delay li .icon { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.fn-delay li.danger { background: var(--danger-bg); color: var(--danger); }
+.fn-delay li.warn { background: var(--warn-bg); color: var(--warn); }
+.fn-delay li.info { background: var(--info-bg); color: var(--info); }
+.fn-more { margin-top: 12px; }
+.fn-more summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 900px) { .fn-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .fn-next { grid-column: 1 / -1; order: 3; } }
+
+/* AI document reader: one quiet panel and a one-line note per document. */
+.shell .reader-panel { padding: var(--space-3) var(--space-4); }
+.shell .reader-panel > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; list-style: none; }
+.shell .reader-panel > summary::-webkit-details-marker { display: none; }
+.shell .reader-findings li { padding: 4px 0; }
+.shell .reader-note { margin-top: 4px; }
+.shell details.reader-note > summary { cursor: pointer; color: var(--ink-2); }
+.shell .reader-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin: 6px 0 0; }
+.shell .reader-fields dt { font-size: 11px; }
+.shell .reader-fields dd { margin: 0; word-break: break-word; }
+
+/* ------------------------------------------------------------ responsiveness and focus (Dec 2026)
+   Doherty threshold: every action answers within one frame and every motion completes in under 400 ms.
+   Pulse to confirm: a completed action pulses once. Stage the focus: what matters now is brought forward and
+   the rest steps back. The global prefers-reduced-motion rule switches all of it off. */
+
+/* Doherty: the moment a link is clicked, a bar starts at the top and the link confirms with a pulse. */
+.nav-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 1000; pointer-events: none; transform-origin: 0 50%; transform: scaleX(0); opacity: 0; background: var(--accent, var(--brand)); }
+.nav-progress[data-busy] { opacity: 1; animation: nav-progress 8s cubic-bezier(0.1, 0.7, 0.2, 1) forwards; }
+@keyframes nav-progress { 0% { transform: scaleX(0); } 4% { transform: scaleX(0.35); } 100% { transform: scaleX(0.92); } }
+a[data-pressed].nav-link, a[data-pressed].btn, a[data-pressed].card, a[data-pressed].qa-card { animation: link-pulse 0.36s var(--ease); }
+@keyframes link-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent, var(--brand)) 40%, transparent); } to { box-shadow: 0 0 0 8px transparent; } }
+
+/* Doherty: pressing answers immediately; a pending button shows a spinner from the first frame. */
+.btn:active:not([disabled]) { transform: translateY(1px) scale(0.985); transition-duration: 0.06s; }
+.btn-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: btn-spin 0.6s linear infinite; flex-shrink: 0; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+
+/* Pulse to confirm: a saved action's message pulses once; a refusal gives one short shake. */
+.pulse-confirm { animation: confirm-pulse 0.36s var(--ease); }
+@keyframes confirm-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); transform: scale(0.99); } 45% { transform: scale(1.01); } 100% { box-shadow: 0 0 0 10px transparent; transform: none; } }
+.alert-shake { animation: alert-shake 0.3s var(--ease); }
+@keyframes alert-shake { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+
+/* Stage the focus: a page's sections arrive top to bottom (done within 320 ms). */
+.main > *:not(dialog) { animation: stage-in 0.22s var(--ease) both; }
+.main > *:nth-child(2) { animation-delay: 0.03s; }
+.main > *:nth-child(3) { animation-delay: 0.06s; }
+.main > *:nth-child(4) { animation-delay: 0.08s; }
+.main > *:nth-child(n+5) { animation-delay: 0.1s; }
+/* Stage the focus: the card being worked on lifts; dialogs dim and soften the page behind them. */
+.card { transition: box-shadow var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.card:has(:is(input:not([type=hidden]), select, textarea):focus-visible, :is(input, select, textarea):focus) { border-color: color-mix(in srgb, var(--accent, var(--brand)) 45%, var(--line)); box-shadow: var(--shadow-card, var(--shadow-sm)), 0 0 0 3px color-mix(in srgb, var(--accent, var(--brand)) 12%, transparent); }
+dialog.modal::backdrop { backdrop-filter: blur(4px) saturate(0.85); animation: backdrop-in 0.2s var(--ease); }
+
+/* ------------------------------------------------------------ grouping and alignment (Dec 2026)
+   Shared rules so related content reads as one group and related elements line up, on every screen. */
+
+/* Inline rows (filters such as "Day [date] Show"): label, fields and buttons sit on one line, centred. */
+.row > label { margin-bottom: 0; }
+.row > :is(input, select):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { width: auto; flex: 1 1 200px; min-width: 0; max-width: 320px; }
+.row > :is(input[type="date"], input[type="month"], input[type="number"], select) { flex: 0 1 200px; }
+/* Buttons never wrap their label; actions in a table cell stay on one line, right-aligned. */
+.btn { white-space: nowrap; }
+table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
+/* Groups of loose figures read as a row of stat tiles of equal height. */
+.shell :is(.grid-2, .grid-3, .grid-4) > .fig { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm); justify-content: flex-start; }
+/* Tabs wrap onto a second line instead of hiding the last ones off the edge. */
+.tabs { flex-wrap: wrap; overflow-x: visible; }
+/* A form placed under a table or list in the same card is set apart as its own group. */
+.card > :is(.table-wrap, ul, ol) + :is(form, section, div.subpanel, h3) { margin-top: var(--space-4); }
+.subpanel { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-4); margin-top: var(--space-4); }
+.subpanel > h3 { margin: 0 0 var(--space-3); font-size: 14px; }
+/* Fields and their button on one line, aligned to the bottom of the fields. */
+.field-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.field-row > .field, .field-row > div:not(.actions) { flex: 1 1 200px; min-width: 0; }
+.field-row > .actions, .field-row > .btn { flex: 0 0 auto; }
+/* Section groups on hub pages: a small heading over a grid of related cards. */
+.group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: var(--muted); margin: var(--space-5) 0 var(--space-2); }
+.group-title:first-of-type { margin-top: 0; }
+/* Figure strips (request overview): amounts never clipped; text values (e.g. "Insurance not applicable") read as text. */
+.shell .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
+.shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }

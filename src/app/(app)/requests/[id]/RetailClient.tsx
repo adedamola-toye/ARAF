@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { CommentField } from "@/components/motion";
 import { AmountInput } from "@/components/inputs";
 import { taskActionAction } from "../actions";
 import { VerifyButton, type VerifyProps } from "@/components/VerifyDialog";
@@ -28,17 +29,11 @@ const Hiddens = ({ h }: { h: Hidden }) => (
 );
 
 /** Business review decision with mandatory comments; Team Lead also records visit comments and the RM photo confirmation. */
-export function BusinessDecisionForm({ hidden, action, label, visitRequired, rmPhotoRequired, doneHref, hint, verify }: { hidden: Hidden; action: string; label: string; visitRequired: boolean; rmPhotoRequired: boolean; doneHref: string; hint: string; verify?: VerifyProps }) {
+export function BusinessDecisionForm({ hidden, action, label, visitRequired, rmPhotoRequired, doneHref, hint, verify, commentLabel }: { hidden: Hidden; action: string; label: string; visitRequired: boolean; rmPhotoRequired: boolean; doneHref: string; hint: string; verify?: VerifyProps; commentLabel?: string }) {
   return (
     <ActionForm action={taskActionAction} doneHref={doneHref}>
       <Hiddens h={{ ...hidden, action }} />
-      <div className="field">
-        <label htmlFor="bd-reason">
-          Recommendation and supporting comments<span className="req" aria-hidden="true"> *</span>
-        </label>
-        <textarea id="bd-reason" name="reason" rows={4} required minLength={10} />
-        <span className="hint">{hint}</span>
-      </div>
+      <CommentField id="bd-reason" name="reason" label={commentLabel ?? "Recommendation and supporting comments"} hint={hint} minLength={10} />
       {visitRequired && (
         <div className="field">
           <label htmlFor="bd-visit">
@@ -62,19 +57,61 @@ export function BusinessDecisionForm({ hidden, action, label, visitRequired, rmP
 export function FinalAssessmentForm({
   applicationId,
   defaults,
+  verified,
 }: {
   applicationId: string;
-  defaults: { incomeBasis: string; annualInflow?: string; fromAnnual?: boolean; recognitionPercent?: string; principal: string; tenor: string; statementFrom: string; statementTo: string; obligations: { lender: string; monthly: string }[]; denominatorLabel: string; capApplies: boolean; turnoverForCap?: string };
+  defaults: { incomeBasis: string; annualInflow?: string; fromAnnual?: boolean; recognitionPercent?: string; principal: string; tenor: string; statementFrom: string; statementTo: string; obligations: { lender: string; monthly: string }[]; denominatorLabel: string; capApplies: boolean; turnoverForCap?: string; incomeBasisNote?: string };
+  /** Figures verified by Automatic Statement Analysis. The reviewer confirms them or changes them with a reason; the originals stay on the analysis. */
+  verified?: { version: number; incomeBasis: string; annualInflow: string; obligations: { lender: string; monthly: string }[] | null; recommendedPrincipal: string; testData: boolean; note: string; statementFrom: string; statementTo: string } | null;
 }) {
-  const [income, setIncome] = useState(defaults.incomeBasis);
-  const [annual, setAnnual] = useState(defaults.annualInflow ?? "");
+  const v = verified ?? null;
+  const [income, setIncome] = useState(v ? v.incomeBasis : defaults.incomeBasis);
+  const [annual, setAnnual] = useState(v && defaults.fromAnnual ? v.annualInflow : defaults.annualInflow ?? "");
   const [principal, setPrincipal] = useState(defaults.principal);
-  const [obl, setObl] = useState(defaults.obligations.length ? defaults.obligations : [{ lender: "", monthly: "" }]);
+  const startObl = v?.obligations ?? defaults.obligations;
+  const [obl, setObl] = useState(startObl.length ? startObl : [{ lender: "", monthly: "" }]);
   const [charges, setCharges] = useState<{ label: string; amount: string }[]>([]);
   const [turnover, setTurnover] = useState(defaults.turnoverForCap ?? "");
+  const [userNote, setUserNote] = useState("");
+  const [departReason, setDepartReason] = useState("");
+  const total = (xs: { monthly: string }[]) => xs.reduce((t, x) => t + (Number(x.monthly) || 0), 0);
+  const departed = v
+    ? [
+        defaults.fromAnnual ? (Number(annual) !== Number(v.annualInflow) ? "annual inflow" : "") : Number(income) !== Number(v.incomeBasis) ? "income" : "",
+        total(obl) !== total(v.obligations ?? defaults.obligations) ? "obligations" : "",
+      ].filter(Boolean)
+    : [];
+  const usedRecommended = !!v?.recommendedPrincipal && Number(principal) === Number(v.recommendedPrincipal) && principal !== defaults.principal;
+  const adjustmentNote = v
+    ? [
+        `Figures from Automatic Statement Analysis v${v.version}${v.testData ? " (TEST DATA)" : ""}.`,
+        usedRecommended ? `Principal reduced to the amount supported by the verified figures.` : "",
+        departed.length ? `Changed from the verified ${departed.join(" and ")}: ${departReason.trim()}` : "",
+        userNote.trim(),
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : userNote;
   return (
     <ActionForm action={finalAssessmentAction}>
       <input type="hidden" name="applicationId" value={applicationId} />
+      <input type="hidden" name="adjustmentNote" value={adjustmentNote} />
+      {v && (
+        <div className={`alert ${v.testData ? "alert-warn" : "alert-info"}`} role="note">
+          <span>
+            {v.testData ? <strong>Test data: not a Periculum result. </strong> : null}
+            Pre-filled from Automatic Statement Analysis v{v.version}. Confirm the figures, or change them and give the reason. The verified originals stay on the analysis.
+            {v.recommendedPrincipal && Number(principal) !== Number(v.recommendedPrincipal) && (
+              <>
+                {" "}
+                <button type="button" className="btn btn-sm" onClick={() => setPrincipal(v.recommendedPrincipal)}>
+                  Use the supported amount (₦{Number(v.recommendedPrincipal).toLocaleString("en-NG")})
+                </button>
+              </>
+            )}
+          </span>
+        </div>
+      )}
       <input type="hidden" name="incomeBasis" value={defaults.fromAnnual ? "" : income} />
       <input type="hidden" name="annualInflow" value={defaults.fromAnnual ? annual : ""} />
       <input type="hidden" name="principal" value={principal} />
@@ -94,15 +131,15 @@ export function FinalAssessmentForm({
         )}
         <div className="field">
           <label htmlFor="fa-note">Basis and evidence</label>
-          <input id="fa-note" name="incomeBasisNote" placeholder="e.g. average of 6 months' credits" />
+          <input id="fa-note" name="incomeBasisNote" defaultValue={v?.note ?? defaults.incomeBasisNote ?? ""} placeholder="e.g. average of 6 months' credits" />
         </div>
         <div className="field">
           <label htmlFor="fa-from">Statement period from</label>
-          <input id="fa-from" name="statementFrom" type="date" defaultValue={defaults.statementFrom} required />
+          <input id="fa-from" name="statementFrom" type="date" defaultValue={v?.statementFrom || defaults.statementFrom} required />
         </div>
         <div className="field">
           <label htmlFor="fa-to">Statement period to</label>
-          <input id="fa-to" name="statementTo" type="date" defaultValue={defaults.statementTo} required />
+          <input id="fa-to" name="statementTo" type="date" defaultValue={v?.statementTo || defaults.statementTo} required />
         </div>
         <div className="field">
           <label htmlFor="fa-principal">Principal</label>
@@ -157,9 +194,15 @@ export function FinalAssessmentForm({
           Add charge
         </button>
       </fieldset>
+      {departed.length > 0 && (
+        <div className="field">
+          <label htmlFor="fa-dep">Reason for changing the verified {departed.join(" and ")}</label>
+          <input id="fa-dep" name="verifiedChangeReason" value={departReason} onChange={(e) => setDepartReason(e.target.value)} required minLength={10} placeholder="Name the evidence relied on instead of the statement analysis" />
+        </div>
+      )}
       <div className="field">
-        <label htmlFor="fa-adj">Reason for any change from the initiator&apos;s assessment</label>
-        <input id="fa-adj" name="adjustmentNote" placeholder="Required if you change inflow, obligations, principal or tenor; name the evidence relied on" />
+        <label htmlFor="fa-adj">{v ? "Other notes" : "Reason for any change from the initiator’s assessment"}</label>
+        <input id="fa-adj" value={userNote} onChange={(e) => setUserNote(e.target.value)} placeholder={v ? "Optional" : "Required if you change inflow, obligations, principal or tenor; name the evidence relied on"} />
       </div>
       <div>
         <SubmitButton className="btn btn-dark">Calculate and save final assessment</SubmitButton>
@@ -456,5 +499,89 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
         <SubmitButton disabled={disabled}>Submit pack to Credit Officer 3</SubmitButton>
       </div>
     </ActionForm>
+  );
+}
+
+/**
+ * Credit approver: propose a lower amount with a reason. The request goes to the RM to confirm with the customer,
+ * then comes back to you. Never higher than the current approved amount.
+ */
+export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: Hidden; doneHref: string; currentKobo: number }) {
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  if (!open)
+    return (
+      <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
+        Propose a lower amount…
+      </button>
+    );
+  return (
+    <ActionForm action={taskActionAction} doneHref={doneHref}>
+      {(st) => (
+        <div className="subpanel" style={{ marginTop: 0 }}>
+          <h3>Propose a lower amount</h3>
+          <Hiddens h={{ ...hidden, action: "PROPOSE_AMOUNT" }} />
+          <input type="hidden" name="proposedAmount" value={amount} />
+          <p className="small muted" style={{ marginTop: 0 }}>
+            Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.
+          </p>
+          <div className="field">
+            <label htmlFor="pa-amount">Proposed amount</label>
+            <AmountInput id="pa-amount" value={amount} onChange={setAmount} max={currentKobo - 1} invalid={!!st.fields?.proposedAmount} />
+            {st.fields?.proposedAmount && <p className="err">{st.fields.proposedAmount}</p>}
+          </div>
+          <div className="field">
+            <label htmlFor="pa-reason">Reason</label>
+            <textarea id="pa-reason" name="reason" rows={3} required minLength={10} placeholder="e.g. The customer has a pending facility of ₦30m with another bank (CRMS)." aria-invalid={!!st.fields?.reason} />
+            {st.fields?.reason && <p className="err">{st.fields.reason}</p>}
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-primary">Send to the RM</SubmitButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </ActionForm>
+  );
+}
+
+/** RM: accept the proposed amount, or decline it with the customer's reason. */
+export function AmountDecisionForm({ hidden, doneHref, toLabel }: { hidden: Hidden; doneHref: string; toLabel: string }) {
+  const [declining, setDeclining] = useState(false);
+  return (
+    <div className="stack">
+      {!declining && (
+        <ActionForm action={taskActionAction} doneHref={doneHref}>
+          <Hiddens h={{ ...hidden, action: "ACCEPT_AMOUNT" }} />
+          <div className="field">
+            <label htmlFor="am-note">Note (optional)</label>
+            <input id="am-note" name="reason" placeholder="e.g. Customer agreed by phone on 3 Dec" />
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-primary">Customer accepts {toLabel}</SubmitButton>
+            <button type="button" className="btn btn-danger" onClick={() => setDeclining(true)}>
+              Customer declines…
+            </button>
+          </div>
+        </ActionForm>
+      )}
+      {declining && (
+        <ActionForm action={taskActionAction} doneHref={doneHref}>
+          <Hiddens h={{ ...hidden, action: "DECLINE_AMOUNT" }} />
+          <div className="field">
+            <label htmlFor="am-dec">Why the customer declines</label>
+            <textarea id="am-dec" name="reason" rows={2} required minLength={3} />
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-danger">Decline {toLabel}</SubmitButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setDeclining(false)}>
+              Back
+            </button>
+          </div>
+        </ActionForm>
+      )}
+    </div>
   );
 }

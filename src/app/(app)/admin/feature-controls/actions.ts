@@ -10,7 +10,7 @@ export async function switchAction(_p: ActionState, fd: FormData): Promise<Actio
   const on = String(fd.get("enabled")) === "true";
   try {
     if (!(key in SWITCHES)) throw new Error("Unknown setting");
-    await setSwitch(ctx, key, on, String(fd.get("reason") ?? ""));
+    await setSwitch(ctx, key, on, String(fd.get("reason") ?? ""), { confirmed: fd.get("confirmed") === "on", reference: String(fd.get("reference") ?? "") });
   } catch (e) {
     return toActionError(e);
   }

@@ -3,9 +3,10 @@
  * The configuration applied by `configureForTesting` is SYNTHETIC: it fills parameters the bank has not
  * supplied so the full lifecycle can be exercised. It must never be used as real policy.
  */
+import { approvedRetailAssessment } from "@/server/domain/retail";
 import { randomUUID } from "node:crypto";
 import { db } from "../db";
-import { ctxFor, makePdf, openTaskOf, act } from "./scenario";
+import { ctxFor, makePdf, openTaskOf, act, confirmClosing } from "./scenario";
 import { uploadDocument } from "../domain/documents";
 import { proposeProductConfig, decideProductConfig, effectiveConfig, INITIAL_PRODUCT_CONFIGS, type ProductConfig } from "../domain/products";
 import { createRetailDraft, saveRetailDraft, saveProposal, recordFinalAssessment, PROPOSAL_FIELDS, type ProposalContent } from "../domain/retail";
@@ -102,7 +103,7 @@ export async function createRetailCase(o: RetailCaseOpts) {
   const initiatorEmail = INITIATORS[o.channel];
   const ctx = await ctxFor(initiatorEmail, now);
   const type: ApplicantType = o.type ?? (o.profile === "SALARY_EARNER" ? "INDIVIDUAL" : "ENTERPRISE");
-  const { id } = await createRetailDraft(ctx, { initiatorRole: INITIATOR_ROLE[o.channel], productCode: o.product, profile: o.profile, structure: o.structure ?? null, applicantType: type }, { retiredChannel: o.channel === "DO" });
+  const { id } = await createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: INITIATOR_ROLE[o.channel], productCode: o.product, profile: o.profile, structure: o.structure ?? null, applicantType: type }, { retiredChannel: o.channel === "DO" });
   const v = await vendorAccount(o.product === "ALT_DRIVE" ? "Synthetic Motors Ltd" : o.product === "ALT_POWER" ? "Synthetic Solar Ltd" : "Synthetic Distributors Ltd");
   const outlet = o.channel === "DO" ? (await db.query("SELECT id FROM locations WHERE name = $1", [o.outlet ?? "Yaba Altbox"])).rows[0].id : null;
   const origination = o.channel === "DO" ? null : (await db.query("SELECT id FROM locations WHERE active AND rm_origination ORDER BY name LIMIT 1")).rows[0]?.id ?? null;
@@ -217,7 +218,7 @@ export async function recordFinal(id: string, o: { incomeBasisKobo?: number; ann
 /** Credit appraisal and approvals through to offer preparation. */
 export async function driveCredit(id: string, now = new Date()) {
   await recordFinal(id, {}, now);
-  await act(id, "APPROVE", {}, now);
+  await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." }, now);
   const t = await openTaskOf(id);
   const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
   await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);
@@ -235,9 +236,10 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);
   await generateOffer(ctx, id);
-  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
+  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
     await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
+  await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
   await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
@@ -246,7 +248,8 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   await uploadDocument(await ctxFor(do1.email!, now), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("crms") });
   await act(id, "OKAY", { crmsLogged: true }, now);
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
-  const principal = (await db.query("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'FINAL' AND superseded_at IS NULL", [id])).rows[0].inputs.principalKobo;
+  // The approved terms in force (an accepted lower amount replaces the first credit approval's principal).
+  const principal = (await approvedRetailAssessment(db, id))!.inputs.principalKobo;
   void app;
   await act(id, "BOOK_FACILITY", { facilityBooking: { bookingRef, principalKobo: Number(principal), firstDueDate: addDaysToDateString(lagosDate(now), 30), branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" } }, now);
   return bookingRef;

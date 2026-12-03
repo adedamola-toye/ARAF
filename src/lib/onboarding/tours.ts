@@ -155,7 +155,6 @@ const CRM_AGENT: TourStep[] = [
   help,
 ];
 const STAFF: TourStep[] = [
-  { title: "Salary advance (retired)", body: "Staff Salary Advance has been retired. Your past requests stay available for reference.", target: null, href: "/staff-request" },
   help,
 ];
 

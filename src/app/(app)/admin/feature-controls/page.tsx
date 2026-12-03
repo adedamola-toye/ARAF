@@ -1,9 +1,10 @@
 import { requireSuperAdmin } from "../guard";
 import { db } from "@/server/db";
-import { switchHistory, switchState, type SwitchKey } from "@/server/domain/switches";
+import { NEEDS_BANK_APPROVAL, switchHistory, switchState, type SwitchKey } from "@/server/domain/switches";
 import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
 import { SwitchForm } from "./SwitchForm";
+import { readerCredentialPresent } from "@/server/ai/document-reader-model";
 
 export const metadata = { title: "Feature controls" };
 
@@ -24,6 +25,14 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["Every facility needs its own Divisional Head decision (current behaviour).", "Bouquets and their audit history are kept; an open bouquet cannot be concurred while this is off."],
   },
+  AI_DOCUMENT_READER: {
+    on: [
+      "ARAF reads every current, virus-checked document on open facilities one after the other (PDF and images), then checks the documents against each other and against the request.",
+      "Each document is sent to the AI provider (Anthropic Claude) to be read. Turning this on records the Bank's approval (D-15): you confirm it and give the approval reference, and both are kept in the change history.",
+      "Officers see what each document appears to be, its key details and anything to check. Readings are suggestions: nothing is verified, approved, rejected or blocked by them. Full BVNs and account numbers are never stored.",
+    ],
+    off: ["No document is sent to the AI provider (current behaviour).", "Readings already made are kept but hidden."],
+  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],
@@ -32,7 +41,7 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
 
 export default async function FeatureControls() {
   await requireSuperAdmin();
-  const keys: SwitchKey[] = ["BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER"];
+  const keys: SwitchKey[] = ["BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER", "AI_DOCUMENT_READER"];
   const rows = await Promise.all(keys.map(async (k) => ({ k, s: await switchState(db, k), h: await switchHistory(db, k) })));
   return (
     <>
@@ -55,7 +64,12 @@ export default async function FeatureControls() {
                   <ul className="small">{EXPLAIN[k].off.map((t) => <li key={t}>{t}</li>)}</ul>
                 </div>
               </div>
-              <SwitchForm k={k} enabled={s.enabled} />
+              {k === "AI_DOCUMENT_READER" && (
+                <p className="small" role="status">AI provider key on the server: {readerCredentialPresent() ? "configured" : "not configured (set it in the server environment; it is never shown here). Documents are read only when this switch is ON and the key is configured"}.</p>
+              )}
+              <div className="subpanel">
+                <h3>Change this setting</h3>
+              <SwitchForm k={k} enabled={s.enabled} approval={NEEDS_BANK_APPROVAL[k]} />
               <details style={{ marginTop: "var(--space-3)" }}>
                 <summary className="small">Change history ({h.length})</summary>
                 {h.length ? (
@@ -64,6 +78,7 @@ export default async function FeatureControls() {
                       <li key={i}>
                         {formatLagos(x.occurred_at)} · {x.actor ?? "system"} · {x.before ? "ON" : "OFF"} → {x.after ? "ON" : "OFF"}
                         {x.reason ? ` · ${x.reason}` : ""}
+                        {x.approval_ref ? ` · Bank approval ${x.approval_ref}` : ""}
                       </li>
                     ))}
                   </ul>
@@ -71,6 +86,7 @@ export default async function FeatureControls() {
                   <p className="small muted">Not changed since it was introduced.</p>
                 )}
               </details>
+              </div>
             </section>
           ) : null,
         )}

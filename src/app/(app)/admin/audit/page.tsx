@@ -8,6 +8,8 @@ import { pageHref } from "@/components/SortHeader";
 import { OutcomeChip } from "@/components/Status";
 import { auditRows } from "@/server/audit-query";
 import { AUDIT_CATEGORIES, auditContext, auditLabel, redactDetails } from "@/lib/audit-events";
+import { chainStatus } from "@/server/audit-chain";
+import { VerifyChain } from "./ChainPanel";
 
 export const metadata = { title: "System audit" };
 
@@ -19,14 +21,33 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   const rows = await auditRows(db, sp, size + 1, (page - 1) * size);
   const exportHref = `/admin/audit/export?${new URLSearchParams(Object.entries(sp).filter(([k, v]) => v && k !== "page") as [string, string][]).toString()}`;
   const more = rows.length > size;
+  const chain = await chainStatus(db);
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Audit trail</h1>
-          <p>Append-only. Per-request and per-customer trails: filter by request ID or customer ID. Client IP (server-observed via trusted proxy configuration) and device metadata are recorded separately.</p>
+          <p>Append-only and hash-chained, so any change or removal is detected. Per-request and per-customer trails: filter by request ID or customer ID. Client IP (server-observed via trusted proxy configuration) and device metadata are recorded separately.</p>
         </div>
       </div>
+      <section className="card" aria-labelledby="h-chain" style={{ marginBottom: 16 }}>
+        <div className="card-head">
+          <h2 id="h-chain">Integrity</h2>
+          <VerifyChain />
+        </div>
+        <p className="small" style={{ margin: 0 }}>
+          {chain.last ? (
+            chain.last.ok ? (
+              <><span className="badge badge-green">Intact</span> Last checked {formatLagos(chain.last.checked_at)}: {Number(chain.last.rows_checked).toLocaleString()} records.</>
+            ) : (
+              <><span className="badge badge-red">Check failed</span> {formatLagos(chain.last.checked_at)}: chain row {chain.last.broken_seq}. {chain.last.detail}</>
+            )
+          ) : (
+            <>Not checked yet. The daily check runs automatically.</>
+          )}{" "}
+          {chain.sealed.toLocaleString()} records sealed{chain.unsealed ? `, ${chain.unsealed.toLocaleString()} waiting to be sealed (within a minute)` : ""}.
+        </p>
+      </section>
       <form className="filters" method="get">
         <div className="field"><label htmlFor="ref">Request ID</label><input id="ref" name="ref" defaultValue={sp.ref ?? ""} /></div>
         <div className="field"><label htmlFor="customer">Customer ID</label><input id="customer" name="customer" defaultValue={sp.customer ?? ""} /></div>

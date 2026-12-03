@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { db } from "@/server/db";
 import { audits, resetDb } from "./helpers";
-import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf } from "@/server/demo/scenario";
+import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf, confirmClosing } from "@/server/demo/scenario";
 import { CREDIT_PERSON, TestBureau } from "@/server/demo/altphones-scenario";
 import { applyConfig, approveRetailTemplates, completeAll, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, passRetailCreditChecks, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
@@ -16,7 +16,7 @@ import { closingStatus, generateClosingDocuments, remitaValues, saveRepaymentAcc
 import { saveCorporateGsiTemplate } from "@/server/domain/document-settings";
 import { buildGsiPdf, GSI_DECLARATIONS } from "@/server/domain/closing-pdfs";
 import { completeConfirmation, dispatchForApplication, invoiceConfirmationBlocker, returnConfirmation } from "@/server/domain/invoice-confirmation";
-import { uploadDocument } from "@/server/domain/documents";
+import { removeDocument, uploadDocument } from "@/server/domain/documents";
 import { checklistStatus, saveChecklist, STANDARD_CHECKLIST } from "@/server/domain/closing-checklist";
 import { archiveOne, runFacilityArchives, updateHandover } from "@/server/domain/facility-archive";
 import { explainAccess } from "@/app/(app)/requests/new/catalogue";
@@ -70,8 +70,8 @@ describe("1. WakeelBoost is offered to Relationship Managers", () => {
   });
 });
 
-describe("2–5. SeedFi Fail: continue offline", () => {
-  it("a low score is kept on record, cannot be submitted online, and directs the customer offline", async () => {
+describe("2–5. SeedFi Fail: Proceed with Reason", () => {
+  it("a low score is kept on record and cannot be submitted online without a reason", async () => {
     const id = await vf({ submit: false });
     const rm = await ctxFor(RM);
     bureau.score = 500;
@@ -79,7 +79,7 @@ describe("2–5. SeedFi Fail: continue offline", () => {
     expect((await app(id)).stage).toBe("DRAFT");
     expect((await audits("CREDIT_CHECK_LOW_SCORE")).length).toBe(1);
     await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready/);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/must continue offline/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Fail result.*Proceed with Reason.*concur/);
     expect((await db.query("SELECT outcome FROM credit_checks WHERE application_id = $1", [id])).rows[0].outcome).toBe("FAIL");
   });
 });
@@ -257,7 +257,7 @@ describe("Authorised retail letters sent to the customer", () => {
     let m = await mails();
     expect(m).toHaveLength(1);
     expect(m[0].to_addresses).toEqual(["amina@example.com"]);
-    expect(m[0].cc_addresses).toEqual([RM]);
+    expect(m[0].cc_addresses).toEqual([RM, "unit.head@altbank.ng"]); // the RM and the Unit Head are copied
     expect(m[0].attachment_document_ids).toHaveLength(3);
     expect(m[0].subject).toMatch(/offer/i);
     expect(m[0].body_text).toMatch(/GSI mandate form/);
@@ -350,11 +350,33 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     const { DEFAULT_CHECKLISTS } = await import("@/server/domain/closing-checklist");
     await saveChecklist(admin, "VENDOR_FINANCING:BUSINESS_OWNER", DEFAULT_CHECKLISTS["VENDOR_FINANCING:BUSINESS_OWNER"].map((i) => (i.code === "REMITA_MANDATE" ? { ...i, required: true } : i)), "Remita mandates are now mandatory for vendor financing.");
     void STANDARD_CHECKLIST;
-    for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Remita/);
     await uploadDocument(rm, { applicationId: id, category: "REMITA_MANDATE", filename: "remita.pdf", data: makePdf("remita") });
+    await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     expect((await app(id)).stage).toBe("CO3_PACK_REVIEW");
+  });
+
+  it("the RM can remove a file uploaded in error at the pack stage, with a reason; the earlier version comes back", async () => {
+    const id = await vf();
+    await toOfferPreparation(id);
+    const rm = await ctxFor(RM);
+    const good = await uploadDocument(rm, { applicationId: id, category: "SIGNED_OFFER", filename: "signed-offer.pdf", data: makePdf("signed offer") });
+    const wrong = await uploadDocument(rm, { applicationId: id, category: "SIGNED_OFFER", filename: "other-customer-offer.pdf", data: makePdf("wrong customer") });
+    const cur = async () => (await db.query("SELECT id FROM documents WHERE application_id = $1 AND category = 'SIGNED_OFFER' AND superseded_at IS NULL", [id])).rows.map((r) => r.id);
+    expect(await cur()).toEqual([wrong.id]);
+    // Nobody else can remove it, and the RM must say why.
+    await expect(removeDocument(await ctxFor("tl.lagos@altbank.ng"), wrong.id, "Wrong file uploaded")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(removeDocument(rm, wrong.id, "")).rejects.toMatchObject({ code: "VALIDATION" });
+    await removeDocument(rm, wrong.id, "Another customer's signed offer uploaded by mistake");
+    expect(await cur()).toEqual([good.id]);
+    const a = (await audits("DOCUMENT_REMOVED")).at(-1);
+    expect(a.reason).toMatch(/by mistake/);
+    expect(a.details.restoredVersion).toBe(good.version);
+    // A file a reviewer has already marked cannot be removed this way.
+    await db.query("UPDATE documents SET review_status = 'ACCEPTED' WHERE id = $1", [good.id]);
+    await expect(removeDocument(rm, good.id, "Changed my mind about it")).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("disbursement waits for the invoice confirmation", async () => {
@@ -363,7 +385,8 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     await toOfferPreparation(id);
     const rm = await ctxFor(RM);
     await uploadDocument(rm, { applicationId: id, category: "SUPPLIER_INVOICE", filename: "inv.pdf", data: makePdf("inv") });
-    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     const co3 = await openTaskOf(id);
     await uploadDocument(await ctxFor(co3.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });

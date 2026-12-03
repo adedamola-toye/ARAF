@@ -20,7 +20,7 @@ export async function createDraftAction(_p: ActionState, fd: FormData): Promise<
   const { ctx } = await requireUser();
   let id: string;
   try {
-    id = (await createDraft(ctx, { initiatorRole: str(fd, "initiatorRole"), applicantType: str(fd, "applicantType") as ApplicantType, customerCategory: str(fd, "customerCategory") || null })).id;
+    id = (await createDraft(ctx, { initiatorRole: str(fd, "initiatorRole"), applicantType: str(fd, "applicantType") as ApplicantType, customerCategory: str(fd, "customerCategory") || null, daoCode: str(fd, "daoCode"), branchCode: str(fd, "branchCode") || null })).id;
   } catch (e) {
     return toActionError(e);
   }
@@ -99,12 +99,12 @@ export async function uploadDocumentAction(_p: ActionState, fd: FormData): Promi
   }
 }
 
-/** Remove an uploaded document while the request is still a draft or under correction. */
-export async function deleteDocumentAction(documentId: string): Promise<{ ok: boolean; error?: string }> {
+/** Remove a document uploaded in error (see removeDocument for who may and when). */
+export async function deleteDocumentAction(documentId: string, reason?: string): Promise<{ ok: boolean; error?: string }> {
   const { ctx } = await requireUser();
   if (!/^[0-9a-f-]{36}$/i.test(documentId)) return { ok: false, error: "Document not found." };
   try {
-    await removeDocument(ctx, documentId);
+    await removeDocument(ctx, documentId, typeof reason === "string" ? reason.slice(0, 500) : null);
     revalidatePath("/requests", "layout");
     return { ok: true };
   } catch (e) {
@@ -150,6 +150,7 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
       rmPhotoConfirmed: fd.get("rmPhotoConfirmed") === "on" || fd.get("rmPhotoConfirmed") === "true",
       contractStepsConfirmed: fd.get("contractStepsConfirmed") === "on" || fd.get("contractStepsConfirmed") === "true",
       verification: parseVerification(fd.get("verification")),
+      proposedAmountKobo: action === "PROPOSE_AMOUNT" ? (parseNairaToKobo(str(fd, "proposedAmount")) ?? -1) : null,
       facilityBooking:
         action === "BOOK_FACILITY"
           ? {

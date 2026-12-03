@@ -10,7 +10,8 @@ import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { DomainError } from "@/server/errors";
 import { getCase } from "@/server/domain/views";
-import { signDocumentLink, CATEGORY_LABEL, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, PACK, type DocumentRow } from "@/server/domain/documents";
+import { signDocumentLink, CATEGORY_LABEL, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, type DocumentRow } from "@/server/domain/documents";
+import { checklistStatus } from "@/server/domain/closing-checklist";
 import { STAGE_LABELS, stageLabel, ACTION_LABELS, allowedActions, type Stage, type TaskAction } from "@/server/domain/stages";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { APPLICANT_TYPE_LABELS, assetCostKobo, type DraftData } from "@/server/domain/application-data";
@@ -33,8 +34,18 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
 import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
+import { ClosingConfirmations } from "./ClosingConfirmations";
+import { DocTiles } from "@/components/DocTiles";
+import { InsuranceCard } from "./InsuranceCard";
+import { insuranceInstruction } from "@/server/domain/insurance";
+import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
+import { facilityState } from "@/server/domain/facility-timeline";
+import { FacilityTimeline } from "./FacilityTimeline";
+import { ReadingNote, ReadingPanel } from "./DocumentReading";
+import { documentReadingView, type DocumentReadingView } from "@/server/domain/document-reader";
 import { RecordsCard } from "./RecordsCard";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
+import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 
@@ -48,9 +59,10 @@ const TABS = [
   ["overview", "Overview"],
   ["documents", "Documents"],
   ["assessment", "Assessment"],
+  ["intelligence", "ARAF Intelligence"],
   ["activity", "Activity"],
 ] as const;
-const TAB_ALIASES: Record<string, string> = { summary: "overview", history: "activity", audit: "activity" };
+const TAB_ALIASES: Record<string, string> = { summary: "overview", history: "activity", audit: "activity", analysis: "intelligence", statements: "intelligence" };
 
 /** Milestones for the progress timeline (presentation only; maps existing stages). */
 const MILESTONES: { label: string; stages: Stage[] }[] = [
@@ -124,6 +136,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const myTask = c.openTask && c.openTask.assignee_id === session.staffId && roles.includes(c.openTask.assignee_role) ? c.openTask : null;
   const rawTab = sp.tab ? TAB_ALIASES[sp.tab] ?? sp.tab : "overview";
   const tab = (TABS.find(([k]) => k === rawTab)?.[0] ?? "overview") as (typeof TABS)[number][0];
+  const fi = await loadFi(c, session.staffId, roles);
   const previewDoc = sp.doc ? c.documents.find((d) => d.id === sp.doc) ?? null : null;
   const link = (docId: string, mode: "view" | "download") => signDocumentLink(docId, session.staffId, session.sessionId, mode);
   const tabHref = (t: string, extra: SP = {}) => {
@@ -143,6 +156,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const next = committed ? await nextTask(db, session.staffId, new Date(), myTask?.id ?? null) : null;
   const retail = app.workflow === "RETAIL";
   const milestones = retail ? RETAIL_MILESTONES : MILESTONES;
+  const timeline = await facilityState(db, app.id, new Date());
   const mIndex = (st: Stage) => milestones.findIndex((m) => m.stages.includes(st));
   const current = mIndex(app.stage as Stage);
   const stoppedStage = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage);
@@ -172,15 +186,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             {app.product_label && <span className="badge badge-yellow">{app.product_label}</span>}
             {app.suspended_at && <span className="badge badge-red">Suspended</span>}
           </div>
+          <p className="case-customer">{app.customer_name || "Customer not entered yet"}</p>
           <dl className="case-facts">
-            <div>
-              <dt>Customer</dt>
-              <dd>{app.customer_name || "Draft"}</dd>
-            </div>
-            <div>
-              <dt>Amount</dt>
-              <dd className="tnum">{formatKobo(app.requested_amount_kobo)}</dd>
-            </div>
             <div>
               <dt>Applicant</dt>
               <dd>{APPLICANT_TYPE_LABELS[app.applicant_type as keyof typeof APPLICANT_TYPE_LABELS]}</dd>
@@ -194,7 +201,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </div>
           </dl>
         </div>
-        <div className="row">
+        <div className="case-side">
+          <div className="case-amount">
+            <span className="eyebrow">Requested</span>
+            <span className="v tnum" data-private="">{formatKobo(app.requested_amount_kobo)}</span>
+          </div>
+          <div className="row">
           {roles.includes("SUPER_ADMIN") && c.openTask && (
             <Link className="btn btn-ghost" href={`/admin/exceptions?ref=${encodeURIComponent(app.ref)}`}>
               Reroute case
@@ -216,6 +228,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               {app.stage === "DRAFT" ? "Continue draft" : "Edit and resubmit"}
             </Link>
           )}
+          </div>
         </div>
       </div>
 
@@ -230,6 +243,8 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           );
         })}
       </ol>
+
+      {timeline && app.stage !== "DRAFT" && <FacilityTimeline s={timeline} />}
 
       {committed && (
         <div className="alert alert-success" role="status" style={{ marginBottom: 12 }}>
@@ -273,8 +288,9 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             ))}
           </nav>
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
-          {tab === "documents" && <Documents c={c} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} />}
+          {tab === "documents" && <Documents c={c} reading={await documentReadingView(db, c.app.id)} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
+          {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
           {tab === "activity" && (
             <>
               <History c={c} link={link} />
@@ -296,10 +312,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </Link>
           )}
           <CadPanel appId={app.id} stage={app.stage} workflow={app.workflow} staffId={session.staffId} />
-          {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
-          <ClosingDocuments appId={app.id} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
-          <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
-          {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
+          {/* What is happening now comes first; credit checks sit together; request controls follow. */}
           {!myTask && c.openTask && (
             <div className="card">
               <p className="eyebrow">Current step</p>
@@ -316,6 +329,11 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               </p>
             </div>
           )}
+          {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
+          <ClosingDocuments appId={app.id} viewerId={session.staffId} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
+          <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
+          {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
+          {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
           {!c.openTask && <ClosureCard c={c} compact />}
           {previewDoc && <Preview doc={previewDoc} link={link} closeHref={tabHref("documents")} />}
         </aside>
@@ -538,7 +556,7 @@ function docStatus(d: DocumentRow) {
   return <span className="badge badge-green"><CheckCircle2 className="icon" aria-hidden="true" />Current</span>;
 }
 
-function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Case; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean }) {
+function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, showEarlier }: { c: Case; reading: DocumentReadingView; link: (id: string, m: "view" | "download") => string; tabHref: (t: string, e?: SP) => string; previewId: string | null; myTask: Case["openTask"]; isInitiator: boolean; showEarlier: boolean }) {
   const stage = c.app.stage as Stage;
   const uploadStage = myTask ? (myTask.stage as Stage) : isInitiator && stage === "DRAFT" ? "DRAFT" : null;
   const retail = c.app.workflow === "RETAIL";
@@ -546,17 +564,41 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
   const cats = uploadStage ? (byStage[uploadStage] ?? []).filter((x) => !(c.app.applicant_type === "INDIVIDUAL" && x === "CAC_CERTIFICATE")) : [];
   const canReview = retail && !!myTask && retailDocReviewable(myTask.stage);
   const current = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
+  const earlierCount = c.documents.filter((d) => d.superseded_at).length;
+  const folders = DOCUMENT_FOLDERS.map((f) => ({ ...f, docs: c.documents.filter((d) => folderOf(d.category) === f.code) })).filter((f) => f.docs.length);
   return (
     <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <p className="small muted" style={{ margin: 0 }}>
+          {current.length} current document(s) in {folders.length} folder(s){earlierCount ? `, ${earlierCount} earlier version(s) kept` : ""}.
+        </p>
+        {c.documents.length > 0 && (
+          <div className="row">
+            <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents`}><Download {...ic} />Download all (ZIP)</a>
+            {earlierCount > 0 && <a className="btn btn-sm" href={`/api/requests/${c.app.id}/documents?earlier=1`}>With earlier versions</a>}
+          </div>
+        )}
+      </div>
+      <ReadingPanel v={reading} applicationId={c.app.id} />
       <div className="table-wrap">
         <table className="data responsive">
-          <caption className="sr-only">All documents retained on this request</caption>
+          <caption className="sr-only">All documents retained on this request, by folder</caption>
           <thead>
             <tr><th>Category and file</th><th>Uploaded</th><th>Version</th><th><span className="sr-only">Open</span></th></tr>
           </thead>
-          <tbody>
-            {c.documents.length === 0 && <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>}
-            {c.documents.map((d) => (
+          {c.documents.length === 0 && (
+            <tbody>
+              <tr><td colSpan={4} className="empty"><FileText {...ic} />No documents yet.</td></tr>
+            </tbody>
+          )}
+          {folders.map((f) => (
+            <tbody key={f.code}>
+              <tr className="group-row">
+                <th colSpan={4} scope="rowgroup">
+                  {f.label} <span className="muted small">· {f.docs.filter((d) => !d.superseded_at).length}</span>
+                </th>
+              </tr>
+              {f.docs.filter((d) => !d.superseded_at || previewId === d.id || showEarlier).map((d) => (
               <tr key={d.id} className={previewId === d.id ? "selected-row" : undefined}>
                 <td className="small" data-label="Document" style={{ minWidth: 200 }}>
                   <strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong>
@@ -566,6 +608,7 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
                   {d.meta?.coverageFrom && <div className="muted">Covers {d.meta.coverageFrom} to {d.meta.coverageTo}</div>}
                   {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected by reviewer: {d.review_reason}</span>}
                   {d.review_status === "ACCEPTED" && <span className="badge badge-green">Accepted by reviewer</span>}
+                  {reading.on && !d.superseded_at && <ReadingNote r={reading.byDocument[d.id]} />}
                 </td>
                 <td className="small" data-label="Uploaded" style={{ minWidth: 150 }}>
                   {d.uploader_name}
@@ -582,17 +625,27 @@ function Documents({ c, link, tabHref, previewId, myTask, isInitiator }: { c: Ca
                       <Link className="btn btn-sm" href={tabHref("documents", { doc: d.id })} aria-label={`Preview ${d.filename} version ${d.version_no}`}><Eye {...ic} />Preview</Link>
                       <a className="btn btn-sm" href={link(d.id, "download")} aria-label={`Download ${d.filename} version ${d.version_no}`}><Download {...ic} />Download</a>
                       {canReview && !d.superseded_at && !d.generated && <DocReview documentId={d.id} />}
-                      {(uploadStage === "DRAFT" || uploadStage === "INITIATOR_CORRECTION") && !d.superseded_at && !d.generated && <DeleteDocumentButton documentId={d.id} />}
+                      {!d.superseded_at && !d.generated && (uploadStage === "DRAFT" || uploadStage === "INITIATOR_CORRECTION" ? (
+                        <DeleteDocumentButton documentId={d.id} />
+                      ) : (
+                        myTask && d.uploaded_by === myTask.assignee_id && new Date(d.uploaded_at) >= new Date(myTask.assigned_at) && !d.review_status && <DeleteDocumentButton documentId={d.id} needsReason />
+                      ))}
                     </div>
                   ) : (
                     <span className="small muted">Unavailable</span>
                   )}
                 </td>
               </tr>
-            ))}
-          </tbody>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
+      {earlierCount > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          <Link href={tabHref("documents", showEarlier ? {} : { earlier: "1" })}>{showEarlier ? "Hide earlier versions" : `Show ${earlierCount} earlier version(s)`}</Link>. Nothing is overwritten: a replaced document stays as an earlier version.
+        </p>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
         Every officer authorised on this request can view and download all retained versions. Links expire after 5 minutes; every view and download is audited.
       </p>
@@ -790,7 +843,7 @@ function History({ c, link }: { c: Case; link: (id: string, mode: "view" | "down
 
 /** Readable history of the request: what happened, who did it, previous and new state, comments and references. */
 async function CaseAudit({ appId, showAll, allHref, coreHref, exportHref }: { appId: string; showAll: boolean; allHref: string; coreHref: string; exportHref: string | null }) {
-  const NOISE = ["CASE_VIEW", "DOCUMENT_VIEW", "DOCUMENT_DOWNLOAD", "DOCUMENT_SCAN_CLEAN", "DRAFT_SAVED", "APPROVAL_VERIFIED"];
+  const NOISE = ["CASE_VIEW", "DOCUMENT_VIEW", "DOCUMENT_DOWNLOAD", "DOCUMENT_SCAN_CLEAN", "DRAFT_SAVED", "APPROVAL_VERIFIED", "RETURN_PROMPT_SEEN"];
   const rows = (await db.query(
     `SELECT e.occurred_at, e.action, e.outcome, e.actor_role, e.stage, e.reason, e.details, s.full_name, e.document_version
        FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 ${showAll ? "" : "AND NOT (e.action = ANY($2))"} ORDER BY e.id DESC LIMIT 300`,
@@ -1033,7 +1086,14 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const generated = c.documents.filter((d) => d.category === "GENERATED_OFFER");
       const pdfs = c.documents.filter((d) => d.category === "GENERATED_OFFER_PDF");
       const signed = c.documents.filter((d) => d.category === "SIGNED_OFFER");
-      const missing = ["GENERATED_OFFER", ...PACK].filter((p) => !has(p));
+      // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
+      // owner needs the Kafala bond; WakeelBoost does not).
+      const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
+      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
+      const ins = await insuranceInstruction(db, app.id);
+      if (ins) body.push(<InsuranceCard key="ins" ins={ins} canConfirm />);
+      const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
+      const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(
         <div key="terms" className="summary-box small">
           <p className="eyebrow">Approved terms</p>
@@ -1060,13 +1120,20 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
           </div>,
         );
       body.push(
-        <ul key="cl" className="checklist">
-          <Check ok={has("GENERATED_OFFER")}>Offer letter generated from the bank template</Check>
-          {PACK.map((p) => <Check key={p} ok={has(p)}>{CATEGORY_LABEL[p]}</Check>)}
-        </ul>,
+        <DocTiles
+          key="tiles"
+          applicationId={app.id}
+          title="Documents for the offer pack"
+          intro="Upload each one on its own card."
+          items={[
+            { code: "GENERATED_OFFER", label: "Offer letter generated from the bank template", required: true, onFile: has("GENERATED_OFFER"), readOnly: true, note: "Prepared by ARAF" },
+            ...packItems.map((p) => ({ code: p.code, label: p.label, required: p.required, onFile: p.onFile, readOnly: !uploadable.includes(p.code) })),
+            { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING, required: false, onFile: has("SUPPORTING") },
+          ]}
+        />,
       );
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...PACK, "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
-      if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.map((m) => CATEGORY_LABEL[m]).join(", ")}.</Blocked>);
+      body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={pack.filter((c) => c.confirmation && c.code !== "INSURANCE_TRANSACTIONS").map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }))} canEdit />);
+      if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);
       body.push(<TaskButton key="s" hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={missing.length > 0} doneHref={doneHref} />);
       break;
     }

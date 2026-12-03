@@ -70,7 +70,7 @@ export default async function Schedules() {
           <h2>Weekly Divisional Head report</h2>
           <p className="small">
             Every Sunday at {String(dh.hour).padStart(2, "0")}:{String(dh.minute).padStart(2, "0")} (Africa/Lagos): the week just ending and month to date, bank-wide. Financing headlines, business line and product breakdown,
-            approval turnaround by stage, SLA reminders, the pipeline at the time of sending, controls, decisions by stage, AltPhones and Staff Salary Advance, and the cumulative figures of every unit and team
+            approval turnaround by stage, SLA reminders, the pipeline at the time of sending, controls, decisions by stage, AltPhones, and the cumulative figures of every unit and team
             (each Unit Head&apos;s unit, each RBE&apos;s Non-DBC team, the Merchant Officer line and every other function, plus an all-staff total). At the same time each Unit Head and Team Lead
             can receive their own team&apos;s individual figures.
           </p>

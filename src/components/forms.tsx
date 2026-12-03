@@ -54,7 +54,14 @@ export function SubmitButton({
       aria-disabled={pending || disabled}
       onClick={confirm ? (e) => { if (!window.confirm(confirm)) e.preventDefault(); } : undefined}
     >
-      {pending ? "Working…" : children}
+      {pending ? (
+        <>
+          <span className="btn-spinner" aria-hidden="true" />
+          Working…
+        </>
+      ) : (
+        children
+      )}
     </button>
   );
 }
@@ -70,7 +77,7 @@ export function FormMessages({ state }: { state: FormState }) {
   if (!state.error && !state.message) return null;
   const fieldErrors = state.fields ? Object.entries(state.fields) : [];
   return (
-    <div role={state.error ? "alert" : "status"} className={`alert ${state.error ? "alert-error" : "alert-success"}`}>
+    <div key={state.nonce} role={state.error ? "alert" : "status"} className={`alert ${state.error ? "alert-error alert-shake" : "alert-success pulse-confirm"}`}>
       <span>
         {state.error ? <strong>Not completed: </strong> : null}
         {state.error ?? state.message}

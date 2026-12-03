@@ -9,6 +9,7 @@
  *    net of reversals equal the booked principal, and the Disbursement team reconciles it;
  *  - completing the application's operational steps never closes an outstanding facility.
  */
+import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
 import type { Db, Tx } from "../db";
 import { withTx } from "../db";
@@ -112,6 +113,7 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
   const out = computeAffordability(rules, inputs);
   if (out.result === "BLOCKED" || out.totalPayableKobo === null) throw gate("The approved terms cannot be scheduled: the rate convention is not configured.");
   const principal = Number(inputs.principalKobo);
+  if (overPlatformMax(principal)) throw gate(PLATFORM_MAX_MESSAGE);
   if (b.principalKobo !== principal) throw invalid("The booked principal must equal the approved principal.", { principalKobo: `Approved principal is ${formatKobo(principal)}.` });
   const ben = await beneficiaryRevalidation(tx, app, ctx.now);
   if (ben.length) throw gate(`Beneficiary revalidation required: ${ben.join(" ")}`);
@@ -155,7 +157,9 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
       });
   }
   if (app.product_code && (PRODUCT_MANAGER_BOOKING_PRODUCTS as readonly string[]).includes(app.product_code)) {
-    const pms = await notifyRoleHolders(tx, ctx.now, ["PRODUCT_MANAGER"], {
+    // AltPower has its own Product Manager role; the other retail products use the general Product Manager desk.
+    const pmRoles = app.product_code === "ALT_POWER" ? ["ALTPOWER_PRODUCT_MANAGER", "PRODUCT_MANAGER"] : ["PRODUCT_MANAGER"];
+    const pms = await notifyRoleHolders(tx, ctx.now, pmRoles, {
       kind: "PRODUCT_MANAGER_BOOKED",
       title: `${app.ref}: facility booked`,
       body: `${app.product_label ?? app.product_code} facility ${ref} was booked for ${app.customer_name ?? "the customer"} (${formatKobo(principal)}).`,
@@ -223,7 +227,7 @@ export async function paymentPosition(q: Db, facilityId: string, principal: numb
  * events (same reference and type) are ignored idempotently. A new attempt may not be initiated while an
  * earlier attempt's outcome is uncertain. Manual events need evidence.
  */
-export async function recordPaymentEvent(ctx: Ctx, appId: string, e: PaymentEventInput, source: "MANUAL_EVIDENCE" | "INTEGRATION" = "MANUAL_EVIDENCE") {
+export async function recordPaymentEvent(ctx: Ctx, appId: string, e: PaymentEventInput, source: "MANUAL_EVIDENCE" = "MANUAL_EVIDENCE") {
   const actor = ctx.actor;
   return withTx(async (tx) => {
     const app = await lockApp(tx, appId);
@@ -430,7 +434,7 @@ async function requireCollections(tx: Tx, staffId: string) {
 }
 
 /** Record a repayment (manual with evidence, or from an integration). Idempotent per facility + reference. */
-export async function recordRepayment(ctx: Ctx, facilityId: string, p: { eventType: "RECEIVED" | "REVERSED"; amountKobo: number; valueDate: string; reference: string; evidenceDocumentIds: string[] }, source: "MANUAL_EVIDENCE" | "INTEGRATION" = "MANUAL_EVIDENCE") {
+export async function recordRepayment(ctx: Ctx, facilityId: string, p: { eventType: "RECEIVED" | "REVERSED"; amountKobo: number; valueDate: string; reference: string; evidenceDocumentIds: string[] }, source: "MANUAL_EVIDENCE" = "MANUAL_EVIDENCE") {
   const actor = ctx.actor;
   return withTx(async (tx) => {
     if (source === "MANUAL_EVIDENCE") {

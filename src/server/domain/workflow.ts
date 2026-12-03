@@ -11,11 +11,14 @@
  *   6. writes audit events and outbox notifications.
  * See docs/WORKFLOW.md for the state map.
  */
+import { freezeOriginator, resolveOriginator } from "./booking-directory";
+import { emitFacilityEvent } from "../autopilot";
 import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs";
+import { promptInsurance } from "./insurance";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
-import { requireExceptionAck, settleCreditException } from "./credit-exception";
+import { requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
 import { enterTeamLeadReview } from "./photo-review";
 import { activeHold, bookingBlockers } from "./cad";
 import { checkVerification, recordVerification } from "./verification";
@@ -51,12 +54,15 @@ import { activeCalculator, calculatorUsableForApproval, findCalculator } from ".
 import { currentCleanDocuments } from "./documents";
 import { isInitiatorRole, isLegacyInitiatorRole, type InitiatorRole } from "./roles";
 import { routeForAmount } from "./routing";
+import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { creditBandForApp, pinWorkflow } from "./approval-workflows";
 import { pricingSettingsAt } from "./pricing";
 import { pinRouting, resolveRouting } from "./rm-routing";
 import { BUSINESS_REVIEW_STAGES, COMMENT_REQUIRED_STAGES, CREDIT_APPROVAL_STAGES, REASON_REQUIRED, STAGE_LABELS, allowedActions, type Stage, type TaskAction } from "./stages";
 import { LEGACY_REF_PREFIX, PLATFORM_NAME } from "../brand";
-import { retailDispatch, retailResubmit, submitRetail } from "./retail";
+import { enterRetailStage, retailDispatch, retailResubmit, retailRoute, ROUTING_RULES, submitRetail } from "./retail";
+import { nextStage, routeFor, type ApprovalStage, type ResolvedRoute } from "@/lib/approval-workflow";
+import { definitionForApp } from "./approval-workflows";
 import { recordRequestLedger } from "./wallet";
 
 export interface ActionResult {
@@ -115,8 +121,13 @@ export async function moveTo(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, chosen
   app.stage = stage;
   app.status = statusForStage(stage, app.status);
   await audit(tx, ctx, { action: "STAGE_CHANGED", applicationId: app.id, stage, details: { from, to: stage } });
+  // ARAF Autopilot: recorded in this transaction, dispatched by the worker only if the change commits.
+  await emitFacilityEvent(tx, { applicationId: app.id, event: "STAGE_CHANGED", stage, payload: { from, to: stage }, at: ctx.now });
   await settleCreditException(tx, app.id, stage, ctx.now);
-  if (stage === "OFFER_PREPARATION") await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
+  if (stage === "OFFER_PREPARATION") {
+    await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
+    await promptInsurance(tx, app.id, ctx.now);
+  }
   if (stage === "TEAM_LEAD_REVIEW") await enterTeamLeadReview(tx, app, ctx.now);
   if (chosen) return openTask(tx, ctx, app, stage, chosen, note);
   return null;
@@ -225,7 +236,7 @@ export interface DraftInput {
   expectedLockVersion?: number | null;
 }
 
-export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null }) {
+export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applicantType: ApplicantType; customerCategory?: string | null; daoCode?: string | null; branchCode?: string | null }) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   if (!isLegacyInitiatorRole(p.initiatorRole)) throw forbidden("WakeelBoost is initiated by Relationship Managers, Agent Network Managers and Merchant Officers.");
@@ -248,16 +259,18 @@ export async function createDraft(ctx: Ctx, p: { initiatorRole: string; applican
     const seq = (await tx.query<{ n: string }>("SELECT nextval('application_ref_seq') AS n")).rows[0].n;
     if (p.initiatorRole === "DELIGHT_OFFICER") throw invalid("Delight Officers initiate retail products only.");
     const ref = `${LEGACY_REF_PREFIX}-${lagosDate(ctx.now).slice(0, 4)}-${String(seq).padStart(6, "0")}`;
+    const originator = await resolveOriginator(tx, ctx, { staffId: actor.staffId, typedDao: p.daoCode, typedBranch: p.branchCode, region: ra.region, businessUnit: ra.business_unit });
+    const daoCode = originator.daoCode;
     const app = (
       await tx.query<{ id: string }>(
-        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile)
-         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER') RETURNING id`,
-        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now],
+        `INSERT INTO applications (ref, applicant_type, initiator_id, initiator_role, region, business_unit, status, stage, created_at, updated_at, workflow, product_code, product_label, customer_profile, originator)
+         VALUES ($1,$2,$3,$4,$5,$6,'DRAFT','DRAFT',$7,$7,'WAKEELBOOST','WAKEELBOOST','WakeelBoost','BUSINESS_OWNER',$8) RETURNING id`,
+        [ref, p.applicantType, actor.staffId, p.initiatorRole, ra.region, ra.business_unit, ctx.now, JSON.stringify(originator)],
       )
     ).rows[0];
     await tx.query(
       `INSERT INTO application_versions (application_id, version_no, data, created_by, created_at) VALUES ($1,1,$2,$3,$4)`,
-      [app.id, JSON.stringify(draftDataSchema.parse({})), actor.staffId, ctx.now],
+      [app.id, JSON.stringify(draftDataSchema.parse({ daoCode, branchCode: originator.branchCode ?? "" })), actor.staffId, ctx.now],
     );
     await audit(tx, ctx, { action: "DRAFT_CREATED", actorRole: p.initiatorRole, applicationId: app.id, stage: "DRAFT", details: { ref, applicantType: p.applicantType, productCode: "WAKEELBOOST", customerCategory: "BUSINESS_OWNER" } });
     return { id: app.id, ref };
@@ -435,6 +448,7 @@ async function finaliseVersionForSubmission(tx: Tx, ctx: Ctx, app: AppRow): Prom
     now: ctx.now,
     maxTenorMonths: Math.min(6, (await pricingSettingsAt(tx, ctx.now)).maxTenorMonths),
   });
+  if (overPlatformMax(version.data.requestedAmountKobo)) errors.requestedAmountKobo = PLATFORM_MAX_MESSAGE;
   if (version.data.requestedAmountKobo !== null && !errors.requestedAmountKobo) {
     try {
       routeForAmount(version.data.requestedAmountKobo);
@@ -494,6 +508,9 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can submit this request.");
       if (app.stage !== "DRAFT") throw conflict("This request has already been submitted.");
       if (!(await holdsRole(tx, actor.staffId, app.initiator_role))) throw forbidden("Your initiator role is no longer active.");
+      // Booking attribution is refreshed from the staff directory and frozen at submission.
+      const typed = (await tx.query<{ dao: string | null; branch: string | null }>("SELECT data->>'daoCode' AS dao, data->>'branchCode' AS branch FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
+      await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], { dao: typed?.dao || null, branch: typed?.branch || null });
       if (app.workflow === "RETAIL") return submitRetail(tx, ctx, app);
       await finaliseVersionForSubmission(tx, ctx, app);
       // Follow the initiator's current state/team so a draft created before a role move is routed correctly.
@@ -504,25 +521,11 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       await tx.query("UPDATE applications SET submitted_at = $2 WHERE id = $1", [app.id, ctx.now]);
       const wf = await pinWorkflow(tx, app, ctx.now);
       await audit(tx, ctx, { action: "REQUEST_SUBMITTED", actorRole: app.initiator_role, applicationId: app.id, customerId: app.customer_id, stage: "DRAFT", details: { versionId: app.current_version_id, workflowVersion: wf.version, workflowVersionId: wf.id } });
-      // Merchant Officer hierarchy: a Lead's request goes to their Head; a Head's request goes straight to credit
-      // (never back to the originator for self-review).
-      if (app.initiator_role === "MERCHANT_OFFICER_LEAD") {
-        await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", await chooseAssignee(tx, app, "MO_HEAD_REVIEW"));
-        await persistApp(tx, app, ctx.now);
-        return { applicationId: app.id, stage: app.stage, message: "Request submitted to the Merchant Officer Head." };
-      }
-      if (app.initiator_role === "MERCHANT_OFFICER_HEAD") {
-        const msg = await routeToCredit(tx, ctx, app);
-        await persistApp(tx, app, ctx.now);
-        return { applicationId: app.id, stage: app.stage, message: `Request submitted. ${msg}` };
-      }
-      const chosen = await chooseAssignee(tx, app, "BUSINESS_ENDORSEMENT", {
-        preferred: app.initiator_role === "RM" ? app.selected_rbe_id : null,
-        requirePreferred: app.initiator_role === "RM",
-      });
-      await moveTo(tx, ctx, app, "BUSINESS_ENDORSEMENT", chosen);
+      // The approval route configured for WakeelBoost (pinned above). A Merchant Officer Lead's request goes to
+      // their Head; a Head's request skips their own stage (never back to the originator for self-review).
+      const msg = await advance(tx, ctx, app, null);
       await persistApp(tx, app, ctx.now);
-      return { applicationId: app.id, stage: app.stage, message: "Request submitted for business endorsement." };
+      return { applicationId: app.id, stage: app.stage, message: `Request submitted. ${msg}` };
     }),
   );
 }
@@ -570,6 +573,8 @@ export interface TaskActionInput {
   contractStepsConfirmed?: boolean;
   /** Approval verification checklist acknowledgement (required for positive approval decisions). */
   verification?: VerificationInput | null;
+  /** Retail credit approver: the lower amount proposed (PROPOSE_AMOUNT). */
+  proposedAmountKobo?: number | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {
@@ -597,13 +602,19 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         if (REASON_REQUIRED.includes(input.action) && (!reason || reason.length < 3)) {
           throw invalid("A reason is required for this action.", { reason: "Enter a reason." });
         }
+        if (task.assignee_role === "CX_CREDIT_REVIEWER" && input.action === "APPROVE" && (!reason || reason.length < 10)) {
+          throw invalid("Add your CX review comment (at least 10 characters). It is shown to the approvers who follow.", { reason: "CX review comment required." });
+        }
         if ((app.workflow === "RETAIL" || task.stage === "CX_CREDIT_REVIEW") && COMMENT_REQUIRED_STAGES.includes(task.stage) && (!reason || reason.length < 10)) {
           throw invalid("Record your recommendation or decision with supporting comments (at least 10 characters).", { reason: "Comments are required." });
         }
         ctx.actor = { ...actor, activeRole: task.assignee_role };
         const subject = { kind: "APPLICATION" as const, id: app.id, ref: app.ref, lockVersion: app.lock_version, versionId: task.version_id, stage: task.stage, action: input.action, role: task.assignee_role, policy: app.approval_policy ?? null, workflow: app.workflow, taskId: task.id };
         const checklist = checkVerification(subject, input.verification);
-        if (app.workflow === "RETAIL") await requireExceptionAck(tx, app, task);
+        if (app.workflow === "RETAIL") {
+          await requireExceptionAck(tx, app, task);
+          await requireExceptionConcurrence(tx, app, task, input.action);
+        }
         // A CAD hold blocks moving the request forward at disbursement (returns and corrections stay available).
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
           const hold = await activeHold(tx, app.id);
@@ -653,32 +664,21 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
       app.endorser_id = ctx.actor!.staffId;
-      // Non-DBC route: RBE approval, then CX credit review (before any Credit Officer).
-      if (app.routing_segment === "NON_DBC") {
-        const cx = await chooseAssignee(tx, app, "CX_CREDIT_REVIEW", { preferred: app.cx_reviewer_id ?? null });
-        await moveTo(tx, ctx, app, "CX_CREDIT_REVIEW", cx);
-        return cx.staffId ? "Approved by the RBE. Sent to CX credit review." : "Approved by the RBE. No eligible CX Credit Reviewer is available; the request is in the assignment exception queue.";
-      }
-      // A Merchant Officer's request: Lead endorsement, then the Merchant Officer Head.
-      if (app.initiator_role === "MERCHANT_OFFICER") {
-        await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", await chooseAssignee(tx, app, "MO_HEAD_REVIEW"));
-        return "Endorsed. Sent to the Merchant Officer Head.";
-      }
-      return `Endorsed. ${await routeToCredit(tx, ctx, app)}`;
+      return `${app.routing_segment === "NON_DBC" ? "Approved by the RBE." : "Endorsed."} ${await advance(tx, ctx, app, "BUSINESS_ENDORSEMENT")}`;
     }
     case "CX_CREDIT_REVIEW": {
       if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
       await setCxReviewer(tx, app, ctx.actor!.staffId);
-      return `CX credit review recommended. ${await routeToCredit(tx, ctx, app)}`;
+      return `CX credit review recommended. ${await advance(tx, ctx, app, "CX_CREDIT_REVIEW")}`;
     }
     case "MO_HEAD_REVIEW": {
       if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
       app.mo_head_id = ctx.actor!.staffId;
-      return `Endorsed by the Merchant Officer Head. ${await routeToCredit(tx, ctx, app)}`;
+      return `Endorsed by the Merchant Officer Head. ${await advance(tx, ctx, app, "MO_HEAD_REVIEW")}`;
     }
     case "FIRST_CREDIT_REVIEW": {
       if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
@@ -731,10 +731,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
           details: { assessmentId: assessment.id, totalDsr: assessment.dsr_percent, evidence: docs.filter((d) => d.category === "DSR_EXCEPTION_EVIDENCE").map((d) => ({ id: d.id, version: d.version_no })) },
         });
       }
-      const chosen = await chooseAssignee(tx, app, "SECOND_CREDIT_REVIEW", { preferred: app.second_reviewer_id, random: true });
-      app.second_reviewer_id = chosen.staffId;
-      await moveTo(tx, ctx, app, "SECOND_CREDIT_REVIEW", chosen);
-      return "Approved. Assigned for second credit review.";
+      return `Approved. ${await advance(tx, ctx, app, "FIRST_CREDIT_REVIEW")}`;
     }
     case "SECOND_CREDIT_REVIEW":
     case "UNIT_HEAD_REVIEW":
@@ -743,10 +740,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       const assessment = await latestAssessment(tx, app.id);
       await recordDecision(tx, ctx, app, task, a, reason, assessment?.id ?? null);
       await completeTask(tx, ctx, task, a);
-      const next: Stage = task.stage === "SECOND_CREDIT_REVIEW" ? "UNIT_HEAD_REVIEW" : task.stage === "UNIT_HEAD_REVIEW" ? "DIVISIONAL_HEAD_REVIEW" : "OFFER_PREPARATION";
-      const chosen = await chooseAssignee(tx, app, next, {});
-      await moveTo(tx, ctx, app, next, chosen);
-      return next === "OFFER_PREPARATION" ? "Approved. The initiator has been assigned to prepare the signed offer pack." : `Approved. Sent to ${STAGE_LABELS[next]}.`;
+      return `Approved. ${await advance(tx, ctx, app, task.stage as Stage)}`;
     }
     case "CREDIT_CORRECTION": {
       if (a === "REQUEST_INITIATOR") return returnToInitiator(tx, ctx, app, task, reason!);
@@ -814,6 +808,8 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         await moveTo(tx, ctx, app, "DISBURSEMENT_CORRECTION", chosen, reason ?? undefined);
         return "Sent back to Credit Officer 3 for correction.";
       }
+      // Evidence that the CRMS code was logged, as for retail (Dec 2026).
+      if (!(await currentCleanDocuments(tx, app.id)).some((d) => d.category === "CRMS_EVIDENCE")) throw gate("Upload the evidence that the CRMS code was logged before selecting Okay.");
       if (!input.crmsLogged) throw gate('Toggle "Logged CRMS" before selecting Okay.');
       const blockers = await disbursementBlockers(tx, app);
       if (blockers.length) throw gate(`Not ready for disbursement. ${blockers.join(" ")}`);
@@ -942,6 +938,78 @@ export async function setCxReviewer(tx: Tx, app: AppRow, staffId: string | null)
   await tx.query("UPDATE applications SET cx_reviewer_id = $2 WHERE id = $1", [app.id, staffId]);
 }
 
+// ------------------------------------------------------------------ configurable approval route
+
+/** The approval route this request follows (its pinned workflow version, with the routing rules applied). */
+export async function approvalRoute(tx: Tx, app: AppRow, now: Date): Promise<ResolvedRoute> {
+  if (app.workflow === "RETAIL") return retailRoute(tx, app, now);
+  const def = await definitionForApp(tx, app);
+  return routeFor(def, {
+    amountKobo: Number(app.requested_amount_kobo),
+    initiatorRole: app.initiator_role,
+    segment: app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
+  });
+}
+
+/**
+ * Move a request from `from` (null: just submitted) to the next stage on its configured approval route, or to
+ * offer preparation when no approval stage remains. Stages passed over by a routing rule (nobody approves their
+ * own request) are recorded. Returns the outcome message.
+ */
+export async function advance(tx: Tx, ctx: Ctx, app: AppRow, from: Stage | null, note?: string): Promise<string> {
+  const route = await approvalRoute(tx, app, ctx.now);
+  const next = nextStage(route, from);
+  const lo = from ? route.all.indexOf(from as ApprovalStage) : -1;
+  const hi = next ? route.all.indexOf(next) : route.all.length;
+  for (const s of route.skipped) {
+    const at = route.all.indexOf(s.stage);
+    if (at > lo && at < hi) await audit(tx, ctx, { action: "ROUTING_RULE_APPLIED", applicationId: app.id, stage: s.stage, reason: ROUTING_RULES[s.rule], details: { rule: s.rule, skippedStage: s.stage, route: route.key, policy: app.approval_policy ?? null, initiatorRole: app.initiator_role } });
+  }
+  if (!next) {
+    if (!route.stages.some((s) => ["FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "CX_CREDIT_REVIEW"].includes(s)))
+      await audit(tx, ctx, { action: "NO_CREDIT_REVIEW_ON_ROUTE", applicationId: app.id, stage: "OFFER_PREPARATION", details: { route: route.key, note: "The configured route has no credit review: the offer and disbursement use the submitted terms." } });
+    const chosen = await chooseAssignee(tx, app, "OFFER_PREPARATION", {});
+    await moveTo(tx, ctx, app, "OFFER_PREPARATION", chosen, note);
+    return "The initiator has been assigned to prepare the signed offer pack.";
+  }
+  return enterStage(tx, ctx, app, next as Stage, note);
+}
+
+/** Enter one approval stage: choose the approver the stage's own rules require and open the task. */
+async function enterStage(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, note?: string): Promise<string> {
+  const queued = (label: string) => `No eligible ${label} is available; the request is in the assignment exception queue.`;
+  if (stage === "SECOND_CREDIT_REVIEW") {
+    // Credit route by amount, when no first credit review set it (e.g. the CX policy, or a route without one).
+    if (!app.route) app.route = (await creditBandForApp(tx, app, Number(app.requested_amount_kobo))).route;
+    const chosen = await chooseAssignee(tx, app, "SECOND_CREDIT_REVIEW", { preferred: app.second_reviewer_id, random: true });
+    app.second_reviewer_id = chosen.staffId;
+    await moveTo(tx, ctx, app, "SECOND_CREDIT_REVIEW", chosen, note);
+    return chosen.staffId ? (app.workflow === "RETAIL" ? "Assigned for independent second credit review." : "Assigned for second credit review.") : queued("concurring credit reviewer");
+  }
+  if (stage === "UNIT_HEAD_REVIEW" || stage === "DIVISIONAL_HEAD_REVIEW") {
+    const chosen = await chooseAssignee(tx, app, stage, {});
+    await moveTo(tx, ctx, app, stage, chosen, note);
+    return chosen.staffId ? `Sent to ${STAGE_LABELS[stage]}.` : queued(stage === "UNIT_HEAD_REVIEW" ? "Unit Head" : "Divisional Head");
+  }
+  if (app.workflow === "RETAIL") return enterRetailStage(tx, ctx, app, stage, note);
+  if (stage === "FIRST_CREDIT_REVIEW") return routeToCredit(tx, ctx, app);
+  if (stage === "BUSINESS_ENDORSEMENT") {
+    const chosen = await chooseAssignee(tx, app, "BUSINESS_ENDORSEMENT", { preferred: app.initiator_role === "RM" ? app.selected_rbe_id : null, requirePreferred: app.initiator_role === "RM" });
+    await moveTo(tx, ctx, app, "BUSINESS_ENDORSEMENT", chosen, note);
+    return app.routing_segment === "NON_DBC" ? "Sent to the RBE for approval." : "Sent for business endorsement.";
+  }
+  if (stage === "CX_CREDIT_REVIEW") {
+    const cx = await chooseAssignee(tx, app, "CX_CREDIT_REVIEW", { preferred: app.cx_reviewer_id ?? null });
+    await moveTo(tx, ctx, app, "CX_CREDIT_REVIEW", cx, note);
+    return cx.staffId ? "Sent to CX credit review." : queued("CX Credit Reviewer");
+  }
+  if (stage === "MO_HEAD_REVIEW") {
+    await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", await chooseAssignee(tx, app, "MO_HEAD_REVIEW"), note);
+    return "Sent to the Merchant Officer Head.";
+  }
+  throw gate(`${STAGE_LABELS[stage] ?? stage} is not available for this product.`);
+}
+
 /** WakeelBoost: after business review, route by amount to first credit review. */
 async function routeToCredit(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
   const route = await creditBandForApp(tx, app, Number(app.requested_amount_kobo));
@@ -1009,15 +1077,17 @@ export async function creditCorrection(tx: Tx, ctx: Ctx, app: AppRow, task: Task
  */
 export async function concurAsDivisionalHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, reason: string, details: Record<string, unknown>): Promise<string> {
   if (task.stage !== "DIVISIONAL_HEAD_REVIEW" || task.status !== "OPEN") throw conflict(`${app.ref} is no longer awaiting Divisional Head concurrence.`);
-  if (app.workflow === "RETAIL") await requireExceptionAck(tx, app, task);
+  if (app.workflow === "RETAIL") {
+    await requireExceptionAck(tx, app, task);
+    await requireExceptionConcurrence(tx, app, task, "APPROVE");
+  }
   const actor = ctx.actor!;
   ctx.actor = { ...actor, activeRole: task.assignee_role };
   try {
     const assessment = await latestAssessment(tx, app.id);
     await recordDecision(tx, ctx, app, task, "APPROVE", reason, assessment?.id ?? null);
     await completeTask(tx, ctx, task, "APPROVE", { bouquet: details });
-    const chosen = await chooseAssignee(tx, app, "OFFER_PREPARATION", {});
-    await moveTo(tx, ctx, app, "OFFER_PREPARATION", chosen);
+    await advance(tx, ctx, app, "DIVISIONAL_HEAD_REVIEW");
     await persistApp(tx, app, ctx.now);
     await audit(tx, ctx, {
       action: "TASK_APPROVE",
@@ -1085,6 +1155,8 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
     await invalidateCreditApprovals(tx, ctx, app, "Material underwriting fields changed on resubmission");
     await tx.query("UPDATE credit_assessments SET superseded_at=$2 WHERE application_id=$1 AND superseded_at IS NULL", [app.id, ctx.now]);
     await resolveAllCorrections(tx, ctx, app, "SUPERSEDED_BY_MATERIAL_CHANGE");
+    // A route with no first credit review: the material change restarts the configured route from the beginning.
+    if (!(await approvalRoute(tx, app, ctx.now)).stages.includes("FIRST_CREDIT_REVIEW")) return `Material change detected: the approval route starts again. ${await advance(tx, ctx, app, null, "Material change")}`;
     // The reviewer who returned the case keeps it when the route still allows them; a route change can make
     // them ineligible and the reviewer pool is refreshed below.
     if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
@@ -1155,6 +1227,7 @@ export function validateBooking(b: BookingInput | undefined, approvedKobo: numbe
   const errors: Record<string, string> = {};
   if (!b) throw invalid("Enter the disbursement details.");
   if (!Number.isSafeInteger(b.amountKobo) || b.amountKobo <= 0) errors.amount = "Enter the disbursed amount.";
+  else if (overPlatformMax(b.amountKobo)) errors.amount = PLATFORM_MAX_MESSAGE;
   else if (b.amountKobo > approvedKobo) errors.amount = `Disbursed amount cannot exceed the approved amount (${formatKobo(approvedKobo)}).`;
   if (!isValidDateString(b.disbursedOn)) errors.disbursedOn = "Enter the disbursement date.";
   const ref = (b.transactionRef ?? "").trim();

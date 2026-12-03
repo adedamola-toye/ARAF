@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { slaPolicy, slaStatus } from "@/server/domain/sla-reminders";
 import Link from "next/link";
 import { requireUser } from "../../_lib/auth";
@@ -8,11 +7,12 @@ import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { formatKobo } from "@/server/money";
 import { formatDuration, formatLagos } from "@/server/time";
-import { SortHeader, pageHref } from "@/components/SortHeader";
+import { pageHref } from "@/components/SortHeader";
 import { PageHeader } from "@/components/PageHeader";
-import { StageChip, WaitChip } from "@/components/Status";
-import { ArrowRight, Inbox, Search } from "lucide-react";
-import { WalletCard } from "@/components/WalletCard";
+import { StageChip } from "@/components/Status";
+import { AlarmClock, ArrowRight, Banknote, Inbox, RotateCcw, Search, Wallet } from "lucide-react";
+import { Avatar, StatTile, TileRow } from "@/components/ui/Tiles";
+import { customerReturned } from "@/server/domain/customer-pack";
 import { walletToday } from "@/server/domain/wallet";
 import { PRIORITY_LABEL, PRIORITY_ORDER, priorityClassifier, type Priority } from "@/server/domain/queue-priority";
 
@@ -21,7 +21,6 @@ export const metadata = { title: "My Action Queue" };
 export default async function QueuePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const { session, roles: myRoles } = await requireUser();
   // Employees whose only role is staff applicant have no work queue: take them to their requests.
-  if (myRoles.length === 1 && myRoles[0] === "STAFF_APPLICANT") redirect("/staff-request");
   const sp = await searchParams;
   const wallet = myRoles.includes("RM") ? await walletToday(db, session.staffId, new Date()) : null;
   const rmAssigned = myRoles.includes("RM")
@@ -53,9 +52,11 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
   };
   const sla = await slaPolicy(db);
   const exceptionIds = new Set((await db.query<{ application_id: string }>("SELECT application_id FROM credit_exceptions WHERE status = 'PENDING_REVIEW'")).rows.map((x) => x.application_id));
+  const returnedOnline = await customerReturned(db, q.rows.map((r) => r.application_id));
   const stages = [...new Set(q.facets.map((f) => f.stage))];
   const roles = [...new Set(q.facets.map((f) => f.assignee_role))];
   const filtered = all.total !== all.allTotal;
+  const queueValueKobo = withPri.reduce((t, r) => t + BigInt(r.requested_amount_kobo ?? 0), 0n).toString();
   return (
     <>
       <PageHeader
@@ -68,7 +69,14 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
           </>
         }
       />
-      {wallet && <WalletCard totalKobo={wallet.totalKobo} count={wallet.count} day={wallet.day} />}
+      {/* At a glance: what is waiting, what is late, what came back, and the value in hand. */}
+      <TileRow label="Your queue at a glance">
+        <StatTile tone="yellow" icon={<Inbox />} label="Waiting for you" value={withPri.length} hint={counts.NEW ? `${counts.NEW} new` : "Across all your roles"} href={priHref(null)} />
+        <StatTile tone="red" icon={<AlarmClock />} label="Past service time" value={counts.OVERDUE} hint={counts.OVERDUE ? "Open these first" : "Nothing overdue"} href={counts.OVERDUE ? priHref("OVERDUE") : undefined} />
+        <StatTile tone="blue" icon={<RotateCcw />} label="Returned or needs attention" value={counts.RETURNED + counts.URGENT} hint={`${counts.RETURNED} returned · ${counts.URGENT} need attention`} />
+        <StatTile tone="green" icon={<Banknote />} label="Value in your queue" value={formatKobo(queueValueKobo)} hint="Requested amounts" privateValue />
+        {wallet && <StatTile tone="violet" icon={<Wallet />} label="Requested today" value={formatKobo(wallet.totalKobo)} hint={`${wallet.count} submitted · open breakdown`} href="/wallet" privateValue />}
+      </TileRow>
       {rmAssigned.length > 0 && (
         <section className="card" aria-labelledby="h-rm" style={{ margin: "var(--space-4) 0" }}>
           <h2 id="h-rm">Assigned to you as Relationship Manager</h2>
@@ -82,13 +90,22 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
           </ul>
         </section>
       )}
-      <form className="filters" method="get" role="search" aria-label="Filter queue" style={{ marginTop: "var(--space-4)" }}>
-        <div className="field">
-          <label htmlFor="q">Search</label>
+      <div className="qtools">
+        <nav className="seg" aria-label="Priority">
+          <Link href={priHref(null)} aria-current={!pri ? "page" : undefined}>
+            All <span className="c">{withPri.length}</span>
+          </Link>
+          {PRIORITY_ORDER.filter((p) => counts[p] > 0 || pri === p).map((p) => (
+            <Link key={p} href={priHref(p)} aria-current={pri === p ? "page" : undefined}>
+              {PRIORITY_LABEL[p]} <span className={`c${p === "OVERDUE" ? " hot" : ""}`}>{counts[p]}</span>
+            </Link>
+          ))}
+        </nav>
+        <form className="qfilters" method="get" role="search" aria-label="Filter queue">
+          {pri && <input type="hidden" name="pri" value={pri} />}
+          <label htmlFor="q" className="sr-only">Request ID or customer</label>
           <input id="q" name="q" type="search" defaultValue={sp.q ?? ""} placeholder="Request ID or customer" />
-        </div>
-        <div className="field">
-          <label htmlFor="stage">Stage</label>
+          <label htmlFor="stage" className="sr-only">Stage</label>
           <select id="stage" name="stage" defaultValue={sp.stage ?? ""}>
             <option value="">All stages</option>
             {stages.map((s) => (
@@ -97,111 +114,111 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
               </option>
             ))}
           </select>
-        </div>
-        <div className="field">
-          <label htmlFor="role">Role</label>
-          <select id="role" name="role" defaultValue={sp.role ?? ""}>
-            <option value="">All my roles</option>
-            {roles.map((r) => (
-              <option key={r} value={r}>
-                {ROLE_LABELS[r as Role] ?? r}
-              </option>
-            ))}
+          {roles.length > 1 && (
+            <>
+              <label htmlFor="role" className="sr-only">Role</label>
+              <select id="role" name="role" defaultValue={sp.role ?? ""}>
+                <option value="">All my roles</option>
+                {roles.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABELS[r as Role] ?? r}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <label htmlFor="sort" className="sr-only">Sort by</label>
+          <select id="sort" name="sort" defaultValue={sp.sort ?? ""}>
+            <option value="">Most pressing first</option>
+            <option value="waiting">Longest waiting</option>
+            <option value="amount">Largest amount</option>
+            <option value="customer">Customer name</option>
+            <option value="ref">Request ID</option>
+            <option value="stage">Stage</option>
           </select>
-        </div>
-        <input type="hidden" name="sort" value={sp.sort ?? "waiting"} />
-        <input type="hidden" name="dir" value={sp.dir ?? "desc"} />
-        <button className="btn"><Search className="icon" aria-hidden="true" />Apply</button>
-        {filtered && (
-          <Link className="btn btn-ghost" href="/queue">
-            Clear filters
-          </Link>
-        )}
-      </form>
-      <nav className="tabs" aria-label="Priority">
-        <Link className="tab" href={priHref(null)} aria-current={!pri ? "page" : undefined}>
-          All ({withPri.length})
-        </Link>
-        {PRIORITY_ORDER.map((p) => (
-          <Link key={p} className="tab" href={priHref(p)} aria-current={pri === p ? "page" : undefined}>
-            {PRIORITY_LABEL[p]} ({counts[p]})
-          </Link>
-        ))}
-      </nav>
-      <div className="table-wrap">
-        <table className="data responsive">
-          <caption className="sr-only">Items awaiting your action</caption>
-          <thead>
-            <tr>
-              <SortHeader label="Request ID" col="ref" sp={sp} base="/queue" />
-              <SortHeader label="Customer" col="customer" sp={sp} base="/queue" />
-              <SortHeader label="Requested amount" col="amount" sp={sp} base="/queue" />
-              <SortHeader label="Stage" col="stage" sp={sp} base="/queue" />
-              <SortHeader label="Assigned" col="assigned" sp={sp} base="/queue" />
-              <SortHeader label="Waiting" col="waiting" sp={sp} base="/queue" />
-              <th scope="col">Required next action</th>
-              <th scope="col">
-                <span className="sr-only">Open</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {q.rows.length === 0 && (
-              <tr>
-                <td colSpan={8} className="empty">
-                  <Inbox className="icon" aria-hidden="true" />
-                  {filtered || pri ? "No items match these filters." : "You're all caught up. New applications requiring your attention will appear here."}
-                </td>
-              </tr>
-            )}
-            {q.rows.map((r) => {
-              const href = `/requests/${r.application_id}?task=${r.task_id}`;
-              const waited = now - new Date(r.assigned_at).getTime();
-              return (
-                <tr key={r.task_id} className="clickable">
-                  <td className="nowrap" data-label="Request ID">
-                    <Link className="row-link mono" href={href} aria-label={`Open ${r.ref} for ${r.customer_name ?? "customer"}`}>
-                      {r.ref}
-                    </Link>
-                  </td>
-                  <td data-label="Customer">
-                    {r.customer_name}
-                    {r.product_label && <div className="small muted">{r.product_label}</div>}
-                    {r.suspended && <span className="badge badge-red">Suspended</span>}
-                    {r.photo_skipped && <span className="badge badge-warn">Business photo not uploaded</span>}
-                    {exceptionIds.has(r.application_id) && <span className="badge badge-red">Credit score exception</span>}
-                  </td>
-                  <td className="num" data-label="Requested amount">{formatKobo(r.requested_amount_kobo)}</td>
-                  <td data-label="Stage">
-                    <StageChip stage={r.stage} />
-                    <div className="small muted">as {ROLE_LABELS[r.assignee_role as Role] ?? r.assignee_role}</div>
-                  </td>
-                  <td className="small nowrap" data-label="Assigned">{formatLagos(r.assigned_at)}</td>
-                  <td className="nowrap" data-label="Waiting">
-                    <WaitChip ms={waited} label={formatDuration(waited)} />
-                    {r.priority !== "OTHER" && r.priority !== "OVERDUE" && (
-                      <div>
-                        <span className={`badge ${r.priority === "URGENT" ? "badge-warn" : r.priority === "RETURNED" ? "badge-yellow" : "badge-blue"}`}>{PRIORITY_LABEL[r.priority]}</span>
-                      </div>
-                    )}
-                    {slaStatus(r.assigned_at, new Date(now), sla)?.overdue && (
-                      <div>
-                        <span className="badge badge-red">SLA overdue</span>
-                      </div>
-                    )}
-                  </td>
-                  <td className="small" data-label="Next action">{r.required_action}</td>
-                  <td className="row-actions">
-                    <Link className="btn btn-primary btn-sm" href={href}>
-                      Take Action <ArrowRight className="icon" aria-hidden="true" />
-                    </Link>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+          <input type="hidden" name="dir" value={sp.sort === "customer" || sp.sort === "ref" || sp.sort === "stage" ? "asc" : "desc"} />
+          <button className="btn">
+            <Search className="icon" aria-hidden="true" />
+            Apply
+          </button>
+          {filtered && (
+            <Link className="btn btn-ghost" href="/queue">
+              Clear
+            </Link>
+          )}
+        </form>
       </div>
+      <section className="qlist" aria-label="Items awaiting your action">
+        {q.rows.length > 0 && (
+          <div className="qhead" aria-hidden="true">
+            <span />
+            <span>Request</span>
+            <span>Amount</span>
+            <span>Stage</span>
+            <span>Waiting</span>
+            <span>What to do</span>
+            <span />
+          </div>
+        )}
+        {q.rows.length === 0 && (
+          <p className="qempty">
+            <Inbox className="icon" aria-hidden="true" />
+            {filtered || pri ? "No items match these filters." : "You're all caught up. New requests that need you will appear here."}
+          </p>
+        )}
+        {q.rows.map((r) => {
+          const href = `/requests/${r.application_id}?task=${r.task_id}`;
+          const waited = now - new Date(r.assigned_at).getTime();
+          const st = slaStatus(r.assigned_at, new Date(now), sla);
+          const span = st ? st.due.getTime() - new Date(r.assigned_at).getTime() : 0;
+          const pct = st ? (st.overdue ? 100 : Math.min(100, Math.max(4, (waited / Math.max(1, span)) * 100))) : 0;
+          const tone = st?.overdue ? "over" : pct >= 70 ? "warn" : "ok";
+          return (
+            <Link key={r.task_id} href={href} className={`qrow t-${tone}`} aria-label={`Open ${r.ref} for ${r.customer_name ?? "customer"}: ${STAGE_LABELS[r.stage as Stage]}, waiting ${formatDuration(waited)}${st?.overdue ? ", overdue" : ""}`}>
+              <span className="sla" aria-hidden="true" />
+              <span className="who">
+                <Avatar name={r.customer_name} size={38} />
+                <span className="who-text">
+                <b>{r.customer_name ?? "Customer not entered yet"}</b>
+                <span className="tnum">{r.ref}</span>
+                <span className="flags">
+                  {r.suspended && <span className="badge badge-red">Suspended</span>}
+                  {r.photo_skipped && <span className="badge badge-warn">Business photo not uploaded</span>}
+                  {exceptionIds.has(r.application_id) && <span className="badge badge-red">Credit score exception</span>}
+                  {r.priority === "URGENT" && <span className="badge badge-warn">Needs attention</span>}
+                  {r.priority === "RETURNED" && <span className="badge badge-yellow">Returned</span>}
+                  {r.priority === "NEW" && <span className="badge badge-blue">New</span>}
+                  {returnedOnline.has(r.application_id) && <span className="badge badge-green">Signed by the customer online</span>}
+                </span>
+                </span>
+              </span>
+              <span className="amt">
+                <span className="tnum" data-private="">{formatKobo(r.requested_amount_kobo)}</span>
+                {r.product_label && <small>{r.product_label}</small>}
+              </span>
+              <span className="stg">
+                <StageChip stage={r.stage} />
+                <small>as {ROLE_LABELS[r.assignee_role as Role] ?? r.assignee_role}</small>
+              </span>
+              <span className="wait">
+                <span className="tnum">
+                  {formatDuration(waited)}
+                  {st?.overdue ? " · overdue" : ""}
+                </span>
+                <span className="meter" title={st ? `Service time ends ${formatLagos(st.due)}` : undefined}>
+                  <i style={{ width: `${pct}%` }} />
+                </span>
+              </span>
+              <span className="todo">{r.required_action}</span>
+              <span className="go">
+                <span className={`btn btn-sm${st?.overdue ? " btn-primary" : ""}`}>
+                  Open <ArrowRight className="icon" aria-hidden="true" />
+                </span>
+              </span>
+            </Link>
+          );
+        })}
+      </section>
       <nav className="pagination" aria-label="Queue pages">
         <span className="small muted">
           Page {q.page} of {q.pages}

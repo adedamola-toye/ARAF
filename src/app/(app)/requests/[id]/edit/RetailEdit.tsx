@@ -19,8 +19,10 @@ type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | null | undefined) => (k === null || k === undefined ? "" : koboToNairaString(k).replace(/\.00$/, ""));
 
 import { CreditCheckPanel } from "@/components/CreditCheckPanel";
-import { retailCreditStatus } from "@/server/domain/retail-credit";
-import { retailCreditAction } from "../../retail-actions";
+import { currentLowScores, retailCreditStatus } from "@/server/domain/retail-credit";
+import { proceedWithReasonAction, retailCreditAction } from "../../retail-actions";
+import { ProceedWithReason } from "@/components/CreditException";
+import { openCreditException } from "@/server/domain/credit-exception";
 
 export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; staffId: string; sessionId: string; mode: "INITIATOR" | "ASSIGNED_RM" }) {
   const app = c.app;
@@ -112,6 +114,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const evidence = docs.filter((d) => ["EXCEPTION_EVIDENCE", "AFS", "BUSINESS_OPERATIONS_EVIDENCE", "BANK_STATEMENT"].includes(d.category) && d.scan_status === "CLEAN").map((d) => ({ id: d.id, label: `${CATEGORY_LABEL[d.category]}: ${d.filename}` }));
   const pre = readiness.preliminary;
   const credit = await retailCreditStatus(db, app.id, now);
+  const lowScores = await currentLowScores(db, app.id, now);
+  const openExc = await openCreditException(db, app.id);
   return (
     <>
       {header}
@@ -151,6 +155,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         beneficiaryRequired={!!readiness.config?.config.beneficiaryRequired}
         data={{
           text: {
+            daoCode: data.daoCode,
+            branchCode: data.branchCode,
             customerName: data.customerName,
             businessName: data.businessName,
             companyName: data.companyName,
@@ -185,6 +191,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
             statedMonthlySalaryKobo: k2s(data.statedMonthlySalaryKobo),
             statedMonthlyTurnoverKobo: k2s(data.statedMonthlyTurnoverKobo),
             turnoverForCapKobo: k2s(data.turnoverForCapKobo),
+            securityDepositKobo: k2s(data.securityDepositKobo),
+            otherIncomeKobo: k2s(data.otherIncomeKobo),
           },
           tenor: data.tenorMonths ? String(data.tenorMonths) : "",
           yearsInOperation: data.yearsInOperation !== null ? String(data.yearsInOperation) : "",
@@ -219,7 +227,15 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         }}
       />
       <div className="form-after stack">
-        <CreditCheckPanel persons={credit} action={retailCreditAction} hidden={{ applicationId: app.id }} canRun subjectNoun="the customer" />
+        <CreditCheckPanel
+          persons={credit}
+          action={retailCreditAction}
+          hidden={{ applicationId: app.id }}
+          canRun
+          subjectNoun="the customer"
+          rule="Every request goes through SeedFi. A Pass is submitted as normal. A Fair needs your justification. A Fail needs your reason, and each reviewer must concur with it before the request moves forward. A Seed Score is valid for 30 days."
+        />
+        {lowScores.length > 0 && <ProceedWithReason applicationId={app.id} failed={lowScores.map((f) => ({ person: f.person, score: f.score, outcome: f.outcome }))} existingReason={openExc?.rm_reason ?? null} action={proceedWithReasonAction} />}
         {proposalCard}
         {uploads}
         {readiness.config?.config.beneficiaryRequired && (

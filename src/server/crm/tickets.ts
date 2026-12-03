@@ -531,8 +531,8 @@ export async function requestInformation(ctx: Ctx, id: string, question: string,
 }
 
 /**
- * Transfer to another team (officer, Team Lead or CX Head override). The ticket enters the receiving team's
- * unassigned queue; the previous segment is closed, so time stays with the team that spent it.
+ * Reroute to another team (officer, Team Lead, CX Head or Super Admin override). The ticket enters the receiving
+ * team's unassigned queue; the previous segment is closed, so time stays with the team that spent it.
  */
 export async function transferTicket(ctx: Ctx, id: string, teamId: string, reason: string, lockVersion?: number | null) {
   const why = reasonOk(reason);
@@ -578,7 +578,7 @@ export async function escalateTicket(ctx: Ctx, id: string, reason: string) {
   });
 }
 
-/** CX Head asks a team's leads to act on a ticket (recorded on the timeline). */
+/** CX Head or Super Admin asks a team's leads to act on a ticket (recorded on the timeline). */
 export async function requestAction(ctx: Ctx, id: string, message: string) {
   const text = reasonOk(message, "message");
   return withTx(async (tx) => {

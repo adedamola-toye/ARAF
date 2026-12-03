@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Briefcase, Car, Package, Store, Zap } from "luci
 import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { PageHeader } from "@/components/PageHeader";
+import { InsuranceNotice } from "@/components/InsuranceNotice";
 import { CUSTOMER_CATEGORIES, categoryBySlug } from "@/lib/customer-types";
 import { availability, categoriesOffered, originationSettings, usesCustomerStep, visibleProducts } from "./catalogue";
 
@@ -37,6 +38,8 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
     return (
       <>
         <PageHeader eyebrow="Work" title="New Financing Request" intro="Who is the customer? This decides which products and documents apply." />
+      <InsuranceNotice />
+        <div className="new-grid">
         <form method="get" className="customer-step" data-tour="new-request">
           <fieldset>
             <legend className="step-title">
@@ -61,6 +64,17 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
             </button>
           </div>
         </form>
+        <aside className="card have-ready" aria-labelledby="h-ready">
+          <h2 id="h-ready">Have these ready</h2>
+          <ul>
+            <li>Your DAO Code and Branch Code</li>
+            <li>The customer&apos;s name, phone number and BVN</li>
+            <li>The amount and tenor the customer wants</li>
+            <li>The customer&apos;s documents for the product you choose</li>
+          </ul>
+          <p className="small muted">The exact documents depend on the product. ARAF lists them on the request and checks nothing is missing before you submit. You can save a draft at any point.</p>
+        </aside>
+        </div>
       </>
     );
   }
@@ -77,6 +91,7 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
         title="New Financing Request"
         intro={category ? `Choose the product for this ${category.title.toLowerCase()}. Each opens its own application, with the details, documents and checks that apply.` : "Choose the product. Each opens its own application, with that product's customer details, documents and checks."}
       />
+      <InsuranceNotice />
       {category && (
         <div className="category-summary" style={{ marginBottom: "var(--space-4)" }}>
           <span className="customer-icon">{CATEGORY_ICONS[category.slug]}</span>

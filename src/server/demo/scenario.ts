@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../db";
 import type { Ctx } from "../context";
 import { createDraft, saveDraft, submitApplication, performTaskAction, type TaskActionInput } from "../domain/workflow";
+import { CONFIRMATION_CODES, setClosingConfirmation } from "../domain/closing-checklist";
 import { uploadDocument } from "../domain/documents";
 import { recordAssessment } from "../domain/assessment";
 import { generateOffer } from "../domain/offer";
@@ -59,7 +60,7 @@ export function sampleData(type: ApplicantType, amountKobo: number, now = new Da
     email: "customer@example.com",
     address: "12 Market Road, Kano",
     requestedAmountKobo: amountKobo,
-    daoCode: "DAO-1001",
+    daoCode: "DAO-1001", branchCode: "0001",
     posSerial: "WKL-POS-778899",
     tenorMonths: 6,
     items: [
@@ -104,6 +105,11 @@ export async function act(appId: string, action: TaskActionInput["action"], extr
   const t = await openTaskOf(appId);
   if (!t?.email) throw new Error(`No assignee for open task on ${appId} (${t?.stage})`);
   if (t.stage === "DISBURSEMENT_CHECK" && action === "OKAY" && extra.confirmInvoice !== false) await confirmInvoiceIfNeeded(appId, now);
+  // Evidence that the CRMS code was logged (required for every product before disbursement).
+  if (t.stage === "DISBURSEMENT_CHECK" && action === "OKAY" && extra.withEvidence !== false) {
+    const has = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'CRMS_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL", [appId])).rowCount;
+    if (!has) await uploadDocument(await ctxFor(t.email, now), { applicationId: appId, category: "CRMS_EVIDENCE", filename: "crms-log.pdf", data: makePdf("CRMS code logged (synthetic)") });
+  }
   if ((t.stage === "VENDOR_CONFIRMATION" || t.stage === "FULFILMENT") && extra.withEvidence !== false) {
     const has = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'FULFILMENT_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL", [appId])).rowCount;
     if (!has) await uploadDocument(await ctxFor(t.email, now), { applicationId: appId, category: "FULFILMENT_EVIDENCE", filename: "delivery-evidence.pdf", data: makePdf("Evidence of delivery (synthetic)") });
@@ -140,7 +146,7 @@ export async function createSubmittedCase(opts: {
   const role = opts.initiator.startsWith("ANM") ? "ANM" : opts.initiator;
   const ctx = await ctxFor(email, now);
   const type = opts.type ?? "INDIVIDUAL";
-  const { id } = await createDraft(ctx, { initiatorRole: role, applicantType: type });
+  const { id } = await createDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: role, applicantType: type });
   const rbe = role === "RM" ? (await db.query("SELECT id FROM staff WHERE email = $1", [opts.rbeEmail ?? "rbe.lagos@altbank.ng"])).rows[0].id : null;
   await saveDraft(ctx, id, {
     data: { ...sampleData(type, opts.amountKobo, now), rbeId: rbe },
@@ -148,7 +154,7 @@ export async function createSubmittedCase(opts: {
     tin: type === "INDIVIDUAL" ? null : "12345678-0001",
     directors: type === "LIMITED" ? [{ fullName: "Director One", bvn: "22200000001" }, { fullName: "Director Two", bvn: "22200000002" }, { fullName: "Director Three", bvn: "22200000003" }] : undefined,
   });
-  const cats = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", ...(type === "INDIVIDUAL" ? [] : ["CAC_CERTIFICATE"])];
+  const cats = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO", ...(type === "INDIVIDUAL" ? [] : ["CAC_CERTIFICATE"])];
   for (const c of cats) await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(`${c} synthetic`) });
   await submitApplication(ctx, id, randomUUID());
   return id;
@@ -223,6 +229,13 @@ export async function preparePack(appId: string, now = new Date()) {
   for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED"]) {
     await uploadDocument(ctx, { applicationId: appId, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
+  await confirmClosing(ctx, appId);
+}
+
+/** The initiator ticks the closing-pack confirmations (monitoring pledge, Altmall line of business, repayment undertaking). */
+export async function confirmClosing(ctx: Ctx, appId: string) {
+  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
+  for (const code of CONFIRMATION_CODES) await setClosingConfirmation(ctx, appId, code, true);
 }
 
 export async function driveToClosed(appId: string, now = new Date(), txRef = `TRX${Date.now()}${Math.floor(Math.random() * 1000)}`) {

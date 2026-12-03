@@ -16,7 +16,16 @@ export interface ChecklistItem {
   required: boolean;
 }
 /** Documents a checklist may include. */
-export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];
+/** Confirmations the initiator ticks in the closing pack (no document); recorded with name and time. */
+export const CONFIRMATION_CODES = ["RM_MONITORING_PLEDGE", "ALTMALL_LINE_OF_BUSINESS", "REPAYMENT_UNDERTAKING", "INSURANCE_TRANSACTIONS"] as const;
+export const CONFIRMATION_TEXT: Record<string, string> = {
+  RM_MONITORING_PLEDGE: "I pledge to monitor this facility's performance after disbursement.",
+  ALTMALL_LINE_OF_BUSINESS: "I confirm the customer's line of business is supported on Altmall.",
+  REPAYMENT_UNDERTAKING: "I confirm the customer has undertaken to repay on time as agreed.",
+  INSURANCE_TRANSACTIONS: "I confirm the Takaful insurance debit and both transfers have been completed.",
+};
+export const isConfirmation = (code: string) => (CONFIRMATION_CODES as readonly string[]).includes(code);
+export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED", ...CONFIRMATION_CODES];
 const R = (...codes: string[]) => codes.map((code) => ({ code, required: true }));
 const O = (...codes: string[]) => codes.map((code) => ({ code, required: false }));
 const CORE = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM"];
@@ -37,6 +46,10 @@ export const CHECKLIST_LABELS: Record<string, string> = {
   GSI_FORM: "Signed GSI mandate form",
   REMITA_MANDATE: "Signed Remita / direct debit mandate",
   CONTRACT_EVIDENCE: "Structure-specific contracting evidence",
+  RM_MONITORING_PLEDGE: "RM pledge to monitor facility performance",
+  ALTMALL_LINE_OF_BUSINESS: "Customer's line of business confirmed on Altmall",
+  REPAYMENT_UNDERTAKING: "Customer's undertaking to ensure timely repayment",
+  INSURANCE_TRANSACTIONS: "Takaful insurance debited and transferred",
 };
 
 /** Checklist key: product and customer category for retail (e.g. ALT_POWER:SALARY_EARNER); WAKEELBOOST otherwise. */
@@ -45,11 +58,16 @@ export function checklistKey(app: { workflow: string; product_code: string | nul
   return app.customer_profile ? `${app.product_code}:${app.customer_profile}` : (app.product_code ?? "RETAIL");
 }
 
-/** Saved checklist for the key, else one saved for the whole product, else the default for the key, else the standard pack. */
+/** Saved checklist for the key, else one saved for the whole product, else the default for the key, else the standard pack.
+ *  The three confirmations are added (required) to any checklist that does not list them; the Super Admin can make one optional. */
 export async function checklistItems(q: Db, key: string): Promise<ChecklistItem[]> {
   const product = key.split(":")[0];
   const rows = (await q.query<{ product_code: string; items: ChecklistItem[] }>("SELECT product_code, items FROM closing_checklists WHERE product_code = ANY($1)", [[key, product]])).rows;
-  return rows.find((r) => r.product_code === key)?.items ?? rows.find((r) => r.product_code === product)?.items ?? DEFAULT_CHECKLISTS[key] ?? STANDARD_CHECKLIST;
+  const items = rows.find((r) => r.product_code === key)?.items ?? rows.find((r) => r.product_code === product)?.items ?? DEFAULT_CHECKLISTS[key] ?? STANDARD_CHECKLIST;
+  // Insurance confirmation applies while the Super Admin's insurance instruction is switched on.
+  const insuranceOn = !!(await q.query<{ enabled: boolean }>("SELECT enabled FROM insurance_settings WHERE id = 1")).rows[0]?.enabled;
+  const codes = CONFIRMATION_CODES.filter((c) => c !== "INSURANCE_TRANSACTIONS" || insuranceOn);
+  return [...items.filter((i) => i.code !== "INSURANCE_TRANSACTIONS" || insuranceOn), ...codes.filter((c) => !items.some((i) => i.code === c)).map((code) => ({ code, required: true }))];
 }
 
 export interface ChecklistStatus {
@@ -57,6 +75,8 @@ export interface ChecklistStatus {
   label: string;
   required: boolean;
   onFile: boolean;
+  /** Tick-box confirmations: who ticked and when. */
+  confirmation?: { text: string; by: string | null; at: Date | null };
 }
 
 /** The checklist for a request with what is on file (contract evidence is added when the structure has a contract sequence). */
@@ -66,7 +86,14 @@ export async function checklistStatus(q: Db, app: ChecklistApp, contractSequence
   void contractSequence;
   const items = (await checklistItems(q, checklistKey(app))).filter((i) => i.code !== "CONTRACT_EVIDENCE");
   const cats = new Set((await currentCleanDocuments(q, app.id)).map((d) => d.category));
-  return items.map((i) => ({ code: i.code, label: CHECKLIST_LABELS[i.code] ?? i.code, required: i.required, onFile: cats.has(i.code) }));
+  const ticks = new Map(
+    (await q.query<{ code: string; at: Date; by: string }>("SELECT c.code, c.confirmed_at AS at, s.full_name AS by FROM closing_confirmations c JOIN staff s ON s.id = c.confirmed_by WHERE c.application_id = $1", [app.id])).rows.map((r) => [r.code, r]),
+  );
+  return items.map((i) => {
+    if (!isConfirmation(i.code)) return { code: i.code, label: CHECKLIST_LABELS[i.code] ?? i.code, required: i.required, onFile: cats.has(i.code) };
+    const t = ticks.get(i.code);
+    return { code: i.code, label: CHECKLIST_LABELS[i.code], required: i.required, onFile: !!t, confirmation: { text: CONFIRMATION_TEXT[i.code], by: t?.by ?? null, at: t?.at ?? null } };
+  });
 }
 
 export async function missingRequired(q: Db, app: ChecklistApp, contractSequence = false): Promise<string[]> {
@@ -98,5 +125,31 @@ export async function saveChecklist(ctx: Ctx, key: string, items: ChecklistItem[
       [key, JSON.stringify(clean), actor.staffId, ctx.now],
     );
     await audit(tx, ctx, { action: "CLOSING_CHECKLIST_CHANGED", actorRole: "SUPER_ADMIN", reason: reason.trim(), details: { product: key, previous: before, next: clean } });
+  });
+}
+
+/** Stages at which the initiator can tick or untick a closing confirmation. */
+export const CONFIRMATION_STAGES = ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"];
+
+/** The initiator ticks (or unticks) a closing-pack confirmation. Audited. */
+export async function setClosingConfirmation(ctx: Ctx, appId: string, code: string, confirmed: boolean) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  if (!isConfirmation(code)) throw invalid("Unknown confirmation.");
+  await withTx(async (tx) => {
+    const app = (await tx.query<{ initiator_id: string; stage: string }>("SELECT initiator_id, stage FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
+    if (!app) throw forbidden();
+    if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
+    if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
+    if (confirmed && code === "INSURANCE_TRANSACTIONS") {
+      const ev = await tx.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'INSURANCE_PAYMENT_EVIDENCE' AND superseded_at IS NULL AND scan_status <> 'REJECTED' AND purged_at IS NULL", [appId]);
+      if (!ev.rowCount) throw invalid("Upload the evidence of the Takaful insurance payment before you confirm.");
+    }
+    if (confirmed) {
+      await tx.query("INSERT INTO closing_confirmations (application_id, code, confirmed_by, confirmed_at) VALUES ($1,$2,$3,$4) ON CONFLICT (application_id, code) DO NOTHING", [appId, code, actor.staffId, ctx.now]);
+    } else {
+      await tx.query("DELETE FROM closing_confirmations WHERE application_id = $1 AND code = $2", [appId, code]);
+    }
+    await audit(tx, ctx, { action: confirmed ? "CLOSING_CONFIRMATION_GIVEN" : "CLOSING_CONFIRMATION_WITHDRAWN", applicationId: appId, details: { code, text: CONFIRMATION_TEXT[code] } });
   });
 }

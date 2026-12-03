@@ -110,7 +110,7 @@ describe("origination and credit review", () => {
     const c = { id: await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(2_000_000), tenorMonths: 12, data: { annualInflowKobo: N(24_000_000) } }) };
     const pre = (await db.query("SELECT result, outputs FROM retail_assessments WHERE application_id = $1 AND kind = 'PRELIMINARY'", [c.id])).rows[0];
     expect(pre.outputs.dsr).toMatchObject({ denominatorKobo: N(2_000_000), annualInflowKobo: N(24_000_000) });
-    expect(pre.outputs.engineVersion).toBe("retail-affordability@2");
+    expect(pre.outputs.engineVersion).toBe("retail-affordability@3");
     await driveBusinessReview(c.id);
     expect((await openTaskOf(c.id)).stage).toBe("FIRST_CREDIT_REVIEW");
     // The reviewer verifies a lower annual inflow: refused without a reason, recorded with one.

@@ -1,7 +1,6 @@
-import { GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, ShieldCheck, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, Radar, BookOpen } from "lucide-react";
+import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
-import { staffFinancingAccess } from "@/server/staff/permission";
 import { themePreference } from "../_lib/theme";
 import { BankMark, Footer, Wordmark } from "@/components/Brand";
 import { AppearanceOptions } from "@/components/Appearance";
@@ -29,7 +28,12 @@ import { crmNavCounts, crmPrincipal, isOversight } from "@/server/crm/core";
 import Link from "next/link";
 import { PerformanceSummary } from "@/components/Performance";
 import { DailySummaryDialog } from "./performance/DailySummaryDialog";
+import { NavFeedback } from "@/components/NavFeedback";
+import { ReturnPromptDialog } from "./ReturnPromptDialog";
+import { formatLagos } from "@/server/time";
+import { pendingReturnPrompts } from "@/server/domain/return-prompts";
 import { BottomNav, type BottomItem } from "@/components/BottomNav";
+import { SearchShortcut } from "@/components/SearchShortcut";
 import { HideAmountsButton, NavCollapseButton, ShellPrefsInit } from "@/components/ShellPrefs";
 import "./araf-theme.css";
 
@@ -57,10 +61,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const canReport = roles.includes("SUPER_ADMIN") || roles.includes("REPORTING_ADMIN");
   const exceptions = isAdmin ? Number((await db.query("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id IS NULL")).rows[0].n) : 0;
   // Staff Financing appears only for profiles the backend policy authorises (e.g. never for Smile Associates).
-  const staffAccess = await staffFinancingAccess(db, session.staffId);
-  const staffOk = staffAccess.allowed;
-  // Retired: only records and payments already in motion remain (see staff/permission.ts).
-  const staffRetired = !staffAccess.allowed && staffAccess.reason === "RETIRED";
+  // Staff Salary Advance is removed for everyone: no menu, queue or count (records stay in the database).
+  const staffOk = false;
+  const staffRetired = false;
   const staffViews = staffOk || staffRetired ? viewsFor(new Set(roles)) : [];
   const staffQueueCount = staffViews.length ? await staffActionCount(db, session.staffId, new Set(roles)) : 0;
   const myOfferCount = staffOk ? Number((await db.query("SELECT count(*) AS n FROM staff_requests WHERE applicant_id = $1 AND status = 'AWAITING_SIGNED_OFFER' AND signed_offer_received_at IS NULL", [session.staffId])).rows[0].n) : 0;
@@ -69,7 +72,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const tourRole = ws ?? roles[0] ?? null;
   const welcomeDue = await onboardingDue(db, session.staffId, tourRole);
   const tours = [...new Set([tourRole, ...roles].filter(Boolean) as string[])].map((r) => ({ role: r, label: ROLE_LABELS[r as Role] ?? r, steps: tourFor(r) }));
-  const summary = !welcomeDue && (await summaryDue(db, session.staffId, new Date())) ? await dailySummary(db, session.staffId, new Date()) : null;
+  // Returned requests come first after the welcome guide; the daily summary waits for the next page load.
+  const returns = welcomeDue ? [] : await pendingReturnPrompts(db, session.staffId);
+  const summary = !welcomeDue && !returns.length && (await summaryDue(db, session.staffId, new Date())) ? await dailySummary(db, session.staffId, new Date()) : null;
   const perfTargets = await targetAccess(db, session.staffId);
   const showPerformance = roles.includes("RM") || roles.includes("TEAM_LEAD") || perfTargets.propose || perfTargets.approve;
   const showTracker = isAdmin || (retailScope?.kind === "ALL" && (await isEnabled(db, "REPAYMENT_TRACKER")));
@@ -90,6 +95,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The CRM menu must never take the app down (e.g. the web release goes live before the worker has applied migration 052).
   const crm = await crmPrincipal(db, session.staffId).catch(() => ({ staffId: session.staffId, active: true, isAdmin: false, isCxHead: false, leadTeams: [] as string[], officerTeams: [] as string[] }));
   const crmCounts = await crmNavCounts(db, crm).catch(() => ({ assigned: 0, unassigned: 0, escalated: 0 }));
+  // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
+  const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
   const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
   // Mobile bottom navigation: four destinations for the person's main job, plus More (the full menu).
   const approverOnly = !isInitiatorWs && roles.some((r) => APPROVER_NAV_ROLES.includes(r));
@@ -107,9 +114,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="shell">
       <nav className="sidenav" id="sidenav" aria-label="Main navigation">
         <div className="brand-block desktop-only">
-          <Wordmark href="/overview" />
           <BankMark />
+          <Wordmark href="/overview" />
         </div>
+        {ws && (
+          <div className="working-as desktop-only" data-tour="workspace">
+            <span className="dot" aria-hidden="true" />
+            <span>
+              <small>Working as</small>
+              <b>{ROLE_LABELS[ws]}</b>
+            </span>
+            {roles.length > 1 && <span className="small muted switch-hint">Switch in your profile menu</span>}
+          </div>
+        )}
         <div className="nav-section">
           <span className="nav-title">Workspace</span>
           {!(roles.length === 1 && roles[0] === "STAFF_APPLICANT") && (
@@ -195,7 +212,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             )}
           </div>
         )}
-        {!altWs && (showReports || showCxActivity || creditExceptionsView || showPerformance || godsEye || retailScope || (roles.includes("PRODUCT_CONFIG_APPROVER") && !isAdmin) || (canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN"))) && (
+        {!altWs && (showOutstanding || showReports || showCxActivity || creditExceptionsView || showPerformance || godsEye || retailScope || (roles.includes("PRODUCT_CONFIG_APPROVER") && !isAdmin) || (canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN"))) && (
           <div className="nav-section">
             <span className="nav-title">Performance and governance</span>
             {showPerformance && (
@@ -216,6 +233,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {godsEye && (
               <NavLink href="/executive" icon={<Gauge {...ic} />}>
                 God&apos;s Eye
+              </NavLink>
+            )}
+            {showOutstanding && (
+              <NavLink href="/reports/outstanding-documents" icon={<FileWarning {...ic} />}>
+                Outstanding documents
               </NavLink>
             )}
             {creditExceptionsView && (
@@ -458,6 +480,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/document-settings" icon={<FileText {...ic} />}>
               Document settings
             </NavLink>
+            <NavLink href="/admin/insurance" icon={<ShieldAlert {...ic} />}>
+              Insurance settings
+            </NavLink>
             <NavLink href="/admin/schedules" icon={<CalendarClock {...ic} />}>
               Scheduled emails
             </NavLink>
@@ -472,11 +497,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </NavLink>
           </div>
         )}
-        <div className="nav-section" style={{ marginTop: "auto" }}>
-          <span className="nav-title">
-            <ShieldCheck {...ic} /> {ws ? ROLE_LABELS[ws] : ""}
-          </span>
-        </div>
+        <div className="nav-foot small muted">Internal use only</div>
       </nav>
       <header className="topbar">
         <div className="topbar-left">
@@ -485,7 +506,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="mobile-only">
             <Wordmark href="/overview" />
           </span>
-          {ws && <span className="ws-indicator desktop-only">{ROLE_LABELS[ws]} workspace</span>}
+          <form className="top-search desktop-only" action="/search" role="search">
+            <Search className="icon" aria-hidden="true" />
+            <label htmlFor="top-q" className="sr-only">Find a request, customer or reference</label>
+            <input id="top-q" name="q" type="search" placeholder="Find a request, customer or reference" autoComplete="off" />
+            <kbd aria-hidden="true">/</kbd>
+          </form>
         </div>
         <div className="topbar-right">
           <HideAmountsButton />
@@ -528,6 +554,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <main className="main" id="main">
         {children}
         <OnboardingRoot role={tourRole} roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""} showWelcome={welcomeDue} tours={tours} />
+        {returns.length > 0 && <ReturnPromptDialog items={returns.map((r) => ({ ...r, returnedAt: formatLagos(r.returnedAt) }))} />}
         {summary && (
           <DailySummaryDialog name={session.fullName}>
             <PerformanceSummary s={summary} />
@@ -535,6 +562,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         )}
       </main>
       <Footer />
+      <NavFeedback />
+      <SearchShortcut />
       <BottomNav items={bottom} />
       <ShellPrefsInit />
       <IdleWatcher idleSeconds={config.sessionIdleSeconds} expiresAt={session.idleExpiresAt.toISOString()} />

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normaliseBranchCode } from "@/lib/branch";
 import { createHash } from "node:crypto";
 import { isValidDateString, lagosDate } from "../time";
 
@@ -29,6 +30,7 @@ export const draftDataSchema = z.object({
   address: text(300).default(""),
   requestedAmountKobo: z.number().int().nullable().default(null),
   daoCode: text(30).default(""),
+  branchCode: text(12).default(""),
   posSerial: text(60).default(""),
   tenorMonths: z.number().int().nullable().default(null),
   items: z.array(itemSchema).max(100).default([]),
@@ -72,7 +74,7 @@ export const TIN_RE = /^[0-9]{8,14}(-[0-9]{4})?$/;
 
 /** Required documents at submission by applicant type. */
 export function requiredSubmissionDocuments(type: ApplicantType): string[] {
-  const base = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT"];
+  const base = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO"];
   return type === "INDIVIDUAL" ? base : [...base, "CAC_CERTIFICATE"];
 }
 
@@ -107,6 +109,7 @@ export function validateForSubmission(i: SubmissionCheckInput): Record<string, s
   if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) e.email = "Customer email is not valid.";
   if (d.requestedAmountKobo === null) e.requestedAmountKobo = "Requested amount is required.";
   if (!d.daoCode) e.daoCode = "DAO code is required.";
+  if (!normaliseBranchCode(d.branchCode)) e.branchCode = "Branch Code is required.";
   if (!d.posSerial) e.posSerial = "POS serial number is required.";
   if (!d.tenorMonths || !Number.isInteger(d.tenorMonths) || d.tenorMonths < 1 || d.tenorMonths > i.maxTenorMonths) e.tenorMonths = `Tenor must be a whole number of months from 1 to ${i.maxTenorMonths}.`;
   if (d.items.length === 0) e.items = "Add at least one item to finance.";

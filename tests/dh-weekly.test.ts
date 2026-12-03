@@ -52,7 +52,7 @@ describe("Weekly Divisional Head report: delivery", () => {
     const mails = await outbox("DH_WEEKLY_REPORT");
     expect(mails.map((m) => m.to_addresses[0]).sort()).toEqual(["dh.two@altbank.ng", "div.head@altbank.ng"]);
     const body: string = mails[0].body_text;
-    for (const section of ["1. FINANCING HEADLINES", "2a. BY BUSINESS LINE", "2b. BY PRODUCT", "3. APPROVAL EFFICIENCY", "4. PIPELINE NOW", "5. CONTROLS", "6. DECISIONS BY STAGE", "7. ALTPHONES AND STAFF SALARY ADVANCE", "8. UNITS AND TEAMS — CUMULATIVE FIGURES"])
+    for (const section of ["1. FINANCING HEADLINES", "2a. BY BUSINESS LINE", "2b. BY PRODUCT", "3. APPROVAL EFFICIENCY", "4. PIPELINE NOW", "5. CONTROLS", "6. DECISIONS BY STAGE", "7. ALTPHONES", "8. UNITS AND TEAMS — CUMULATIVE FIGURES"])
       expect(body).toContain(section);
     expect(body).toMatch(/Requests submitted\s+2 · ₦3,000,000\s+2 · ₦3,000,000/);
     expect(body).toMatch(/Final approvals\s+1 · ₦1,000,000/);

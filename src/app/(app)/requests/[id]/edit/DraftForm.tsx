@@ -29,6 +29,7 @@ export interface DraftFormData {
   address: string;
   amount: string;
   daoCode: string;
+  branchCode: string;
   posSerial: string;
   tenor: string;
   items: Item[];
@@ -212,6 +213,7 @@ export function DraftForm(props: {
       email: d.email,
       address: d.address,
       daoCode: d.daoCode,
+      branchCode: d.branchCode,
       posSerial: d.posSerial,
       supplierName: d.supplierName,
       supplierAddress: d.supplierAddress,
@@ -523,6 +525,9 @@ export function DraftForm(props: {
               onChange={set("daoCode")}
               aria-invalid={!!f.daoCode}
             />
+          </Field>
+          <Field f={f} id="branchCode" label="Branch code">
+            <input id="branchCode" value={d.branchCode ?? ""} onChange={set("branchCode")} aria-invalid={!!f.branchCode} maxLength={12} autoComplete="off" style={{ textTransform: "uppercase" }} />
           </Field>
           <Field f={f} id="posSerial" label="POS serial number">
             <input

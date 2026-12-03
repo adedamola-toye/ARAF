@@ -111,6 +111,7 @@ See [EMAIL.md](EMAIL.md) for DNS and verification details.
 | `TRUSTED_PROXY_HOPS` | `1` |
 | `MAX_UPLOAD_BYTES` | `4194304` |
 | `OFFER_PDF_CONVERTER` | `none` |
+| `ANTHROPIC_API_KEY` | Needed for ARAF document reading. Nothing is sent until a Super Admin turns on **ARAF document reader** in Feature controls, which records the Bank's D-15 approval and its reference. Set it on **both** Vercel (Feature controls shows whether it is configured) and the Render worker (which does the reading). Use a staging-only key with a monthly spend limit. |
 
 4. Deploy the `staging` branch and confirm the build succeeds.
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PLATFORM_MAX_KOBO } from "@/lib/limits";
 import { z } from "zod";
 import type { Db, Tx } from "../db";
 import { maybeOne, one, withTx } from "../db";
@@ -105,6 +106,8 @@ export async function receiveApplication(ctx: Ctx, rawBody: string, idempotencyK
   const financing = BigInt(f.requested_amount_kobo);
   // Equity is paid to the merchant; only the remainder is financed.
   if (equity + financing !== purchase) throw new IntakeError(422, "AMOUNTS_INCONSISTENT");
+  // ARAF does not process transactions above ₦50,000,000.
+  if (financing > BigInt(PLATFORM_MAX_KOBO)) throw new IntakeError(422, "AMOUNT_ABOVE_PLATFORM_LIMIT");
   const bvn = s.customer.verified_bvn ?? "";
   const bvnLast4 = /^\d{11}$/.test(bvn) ? bvn.slice(-4) : null;
 

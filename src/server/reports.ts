@@ -63,7 +63,7 @@ function buildWhere(f: ReportFilters, scope: ReportScope) {
   if (f.dateFrom && DATE_RE.test(f.dateFrom)) where.push(`${col} >= ${p(lagosStart(f.dateFrom))}`);
   if (f.dateTo && DATE_RE.test(f.dateTo)) where.push(`${col} < ${p(lagosStart(addDaysToDateString(f.dateTo, 1)))}`);
   if (f.initiatorId) where.push(`a.initiator_id = ${p(f.initiatorId)}`);
-  if (f.daoCode) where.push(`v.data->>'daoCode' = ${p(f.daoCode)}`);
+  if (f.daoCode) where.push(`COALESCE(a.originator->>'daoCode', v.data->>'daoCode') = ${p(f.daoCode)}`);
   if (f.region) where.push(`a.region = ${p(f.region)}`);
   if (f.role) where.push(`a.initiator_role = ${p(f.role)}`);
   if (f.assigneeId) where.push(`ot.assignee_id = ${p(f.assigneeId)}`);
@@ -108,6 +108,7 @@ export interface ReportRow {
   initiator_role: string;
   region: string | null;
   dao_code: string | null;
+  branch_code: string | null;
   route: number | null;
   stage: Stage;
   status: string;
@@ -129,7 +130,7 @@ export async function runReport(q: Db, filters: ReportFilters, scope: ReportScop
   const { where, params } = buildWhere(filters, scope);
   const rows = (
     await q.query<ReportRow>(
-      `SELECT a.id, a.ref, a.customer_name, a.applicant_type, ini.full_name AS initiator_name, a.initiator_role, a.region, v.data->>'daoCode' AS dao_code,
+      `SELECT a.id, a.ref, a.customer_name, a.applicant_type, ini.full_name AS initiator_name, a.initiator_role, a.region, COALESCE(a.originator->>'daoCode', v.data->>'daoCode') AS dao_code, a.originator->>'branchCode' AS branch_code,
               a.route, a.stage, a.status, a.requested_amount_kobo, d.approved_amount_kobo, d.amount_kobo AS disbursed_kobo, d.transaction_ref,
               to_char(d.disbursed_on, 'YYYY-MM-DD') AS disbursed_on,
               (SELECT to_char(min(ri.due_date), 'YYYY-MM-DD') FROM repayment_instalments ri WHERE ri.application_id = a.id AND ri.due_date >= $${params.length + 1}) AS next_due,
@@ -189,6 +190,7 @@ export const EXPORT_COLUMNS: { header: string; value: (r: ReportRow) => string |
   { header: "Initiator role", value: (r) => r.initiator_role },
   { header: "State", value: (r) => r.region ?? "" },
   { header: "DAO code", value: (r) => r.dao_code ?? "" },
+  { header: "Branch code", value: (r) => r.branch_code ?? "" },
   { header: "Route", value: (r) => r.route ?? "" },
   { header: "Stage", value: (r) => STAGE_LABELS[r.stage] ?? r.stage },
   { header: "Status", value: (r) => r.status },
