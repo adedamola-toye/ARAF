@@ -33,6 +33,8 @@ export const ROLES = [
   // Staff Salary Advance
   "PRODUCT_MANAGER",
   "STAFF_APPLICANT",
+  // Retail product ownership (AltPower)
+  "ALTPOWER_PRODUCT_MANAGER",
   // Altphones
   "SMILE_ASSOCIATE",
   "BUSINESS_PERFORMANCE_MANAGER",
@@ -100,6 +102,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   COLLECTIONS_OFFICER: "Collections and servicing officer",
   PRODUCT_MANAGER: "Product Manager (salary advance)",
   STAFF_APPLICANT: "Staff member (salary advance)",
+  ALTPOWER_PRODUCT_MANAGER: "Product Manager (Altpower)",
   SMILE_ASSOCIATE: "Smile Associate (Altphones)",
   BUSINESS_PERFORMANCE_MANAGER: "Business Performance Manager (Altphones)",
   ALTPHONES_PRODUCT_MANAGER: "Altphones Product Manager",
@@ -120,8 +123,11 @@ export const RETAIL_ORG_VIEW_ROLES: readonly Role[] = ["HEAD_OF_RETAIL_SALES", "
 /** Roles that need a team on assignment (routing scope). */
 export const TEAM_SCOPED_ROLES: readonly Role[] = ["RM", "TEAM_LEAD", "DELIGHT_OFFICER"];
 
-/** Positions that may be held by at most one active person at a time. */
-export const SINGLE_HOLDER_ROLES: readonly Role[] = ["CREDIT_LEAD_1", "CREDIT_LEAD_2", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "DIVISIONAL_HEAD"];
+/**
+ * Positions that may be held by at most one active person at a time. Credit Lead roles are deliberately not
+ * here: a Credit Lead desk may have several active holders, and routing chooses one of them for each case.
+ */
+export const SINGLE_HOLDER_ROLES: readonly Role[] = ["ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "DIVISIONAL_HEAD"];
 
 /** Nigeria's 36 states plus the Federal Capital Territory. */
 export const REGIONS = [

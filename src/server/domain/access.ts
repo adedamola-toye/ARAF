@@ -62,7 +62,7 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (row.shariah) capacities.push("SHARIAH_RECIPIENT");
   // Retail scopes: assigned RM, team, outlet, retail leadership, exception authority, collections.
   const rr = (
-    await q.query<{ assigned_rm: boolean; team: boolean; outlet: boolean; leadership: boolean; exception: boolean; collections: boolean; cx_oversight: boolean }>(
+    await q.query<{ assigned_rm: boolean; team: boolean; outlet: boolean; leadership: boolean; exception: boolean; collections: boolean; cx_oversight: boolean; altpower_pm: boolean; retail_pm: boolean }>(
       `WITH a AS (SELECT * FROM applications WHERE id = $2 AND workflow = 'RETAIL'),
             mine AS (SELECT role, team FROM role_assignments WHERE staff_id = $1 AND active)
        SELECT
@@ -75,7 +75,11 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
          EXISTS (SELECT 1 FROM applications cxapp
                   WHERE cxapp.id = $2
                     AND EXISTS (SELECT 1 FROM mine WHERE role IN ('CREDIT_LEAD_1','CREDIT_LEAD_2','MERCHANT_OFFICER_HEAD','CX_GROUP_HEAD'))
-                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = cxapp.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight`,
+                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = cxapp.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND a.product_code = 'ALT_POWER'
+                   AND EXISTS (SELECT 1 FROM mine WHERE role = 'ALTPOWER_PRODUCT_MANAGER')) AS altpower_pm,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND a.product_code IN ('ALT_POWER','ALT_DRIVE','VENDOR_FINANCING')
+                   AND EXISTS (SELECT 1 FROM mine WHERE role = 'PRODUCT_MANAGER')) AS retail_pm`,
       [staffId, appId],
     )
   ).rows[0];
@@ -84,6 +88,7 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (rr?.outlet) capacities.push("OUTLET_SUPERVISOR");
   if (rr?.leadership) capacities.push("RETAIL_LEADERSHIP");
   if (rr?.cx_oversight) capacities.push("CX_OVERSIGHT");
+  if (rr?.altpower_pm || rr?.retail_pm) capacities.push("PRODUCT_MANAGER");
   if (rr?.exception) capacities.push("EXCEPTION_AUTHORITY");
   if (rr?.collections) capacities.push("COLLECTIONS");
   // A Unit Head notified that a Team Lead skipped the business photograph can open that request (read access).

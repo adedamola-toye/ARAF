@@ -11,7 +11,9 @@ import { setRmClassification } from "@/server/domain/rm-routing";
 import { financingFacts, reportScope } from "@/server/performance-report";
 import { act, driveToOffer, openTaskOf } from "@/server/demo/scenario";
 import { reviewedRequests } from "@/server/domain/views";
-import { adminAssignTask } from "@/server/domain/admin";
+import { adminAssignTask, grantRole } from "@/server/domain/admin";
+import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
+import { ROLE_LABELS } from "@/server/domain/roles";
 
 const N = (n: number) => n * 100;
 const ADMIN = "superadmin@altbank.ng";
@@ -152,3 +154,34 @@ describe("Who can open a request", () => {
   });
 });
 
+
+describe("Credit Lead and AltPower product-manager desks", () => {
+  it("lets several people hold Credit Lead, and gives AltPower its own multi-holder Product Manager role", async () => {
+    const admin = await ctxFor(ADMIN);
+    const addPerson = async (email: string, name: string) =>
+      (await db.query("INSERT INTO staff (email, full_name, region, business_unit, status) VALUES ($1,$2,'LAGOS','Credit','ACTIVE') RETURNING id", [email, name])).rows[0].id as string;
+    // lead1 already holds CREDIT_LEAD_1 in the seed; a second and third holder must be allowed.
+    for (const email of ["lead.extra1@altbank.ng", "lead.extra2@altbank.ng"]) {
+      await grantRole(admin, { staffId: await addPerson(email, email.split("@")[0]), role: "CREDIT_LEAD_1", region: "LAGOS" });
+    }
+    expect(Number((await db.query("SELECT count(*) AS n FROM role_assignments WHERE role = 'CREDIT_LEAD_1' AND active")).rows[0].n)).toBeGreaterThanOrEqual(3);
+    expect(ROLE_LABELS.ALTPOWER_PRODUCT_MANAGER).toBe("Product Manager (Altpower)");
+    // The new role is multi-holder as well.
+    for (const email of ["pm.altpower1@altbank.ng", "pm.altpower2@altbank.ng"]) {
+      await grantRole(admin, { staffId: await addPerson(email, email.split("@")[0]), role: "ALTPOWER_PRODUCT_MANAGER", region: "LAGOS" });
+    }
+    expect(Number((await db.query("SELECT count(*) AS n FROM role_assignments WHERE role = 'ALTPOWER_PRODUCT_MANAGER' AND active")).rows[0].n)).toBe(2);
+  });
+
+  it("an AltPower Product Manager can open and download statements on AltPower cases, not another product", async () => {
+    await applyConfig("ALT_POWER", syntheticConfig("ALT_POWER"));
+    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING"));
+    await staff("pm.altpower@altbank.ng", "AltPower Product-Manager", "ALTPOWER_PRODUCT_MANAGER");
+    const altPower = await createRetailCase({ channel: "RM", product: "ALT_POWER", profile: "BUSINESS_OWNER", amountKobo: N(2_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(200_000) });
+    const statement = (await listDocuments(db, altPower)).find((d) => d.category === "BANK_STATEMENT")!;
+    expect(await view(await sid("pm.altpower@altbank.ng"), altPower)).toContain("PRODUCT_MANAGER");
+    expect((await readDocumentForActor(await ctxFor("pm.altpower@altbank.ng"), statement.id, "download")).doc.id).toBe(statement.id);
+    const vendor = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(2_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(200_000) });
+    expect(await view(await sid("pm.altpower@altbank.ng"), vendor)).not.toContain("PRODUCT_MANAGER");
+  });
+});

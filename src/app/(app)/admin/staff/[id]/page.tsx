@@ -68,7 +68,7 @@ export default async function StaffDetail({ params, searchParams }: { params: Pr
       {!self && s.status === "ACTIVE" && (
         <div className="card">
           <h2>Grant role</h2>
-          <p className="small muted">Credit Lead 1/2 and the North/South ANM Lead positions have a single holder. ANM requires a state. Legal/Shariah reviewers must first be in the approved recipient group.</p>
+          <p className="small muted">The North/South ANM Lead positions have a single holder. Credit Lead 1/2 and Product Manager (Altpower) may be held by several people at once. ANM requires a state. Legal/Shariah reviewers must first be in the approved recipient group.</p>
           <GrantRoleForm
             staffId={id}
             regions={[...REGIONS]}

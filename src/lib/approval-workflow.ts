@@ -96,6 +96,7 @@ export const ROLE_NAMES: Record<string, string> = {
   ANM_LEAD_SOUTH: "ANM Lead (South)",
   BUSINESS_PERFORMANCE_MANAGER: "Business Performance Manager",
   ALTPHONES_PRODUCT_MANAGER: "Altphones Product Manager",
+  ALTPOWER_PRODUCT_MANAGER: "Product Manager (Altpower)",
 };
 
 /** The authorised approver role for each business-review stage (one role per stage type). */

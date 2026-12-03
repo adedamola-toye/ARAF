@@ -155,7 +155,9 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
       });
   }
   if (app.product_code && (PRODUCT_MANAGER_BOOKING_PRODUCTS as readonly string[]).includes(app.product_code)) {
-    const pms = await notifyRoleHolders(tx, ctx.now, ["PRODUCT_MANAGER"], {
+    // AltPower has its own Product Manager role; the other retail products use the general Product Manager desk.
+    const pmRoles = app.product_code === "ALT_POWER" ? ["ALTPOWER_PRODUCT_MANAGER", "PRODUCT_MANAGER"] : ["PRODUCT_MANAGER"];
+    const pms = await notifyRoleHolders(tx, ctx.now, pmRoles, {
       kind: "PRODUCT_MANAGER_BOOKED",
       title: `${app.ref}: facility booked`,
       body: `${app.product_label ?? app.product_code} facility ${ref} was booked for ${app.customer_name ?? "the customer"} (${formatKobo(principal)}).`,
