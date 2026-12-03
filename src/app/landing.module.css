@@ -217,3 +217,34 @@
 /* Beside the headline (tablet and desktop): scale the whole photo to fit the column and a sensible height,
    right-aligned in its column as before. */
 @media(min-width:701px){.page .photo{display:flex;justify-content:flex-end}.page .photo img{width:auto;max-height:min(520px,max(320px,62vh))}}
+/* Images blended into the page (Dec 2026, as requested). The photograph sits on a soft, rounded stage whose
+   colour is the photo's own yellow, with a warm halo that carries that yellow out into the page and a gentle
+   dissolve where the figures are cropped at the bottom. The NIFI mark drops its white box. */
+.page .photo{position:relative;isolation:isolate}
+.page .photo:before{content:"";position:absolute;z-index:-1;inset:6% -4% -2% 8%;border-radius:40%;background:radial-gradient(closest-side,rgb(255 200 59 / 42%),rgb(255 200 59 / 0));filter:blur(28px);pointer-events:none}
+.page .photo img{border-radius:28px!important;background:#fdc93b;box-shadow:0 30px 70px -34px rgb(150 100 10 / 55%),0 0 0 1px rgb(255 200 59 / 35%)!important;-webkit-mask-image:linear-gradient(to bottom,#000 82%,rgb(0 0 0 / 0) 100%);mask-image:linear-gradient(to bottom,#000 82%,rgb(0 0 0 / 0) 100%)}
+:global(html[data-theme="dark"]) .page .photo:before{background:radial-gradient(closest-side,rgb(255 200 59 / 30%),rgb(255 200 59 / 0))}
+:global(html[data-theme="dark"]) .page .photo img{box-shadow:0 30px 80px -30px rgb(0 0 0 / 70%),0 0 0 1px rgb(255 200 59 / 22%)!important}
+.page footer .footer-nifi-logo{mix-blend-mode:multiply}
+:global(html[data-theme="dark"]) .page footer .footer-nifi-logo{background:transparent!important;padding:0!important;border-radius:0!important;mix-blend-mode:normal;filter:invert(1) hue-rotate(180deg) brightness(1.15)}
+
+/* Staging, confirmation pulse and response time (Dec 2026, as requested).
+   Staging: on arrival the headline, then the photograph, then the workspace cards come in, finished within 400 ms;
+   pointing at one card quietens the others so attention lands on the choice being made.
+   Pulse: tapping a card answers at once (pressed state) and a single pulse confirms the choice.
+   Doherty threshold: every response here starts immediately and completes in under 400 ms. */
+@keyframes raf-stage-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes raf-pulse{0%{box-shadow:0 0 0 0 rgb(21 63 175 / 45%)}100%{box-shadow:0 0 0 14px rgb(21 63 175 / 0)}}
+@media (prefers-reduced-motion:no-preference){
+  .page .intro{animation:raf-stage-in .24s cubic-bezier(.2,.7,.2,1) both}
+  .page .photo{animation:raf-stage-in .28s cubic-bezier(.2,.7,.2,1) .06s both}
+  .page .roles .role{animation:raf-stage-in .2s cubic-bezier(.2,.7,.2,1) both}
+  .page .roles .role:nth-child(1){animation-delay:.1s}
+  .page .roles .role:nth-child(2){animation-delay:.13s}
+  .page .roles .role:nth-child(3){animation-delay:.16s}
+  .page .roles .role:nth-child(n+4){animation-delay:.18s}
+  .page .roles .role{transition:transform .15s,box-shadow .15s,border-color .15s,opacity .15s}
+  .page .roles:hover .role:not(:hover){opacity:.72}
+  .page .roles .role:active{transform:scale(.985)!important;transition-duration:.06s}
+  .page .roles .role:focus:not(:focus-visible){outline:none;animation:raf-pulse .36s ease-out}
+}
