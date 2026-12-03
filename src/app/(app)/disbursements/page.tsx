@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { ArrowRight, Download } from "lucide-react";
+import { ArrowRight, BadgeCheck, Download, ShieldCheck, Timer } from "lucide-react";
+import { formatKobo } from "@/server/money";
+import { StatTile, TileRow } from "@/components/ui/Tiles";
 import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { cadOverview, type CadRow } from "@/server/domain/cad";
@@ -127,12 +129,13 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader eyebrow="CAD" title="Disbursements" intro={`ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded. Cutoff: ${cutoffLabel(cutoff)} Lagos time; a facility ready after the cutoff, or at a weekend, is for the next business day.`} />
+      <TileRow label="Disbursement figures">
+        <StatTile tone="yellow" icon={<ArrowRight />} label="Ready for disbursement" value={formatKobo(o.ready.kobo)} hint={`${o.ready.rows.length} facilit${o.ready.rows.length === 1 ? "y" : "ies"} checked by DO1, awaiting booking`} href="/disbursements?tab=ready" />
+        <StatTile tone="blue" icon={<ShieldCheck />} label="Awaiting verification (DO1)" value={formatKobo(o.checking.kobo)} hint={`${o.checking.rows.length} facilit${o.checking.rows.length === 1 ? "y" : "ies"}`} href="/disbursements?tab=checking" />
+        <StatTile tone="green" icon={<BadgeCheck />} label="Disbursed this month" value={formatKobo(o.month.kobo)} hint={`${o.month.n} recorded posting${o.month.n === 1 ? "" : "s"}`} href="/disbursements?tab=done" />
+        <StatTile tone="violet" icon={<Timer />} label="Daily cutoff" value={cutoffLabel(cutoff)} hint="Lagos time · later items go to the next business day" />
+      </TileRow>
       {roles.includes("SUPER_ADMIN") && <CutoffForm current={cutoff} />}
-      <section className="grid-3" style={{ marginBottom: "var(--space-6)" }} aria-label="Disbursement figures">
-        <Money size="hero" label="Ready for disbursement" kobo={o.ready.kobo} hint={`${o.ready.rows.length} facilit${o.ready.rows.length === 1 ? "y" : "ies"} checked by DO1, awaiting booking`} />
-        <Money size="lg" label="Awaiting verification (DO1)" kobo={o.checking.kobo} hint={`${o.checking.rows.length} facilit${o.checking.rows.length === 1 ? "y" : "ies"}`} />
-        <Money size="lg" label="Disbursed this month" kobo={o.month.kobo} hint={`${o.month.n} recorded posting${o.month.n === 1 ? "" : "s"}`} />
-      </section>
       {(o.held.rows.length > 0 || o.processing.rows.length > 0) && (
         <div className="alert alert-warn" role="status">
           {o.processing.rows.length > 0 && `${o.processing.rows.length} posting${o.processing.rows.length === 1 ? " has an" : "s have an"} uncertain outcome to verify. `}

@@ -40,7 +40,7 @@ export function TileRow({ children, label }: { children: ReactNode; label: strin
 /** Initials in a soft circle; the tint is chosen from the name so the same customer keeps the same colour. */
 export function Avatar({ name, size = 40 }: { name: string | null | undefined; size?: number }) {
   const n = (name ?? "").replace(/trading as.*/i, "").trim();
-  const parts = n.split(/\s+/).filter(Boolean);
+  const parts = n.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
   const initials = ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "•";
   let h = 0;
   for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
