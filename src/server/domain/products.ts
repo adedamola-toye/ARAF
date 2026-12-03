@@ -138,7 +138,9 @@ export const profileRulesSchema = z.object({
   eligibilityNote: z.string().max(300).nullable().default(null),
   /** Smallest amount the product finances (null: no minimum beyond ₦1). */
   minAmountKobo: kobo.nullable().default(null),
-  maxAmountKobo: kobo.nullable().refine((v) => v === null || v <= PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE),
+  // The ₦50m platform cap is checked when rules are proposed or published (platformCapErrors), not here: stored
+  // versions set before the cap must still load, or every request using them would fail to open.
+  maxAmountKobo: kobo.nullable(),
   maxTenorMonths: z.number().int().min(1).max(360).nullable(),
   /** Minimum repayment period. Null = no minimum. */
   minTenorMonths: z.number().int().min(1).max(360).nullable().default(null),
@@ -181,6 +183,13 @@ export const APPROVAL_POLICY_LABELS: Record<ApprovalPolicy, string> = {
   STANDARD: "Standard: Team Lead → Head of Retail Sales → Head of Unit → first and second credit review → Unit Head → Divisional Head",
   RETAIL_CX_V1: "CX policy: Team Lead certification → CX credit review → Unit Head → Divisional Head",
 };
+
+/** Profiles whose maximum amount is above the platform cap (₦50m): a proposal or publication is refused. */
+export function platformCapErrors(config: { profiles?: Record<string, { maxAmountKobo?: number | null } | null | undefined> }): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, r] of Object.entries(config.profiles ?? {})) if (r && typeof r.maxAmountKobo === "number" && r.maxAmountKobo > PLATFORM_MAX_KOBO) out[`profiles.${k}.maxAmountKobo`] = PLATFORM_MAX_MESSAGE;
+  return out;
+}
 
 export const productConfigSchema = z.object({
   profiles: z.object({ SALARY_EARNER: profileRulesSchema.optional(), BUSINESS_OWNER: profileRulesSchema.optional() }),
@@ -521,6 +530,8 @@ export async function proposeProductConfig(ctx: Ctx, p: { productCode: string; c
     if (!product || product.workflow !== "RETAIL") throw notFound("Retail product not found.");
     const parsed = productConfigSchema.safeParse(p.config);
     if (!parsed.success) throw invalid("The configuration is not valid.", Object.fromEntries(parsed.error.issues.map((i) => [i.path.join("."), i.message])));
+    const capErrors = platformCapErrors(parsed.data);
+    if (Object.keys(capErrors).length) throw invalid(PLATFORM_MAX_MESSAGE, capErrors);
     if ((p.reason ?? "").trim().length < 3) throw invalid("Give a reason for the change.", { reason: "Reason is required." });
     const used = [...new Set(Object.values(parsed.data.profiles).flatMap((r) => (r ? r.structures.map((x) => x.code) : [])))];
     const known = new Set((await tx.query<{ code: string }>("SELECT code FROM contract_types WHERE code = ANY($1)", [used])).rows.map((r) => r.code));

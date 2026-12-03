@@ -17,7 +17,7 @@ import { conflict, DomainError, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { CATEGORY_LABEL } from "./documents";
 import { LEGACY_INITIATOR_ROLES, RETAIL_INITIATOR_ROLES, isRole } from "./roles";
-import { configGaps, getProduct, INITIAL_PRODUCT_CONFIGS, productConfigSchema, type ProductConfig, type ProductRow } from "./products";
+import { configGaps, getProduct, platformCapErrors, INITIAL_PRODUCT_CONFIGS, productConfigSchema, type ProductConfig, type ProductRow } from "./products";
 import { applySalariedDocumentUpdate, blankProfile, DEFAULT_TYPES, diffSettings, SALARIED_DOCUMENT_UPDATE, publishChecks, type Change, type General } from "@/lib/product-settings";
 import { lagosDate } from "../time";
 
@@ -244,6 +244,7 @@ export async function reviewDraft(q: Db, code: string, draft: Pick<Draft, "confi
     for (const [p, r] of Object.entries(draft.config.profiles ?? {}))
       for (const s of r?.structures ?? []) if (!known.has(s.code)) errors[`profiles.${p}.structures.${s.code}.ratePercent`] = `${s.code} is not a known contract type.`;
   }
+  Object.assign(errors, platformCapErrors(draft.config));
   // Any remaining configuration gap that would block an application from being submitted.
   for (const g of configGaps(draft.config)) {
     if (g.blocks === "SUBMISSION") errors[g.key] ??= `Required before applications can be submitted: ${g.label}.`;

@@ -13,7 +13,7 @@ import { act, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, pr
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
 import { uploadDocument } from "@/server/domain/documents";
 import { retailReadiness } from "@/server/domain/retail";
-import { profileRulesSchema } from "@/server/domain/products";
+import { platformCapErrors, productConfigSchema } from "@/server/domain/products";
 import { PLATFORM_MAX_KOBO, overPlatformMax } from "@/lib/limits";
 import { cutoffLabel, cutoffTime, processingDay, setCutoffTime } from "@/server/domain/cutoff";
 import { fromLagos } from "@/server/time";
@@ -26,13 +26,15 @@ describe("no transaction above ₦50,000,000", () => {
     expect(overPlatformMax(PLATFORM_MAX_KOBO + 1)).toBe(true);
   });
 
-  it("a product's maximum cannot be configured above ₦50m", () => {
+  it("a product's maximum cannot be proposed or published above ₦50m, but older versions above it still load", () => {
     const cfg = syntheticConfig("VENDOR_FINANCING");
-    const rules = Object.values(cfg.profiles).find(Boolean)!;
-    expect(profileRulesSchema.safeParse({ ...rules, maxAmountKobo: PLATFORM_MAX_KOBO }).success).toBe(true);
-    const r = profileRulesSchema.safeParse({ ...rules, maxAmountKobo: PLATFORM_MAX_KOBO + 100 });
-    expect(r.success).toBe(false);
-    expect(JSON.stringify(r.error?.issues)).toMatch(/does not process transactions above/);
+    const [key, rules] = Object.entries(cfg.profiles).find(([, r]) => r)!;
+    const at = { ...cfg, profiles: { ...cfg.profiles, [key]: { ...rules!, maxAmountKobo: PLATFORM_MAX_KOBO } } };
+    const above = { ...cfg, profiles: { ...cfg.profiles, [key]: { ...rules!, maxAmountKobo: PLATFORM_MAX_KOBO + 100 } } };
+    expect(platformCapErrors(at)).toEqual({});
+    expect(Object.values(platformCapErrors(above))[0]).toMatch(/does not process transactions above/);
+    // Reading a stored version set before the cap must not fail (the request page depends on it).
+    expect(productConfigSchema.safeParse(above).success).toBe(true);
   });
 
   it("a retail request above ₦50m cannot be submitted, whatever the approval policy", async () => {
