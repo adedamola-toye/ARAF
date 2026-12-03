@@ -81,7 +81,7 @@ export async function retailDashboard(q: Db, scope: RetailScope, f: RetailFilter
     await run<{ requested: string; approved: string; booked: string; disbursed: string; submitted: string; business_approved: string; credit_approved: string; booked_n: string; disbursed_n: string; declined: string; withdrawn: string; completed: string }>(
       `SELECT
          coalesce((SELECT sum(l.requested_amount_kobo) FROM request_ledger l JOIN applications a ON a.id = l.application_id WHERE ${sql}),0)::text AS requested,
-         coalesce((SELECT sum((ra.inputs->>'principalKobo')::bigint) FROM applications a JOIN decisions d ON d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
+         coalesce((SELECT sum(coalesce((SELECT (rv.inputs->>'principalKobo')::bigint FROM amount_proposals p JOIN retail_assessments rv ON rv.id = p.assessment_id WHERE p.application_id = a.id AND p.status = 'ACCEPTED' AND p.created_at > d.created_at ORDER BY p.decided_at DESC LIMIT 1), (ra.inputs->>'principalKobo')::bigint)) FROM applications a JOIN decisions d ON d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
                      JOIN retail_assessments ra ON ra.id = d.retail_assessment_id WHERE ${sql}),0)::text AS approved,
          coalesce((SELECT sum(fa.principal_kobo) FROM facilities fa JOIN applications a ON a.id = fa.application_id WHERE ${sql}),0)::text AS booked,
          coalesce((SELECT sum(di.amount_kobo) FROM disbursements di JOIN applications a ON a.id = di.application_id WHERE ${sql}),0)::text AS disbursed,
@@ -304,7 +304,7 @@ export async function exportRetail(ctx: Ctx, f: RetailFilters) {
   const rows = (
     await db.query(
       `SELECT a.ref, a.product_label, a.customer_profile, a.initiator_role, a.customer_name, a.stage, a.status,
-              l.requested_amount_kobo, (SELECT (ra.inputs->>'principalKobo') FROM decisions d JOIN retail_assessments ra ON ra.id = d.retail_assessment_id WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1) AS approved,
+              l.requested_amount_kobo, (SELECT coalesce((SELECT (rv.inputs->>'principalKobo')::bigint FROM amount_proposals p JOIN retail_assessments rv ON rv.id = p.assessment_id WHERE p.application_id = a.id AND p.status = 'ACCEPTED' AND p.created_at > d.created_at ORDER BY p.decided_at DESC LIMIT 1), (ra.inputs->>'principalKobo')::bigint)::text FROM decisions d JOIN retail_assessments ra ON ra.id = d.retail_assessment_id WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1) AS approved,
               fa.principal_kobo AS booked, di.amount_kobo AS disbursed, to_char(a.submitted_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM-DD HH24:MI') AS submitted, s.full_name AS owner, a.team
          FROM applications a LEFT JOIN request_ledger l ON l.application_id = a.id LEFT JOIN facilities fa ON fa.application_id = a.id LEFT JOIN disbursements di ON di.application_id = a.id
          LEFT JOIN tasks t ON t.application_id = a.id AND t.status = 'OPEN' LEFT JOIN staff s ON s.id = t.assignee_id

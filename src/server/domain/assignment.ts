@@ -364,6 +364,7 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
     case "INITIATOR_CORRECTION":
     case "OFFER_PREPARATION":
     case "VENDOR_CONFIRMATION":
+    case "AMOUNT_CONFIRMATION":
       // These stages return the case to the person who raised it. Never offer another holder of the same role.
       return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (the case must return to the officer who raised it)" };
     case "FIRST_CREDIT_REVIEW":
@@ -420,7 +421,7 @@ export async function chooseAssignee(
 ): Promise<Chosen> {
   const spec = await assignmentSpec(tx, app, stage);
   const fallbackRole = (spec.roles[0] ?? app.initiator_role) as Role;
-  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT"].includes(stage)) {
+  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT", "AMOUNT_CONFIRMATION"].includes(stage)) {
     const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
     const me = pool.find((p) => p.staff_id === app.initiator_id);
     return me

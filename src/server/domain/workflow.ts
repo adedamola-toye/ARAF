@@ -569,6 +569,8 @@ export interface TaskActionInput {
   contractStepsConfirmed?: boolean;
   /** Approval verification checklist acknowledgement (required for positive approval decisions). */
   verification?: VerificationInput | null;
+  /** Retail credit approver: the lower amount proposed (PROPOSE_AMOUNT). */
+  proposedAmountKobo?: number | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {

@@ -501,3 +501,87 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
     </ActionForm>
   );
 }
+
+/**
+ * Credit approver: propose a lower amount with a reason. The request goes to the RM to confirm with the customer,
+ * then comes back to you. Never higher than the current approved amount.
+ */
+export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: Hidden; doneHref: string; currentKobo: number }) {
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  if (!open)
+    return (
+      <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
+        Propose a lower amount…
+      </button>
+    );
+  return (
+    <ActionForm action={taskActionAction} doneHref={doneHref}>
+      {(st) => (
+        <div className="subpanel" style={{ marginTop: 0 }}>
+          <h3>Propose a lower amount</h3>
+          <Hiddens h={{ ...hidden, action: "PROPOSE_AMOUNT" }} />
+          <input type="hidden" name="proposedAmount" value={amount} />
+          <p className="small muted" style={{ marginTop: 0 }}>
+            Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.
+          </p>
+          <div className="field">
+            <label htmlFor="pa-amount">Proposed amount</label>
+            <AmountInput id="pa-amount" value={amount} onChange={setAmount} max={currentKobo - 1} invalid={!!st.fields?.proposedAmount} />
+            {st.fields?.proposedAmount && <p className="err">{st.fields.proposedAmount}</p>}
+          </div>
+          <div className="field">
+            <label htmlFor="pa-reason">Reason</label>
+            <textarea id="pa-reason" name="reason" rows={3} required minLength={10} placeholder="e.g. The customer has a pending facility of ₦30m with another bank (CRMS)." aria-invalid={!!st.fields?.reason} />
+            {st.fields?.reason && <p className="err">{st.fields.reason}</p>}
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-primary">Send to the RM</SubmitButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </ActionForm>
+  );
+}
+
+/** RM: accept the proposed amount, or decline it with the customer's reason. */
+export function AmountDecisionForm({ hidden, doneHref, toLabel }: { hidden: Hidden; doneHref: string; toLabel: string }) {
+  const [declining, setDeclining] = useState(false);
+  return (
+    <div className="stack">
+      {!declining && (
+        <ActionForm action={taskActionAction} doneHref={doneHref}>
+          <Hiddens h={{ ...hidden, action: "ACCEPT_AMOUNT" }} />
+          <div className="field">
+            <label htmlFor="am-note">Note (optional)</label>
+            <input id="am-note" name="reason" placeholder="e.g. Customer agreed by phone on 3 Dec" />
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-primary">Customer accepts {toLabel}</SubmitButton>
+            <button type="button" className="btn btn-danger" onClick={() => setDeclining(true)}>
+              Customer declines…
+            </button>
+          </div>
+        </ActionForm>
+      )}
+      {declining && (
+        <ActionForm action={taskActionAction} doneHref={doneHref}>
+          <Hiddens h={{ ...hidden, action: "DECLINE_AMOUNT" }} />
+          <div className="field">
+            <label htmlFor="am-dec">Why the customer declines</label>
+            <textarea id="am-dec" name="reason" rows={2} required minLength={3} />
+          </div>
+          <div className="row">
+            <SubmitButton className="btn btn-danger">Decline {toLabel}</SubmitButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setDeclining(false)}>
+              Back
+            </button>
+          </div>
+        </ActionForm>
+      )}
+    </div>
+  );
+}

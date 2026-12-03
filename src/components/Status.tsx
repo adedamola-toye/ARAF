@@ -18,6 +18,7 @@ export function stagePresentation(stage: Stage, status?: string): { label: strin
     case "VENDOR_CONFIRMATION":
       return { label: "Awaiting Vendor Payment Confirmation", tone: "badge-warn", Icon: PackageCheck };
     case "INITIATOR_CORRECTION":
+    case "AMOUNT_CONFIRMATION":
     case "CREDIT_CORRECTION":
     case "DISBURSEMENT_CORRECTION":
       return { label: STAGE_LABELS[stage], tone: "badge-warn", Icon: AlertTriangle };

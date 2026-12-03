@@ -30,6 +30,8 @@ export const STAGES = [
   "COMPLETED",
   "WITHDRAWN",
   "EXPIRED",
+  // A credit approver proposed a lower amount; the RM confirms with the customer (Dec 2026).
+  "AMOUNT_CONFIRMATION",
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -62,6 +64,7 @@ export const STAGE_LABELS: Record<Stage, string> = {
   COMPLETED: "Completed (facility servicing)",
   WITHDRAWN: "Withdrawn",
   EXPIRED: "Expired",
+  AMOUNT_CONFIRMATION: "Amount confirmation by RM",
 };
 
 export const REQUIRED_ACTION: Record<Stage, string> = {
@@ -93,6 +96,7 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   COMPLETED: "—",
   WITHDRAWN: "—",
   EXPIRED: "—",
+  AMOUNT_CONFIRMATION: "A lower amount was proposed: accept it with the customer or decline it",
 };
 
 export const TERMINAL_STAGES: readonly Stage[] = ["CLOSED", "REJECTED", "COMPLETED", "WITHDRAWN", "EXPIRED"];
@@ -127,7 +131,10 @@ export type TaskAction =
   | "RECOMMEND"
   | "BOOK_FACILITY"
   | "RECONCILE_PAYMENT"
-  | "COMPLETE_FULFILMENT";
+  | "COMPLETE_FULFILMENT"
+  | "PROPOSE_AMOUNT"
+  | "ACCEPT_AMOUNT"
+  | "DECLINE_AMOUNT";
 
 export const ACTION_LABELS: Record<TaskAction, string> = {
   ENDORSE: "Endorse",
@@ -148,10 +155,15 @@ export const ACTION_LABELS: Record<TaskAction, string> = {
   BOOK_FACILITY: "Book facility",
   RECONCILE_PAYMENT: "Confirm payment reconciled",
   COMPLETE_FULFILMENT: "Confirm disbursement",
+  PROPOSE_AMOUNT: "Propose a lower amount",
+  ACCEPT_AMOUNT: "Accept the proposed amount",
+  DECLINE_AMOUNT: "Decline the proposed amount",
 };
 
 /** Actions requiring a reason. */
-export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"];
+export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "PROPOSE_AMOUNT", "DECLINE_AMOUNT"];
+/** Credit approval stages at which the holder may propose a lower amount (retail). */
+export const AMOUNT_PROPOSAL_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 /** Business review decisions also require supporting comments. */
 export const COMMENT_REQUIRED_STAGES: readonly Stage[] = ["MO_HEAD_REVIEW", "CX_CREDIT_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"];
 
@@ -180,6 +192,13 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
         return ["COMPLETE_FULFILMENT"];
       case "VENDOR_CONFIRMATION":
         return [];
+      case "AMOUNT_CONFIRMATION":
+        return ["ACCEPT_AMOUNT", "DECLINE_AMOUNT"];
+      case "SECOND_CREDIT_REVIEW":
+        return [...(route === 1 ? (["APPROVE", "REJECT", "RETURN"] as TaskAction[]) : (["PROCEED", "REJECT"] as TaskAction[])), "PROPOSE_AMOUNT"];
+      case "UNIT_HEAD_REVIEW":
+      case "DIVISIONAL_HEAD_REVIEW":
+        return ["APPROVE", "REJECT", "RETURN", "PROPOSE_AMOUNT"];
     }
   }
   switch (stage) {

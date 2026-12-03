@@ -160,7 +160,7 @@ export async function financingFacts(q: Db, scope: Scope, f: FinFilters = {}): P
               rh.full_name AS routing_head, ds.disbursed_on, a.rejected_at,
               (SELECT max(d.created_at) FROM decisions d WHERE d.application_id = a.id AND d.invalidated_at IS NULL AND d.action IN ('APPROVE','PROCEED')
                   AND d.stage IN ('DIVISIONAL_HEAD_REVIEW','UNIT_HEAD_REVIEW')) AS approved_at,
-              (SELECT coalesce((ra.inputs->>'principalKobo')::bigint, NULL) FROM retail_assessments ra WHERE ra.application_id = a.id AND ra.kind = 'FINAL' AND ra.superseded_at IS NULL ORDER BY ra.created_at DESC LIMIT 1) AS approved_principal,
+              (SELECT coalesce((SELECT (rv.inputs->>'principalKobo')::bigint FROM amount_proposals p JOIN retail_assessments rv ON rv.id = p.assessment_id WHERE p.application_id = a.id AND p.status = 'ACCEPTED' AND p.created_at > ra.created_at ORDER BY p.decided_at DESC LIMIT 1), (ra.inputs->>'principalKobo')::bigint) FROM retail_assessments ra WHERE ra.application_id = a.id AND ra.kind = 'FINAL' AND ra.superseded_at IS NULL ORDER BY ra.created_at DESC LIMIT 1) AS approved_principal,
               ds.amount_kobo AS disbursed_kobo,
               (SELECT count(DISTINCT (s.task_key, s.assigned_at)) FROM sla_reminders s JOIN tasks t ON t.id::text = split_part(s.task_key, '#', 1) WHERE t.application_id = a.id) AS sla_breaches,
               (SELECT ic.status FROM invoice_confirmations ic WHERE ic.application_id = a.id ORDER BY ic.created_at DESC LIMIT 1) AS invoice_status,

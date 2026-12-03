@@ -740,3 +740,13 @@
   .shell .booking-card > .avatar { grid-area: av; } .shell .booking-card > .who { grid-area: who; } .shell .booking-card > .chev { grid-area: chev; }
   .shell .booking-card > .amount { grid-area: amt; text-align: left; } .shell .booking-card > .next-pay { grid-area: np; }
 }
+/* Amount proposal card (RM): the change from the approved amount to the proposed amount, with the new terms. */
+.shell .amount-proposal { padding: 14px 16px; border-radius: 16px; background: color-mix(in srgb, var(--tint-yellow) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--tint-yellow) 30%, var(--line)); }
+.shell .amount-proposal .eyebrow { margin: 0 0 6px; }
+.shell .amount-change { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-family: var(--font-figure); }
+.shell .amount-change .was { font-size: 15px; color: var(--muted); text-decoration: line-through; }
+.shell .amount-change .arrow { color: var(--muted); }
+.shell .amount-change .now { font-size: 24px; font-weight: 800; }
+.shell .amount-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 8px 0 0; }
+.shell .amount-terms dt { color: var(--muted); font-size: 12px; }
+.shell .amount-terms dd { margin: 2px 0 0; font-weight: 700; }

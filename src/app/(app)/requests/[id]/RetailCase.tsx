@@ -18,7 +18,8 @@ import { ACTION_LABELS, STAGE_LABELS, stageLabel, type Stage, type TaskAction } 
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, structureRules, PROFILE_LABELS, STRUCTURE_LABELS, INSURANCE_LABELS, DSR_DENOMINATOR_LABELS, ANNUAL_DENOMINATORS, FULFILMENT_LABELS, roleLabel, type CustomerProfile, type StructureCode, type FulfilmentKind } from "@/server/domain/products";
 import { retailDataSchema } from "@/server/domain/retail-data";
-import { PROPOSAL_FIELDS, preliminaryOk } from "@/server/domain/retail";
+import { PROPOSAL_FIELDS, approvedRetailAssessment, preliminaryOk } from "@/server/domain/retail";
+import { amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
 import { retailTemplate } from "@/server/domain/retail-offer";
 import { facilityPosition, paymentPosition, beneficiaryRevalidation, type FacilityRow } from "@/server/domain/retail-ops";
 import { checkPhotos } from "@/server/domain/doc-matrix";
@@ -35,7 +36,7 @@ import { savedRecommendation } from "@/server/domain/credit-recommendation";
 import { verifiedDefaults } from "./FinancialIntelligence";
 import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
-import { ContractSubmit, BookFacilityForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ReasonForm, ServicingForms } from "./RetailClient";
+import { AmountDecisionForm, ContractSubmit, BookFacilityForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | string | null | undefined) => (k === null || k === undefined || k === "" ? "" : koboToNairaString(Number(k)).replace(/\.00$/, ""));
@@ -43,7 +44,7 @@ const k2s = (k: number | string | null | undefined) => (k === null || k === unde
 export const RETAIL_MILESTONES: { label: string; stages: Stage[] }[] = [
   { label: "Initiation", stages: ["DRAFT", "INITIATOR_CORRECTION"] },
   { label: "Business review", stages: ["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"] },
-  { label: "Credit", stages: ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"] },
+  { label: "Credit", stages: ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "AMOUNT_CONFIRMATION"] },
   { label: "Offer & contract", stages: ["OFFER_PREPARATION", "CO3_PACK_REVIEW"] },
   { label: "Pre-disbursement & booking", stages: ["DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING"] },
   { label: "Payment", stages: ["PAYMENT_RECONCILIATION", "COMPLETION"] },
@@ -429,6 +430,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   }
   const prelimOut = b.prelim?.outputs as AffordabilityOutput | undefined;
   const finalOut = b.final?.outputs as AffordabilityOutput | undefined;
+  // The approved terms now in force: the first credit approval's assessment, or an accepted lower amount since.
+  const terms = (await approvedRetailAssessment(db, app.id)) ?? b.final ?? null;
+  const termsOut = terms?.outputs as AffordabilityOutput | undefined;
+  const revised = terms?.kind === "REVISION";
+  const proposals = await amountProposals(db, app.id);
   switch (stage) {
     case "BUSINESS_ENDORSEMENT":
     case "CX_CREDIT_REVIEW":
@@ -589,8 +595,22 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "SECOND_CREDIT_REVIEW":
     case "UNIT_HEAD_REVIEW":
     case "DIVISIONAL_HEAD_REVIEW": {
-      if (finalOut) body.push(<AssessmentSummary key="a" out={finalOut} title="Approved assessment snapshot" meta={`Configuration v${b.final.rules.configVersion} · ${b.final.assessor_name}`} />);
+      {
+        // What came back from the RM on a lower amount proposed at this stage.
+        const back = proposals.find((p) => p.stage === stage && p.status !== "PENDING" && p.decided_at && new Date(p.decided_at) >= new Date(task.entered_at));
+        if (back)
+          body.push(
+            <div key="amt-back" className={`alert ${back.status === "ACCEPTED" ? "alert-success" : "alert-warn"}`} role="status">
+              <span>
+                <strong>{back.status === "ACCEPTED" ? "The RM accepted the lower amount" : "The RM declined the lower amount"}</strong>: {formatKobo(back.to_kobo)} instead of {formatKobo(back.from_kobo)}
+                {back.decision_note ? `. Note: “${back.decision_note.replace(/[.!?]+$/, "")}”` : ""}. Approved terms now {formatKobo(back.status === "ACCEPTED" ? back.to_kobo : back.from_kobo)}.
+              </span>
+            </div>,
+          );
+      }
+      if (termsOut) body.push(<AssessmentSummary key="a" out={termsOut} title={revised ? "Approved terms (lower amount accepted by the RM)" : "Approved assessment snapshot"} meta={`Configuration v${terms.rules.configVersion}${b.final?.assessor_name && !revised ? ` · ${b.final.assessor_name}` : ""}`} />);
       else body.push(<Blocked key="a">No final assessment on record.</Blocked>);
+      if (termsOut) body.push(<ProposeAmountForm key="propose" hidden={hidden} doneHref={doneHref} currentKobo={Number((terms.inputs as AffordabilityInput).principalKobo)} />);
       {
         // The saved financial intelligence report and the analyst's confirmation, for every approver.
         const fa = await currentAnalysis(db, app.id);
@@ -633,7 +653,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const seq = structureRules(effective ? profileRules(effective.config, app.customer_profile) : null, app.financing_structure)?.contractSequence ?? [];
       const checklist = await checklistStatus(db, app);
       const missing = checklist.filter((i) => i.required && !i.onFile).map((i) => i.code);
-      if (finalOut) body.push(<div key="terms" className="summary-box small"><p className="eyebrow">Approved terms</p>{finalOut.structureLabel} · {finalOut.rateLabel}<br />Principal {formatKobo((b.final.inputs as AffordabilityInput).principalKobo)} · total payable {formatKobo(finalOut.totalPayableKobo)} · monthly {finalOut.proposedMonthlyDisplay}<br /><strong>{finalOut.insurance}</strong></div>);
+      if (termsOut) body.push(<div key="terms" className="summary-box small"><p className="eyebrow">Approved terms{revised ? " (revised amount)" : ""}</p>{termsOut.structureLabel} · {termsOut.rateLabel}<br />Principal {formatKobo((terms.inputs as AffordabilityInput).principalKobo)} · total payable {formatKobo(termsOut.totalPayableKobo)} · monthly {termsOut.proposedMonthlyDisplay}<br /><strong>{termsOut.insurance}</strong></div>);
       if (offerBlocked.length) body.push(<Blocked key="ob">Offer generation blocked until configured: {offerBlocked.map((g) => g.label).join("; ")}.</Blocked>);
       else if (!tpl) body.push(<Blocked key="nt">No active offer template for this product and structure.</Blocked>);
       else if (!tpl.production_approved) body.push(<Blocked key="na">The offer template “{tpl.name}” v{tpl.version} has not been approved by the bank. Offers are generated only from approved templates (Administration → Offer templates).</Blocked>);
@@ -657,7 +677,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       break;
     }
     case "DISBURSEMENT_BOOKING": {
-      const principal = b.final ? k2s((b.final.inputs as AffordabilityInput).principalKobo) : "";
+      const principal = terms ? k2s((terms.inputs as AffordabilityInput).principalKobo) : "";
       body.push(<BookFacilityForm key="bk" hidden={hidden} principal={principal} defaultDue={addDaysToDateString(lagosDate(now), 30)} doneHref={doneHref} />);
       secondary.push(["REJECT", "Decline", true]);
       break;
@@ -702,6 +722,35 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const open = b.fulfilment.filter((f: { status: string }) => f.status !== "DONE").length;
       body.push(<TaskButton key="cf" hidden={hidden} action="COMPLETE_FULFILMENT" label="Confirm Disbursement" disabled={open > 0 || !evidence.length} doneHref={doneHref} />);
       body.push(<p key="n" className="small muted" style={{ margin: 0 }}>Completing the application does not close the facility; it stays active until fully settled.</p>);
+      break;
+    }
+    case "AMOUNT_CONFIRMATION": {
+      const p = proposals.find((x) => x.status === "PENDING");
+      if (!p) {
+        body.push(<Blocked key="np">There is no proposed amount waiting on this request.</Blocked>);
+        break;
+      }
+      const monthly = monthlyKobo(p.outputs);
+      body.push(
+        <div key="prop" className="amount-proposal">
+          <p className="eyebrow">Proposed by {p.proposed_by_name} · {ROLE_LABELS[p.proposed_role as Role] ?? p.proposed_role}</p>
+          <div className="amount-change">
+            <span className="was" data-private="">{formatKobo(p.from_kobo)}</span>
+            <span className="arrow" aria-hidden="true">→</span>
+            <span className="now" data-private="">{formatKobo(p.to_kobo)}</span>
+          </div>
+          <p className="small" style={{ margin: "8px 0" }}>
+            <strong>Reason:</strong> “{p.reason}”
+          </p>
+          <dl className="amount-terms small">
+            <div><dt>New monthly repayment</dt><dd data-private="">{monthly !== null ? formatKobo(monthly) : "—"}</dd></div>
+            <div><dt>Total payable</dt><dd data-private="">{p.outputs?.totalPayableKobo != null ? formatKobo(p.outputs.totalPayableKobo) : "—"}</dd></div>
+            <div><dt>DSR at the new amount</dt><dd>{p.outputs?.dsr ? `${p.outputs.dsr.percent}% (limit ${p.outputs.dsr.maxPercent}%)` : "—"}</dd></div>
+          </dl>
+        </div>,
+      );
+      body.push(<p key="how" className="small muted" style={{ margin: 0 }}>Confirm with the customer. If they accept, the offer and repayment schedule use the new amount. Either way the request goes back to {p.proposed_by_name}. To stop the request instead, use Withdraw request.</p>);
+      body.push(<AmountDecisionForm key="dec" hidden={hidden} doneHref={doneHref} toLabel={formatKobo(p.to_kobo)} />);
       break;
     }
     default:
