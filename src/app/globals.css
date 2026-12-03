@@ -1319,3 +1319,33 @@ a[data-pressed].nav-link, a[data-pressed].btn, a[data-pressed].card, a[data-pres
 .card { transition: box-shadow var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
 .card:has(:is(input:not([type=hidden]), select, textarea):focus-visible, :is(input, select, textarea):focus) { border-color: color-mix(in srgb, var(--accent, var(--brand)) 45%, var(--line)); box-shadow: var(--shadow-card, var(--shadow-sm)), 0 0 0 3px color-mix(in srgb, var(--accent, var(--brand)) 12%, transparent); }
 dialog.modal::backdrop { backdrop-filter: blur(4px) saturate(0.85); animation: backdrop-in 0.2s var(--ease); }
+
+/* ------------------------------------------------------------ grouping and alignment (Dec 2026)
+   Shared rules so related content reads as one group and related elements line up, on every screen. */
+
+/* Inline rows (filters such as "Day [date] Show"): label, fields and buttons sit on one line, centred. */
+.row > label { margin-bottom: 0; }
+.row > :is(input, select):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { width: auto; flex: 1 1 200px; min-width: 0; max-width: 320px; }
+.row > :is(input[type="date"], input[type="month"], input[type="number"], select) { flex: 0 1 200px; }
+/* Buttons never wrap their label; actions in a table cell stay on one line, right-aligned. */
+.btn { white-space: nowrap; }
+table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
+/* Groups of loose figures read as a row of stat tiles of equal height. */
+.shell :is(.grid-2, .grid-3, .grid-4) > .fig { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm); justify-content: flex-start; }
+/* Tabs wrap onto a second line instead of hiding the last ones off the edge. */
+.tabs { flex-wrap: wrap; overflow-x: visible; }
+/* A form placed under a table or list in the same card is set apart as its own group. */
+.card > :is(.table-wrap, ul, ol) + :is(form, section, div.subpanel, h3) { margin-top: var(--space-4); }
+.subpanel { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-4); margin-top: var(--space-4); }
+.subpanel > h3 { margin: 0 0 var(--space-3); font-size: 14px; }
+/* Fields and their button on one line, aligned to the bottom of the fields. */
+.field-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.field-row > .field, .field-row > div:not(.actions) { flex: 1 1 200px; min-width: 0; }
+.field-row > .actions, .field-row > .btn { flex: 0 0 auto; }
+/* Section groups on hub pages: a small heading over a grid of related cards. */
+.group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: var(--muted); margin: var(--space-5) 0 var(--space-2); }
+.group-title:first-of-type { margin-top: 0; }
+/* Figure strips (request overview): amounts never clipped; text values (e.g. "Insurance not applicable") read as text. */
+.shell .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
+.shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }

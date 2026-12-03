@@ -742,8 +742,17 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
   const fac = (await db.query<FacilityRow>("SELECT * FROM facilities WHERE application_id = $1", [app.id])).rows[0] ?? null;
   const checks = (await db.query<CreditCheckRow>("SELECT DISTINCT ON (person_key) * FROM credit_checks WHERE application_id = $1 ORDER BY person_key, created_at DESC", [app.id])).rows;
   if (checks.length && app.stage !== "DRAFT") out.push(<CreditSummary key="credit" checks={checks} />);
-  if (app.initiator_id === staffId && !closed && !fac) out.push(<ReasonForm key="w" kind="withdraw" hidden={{ applicationId: app.id }} label="Withdraw request" danger />);
-  if ((roles.includes("SUPER_ADMIN") || roles.includes("HEAD_OF_RETAIL_SALES")) && !closed) out.push(<ReasonForm key="s" kind={app.suspended_at ? "resume" : "suspend"} hidden={{ applicationId: app.id }} label={app.suspended_at ? "Resume request" : "Suspend request"} />);
+  // Request controls (withdraw, suspend/resume) are grouped in one card rather than floating between panels.
+  const controls: React.ReactNode[] = [];
+  if (app.initiator_id === staffId && !closed && !fac) controls.push(<ReasonForm key="w" kind="withdraw" hidden={{ applicationId: app.id }} label="Withdraw request" danger />);
+  if ((roles.includes("SUPER_ADMIN") || roles.includes("HEAD_OF_RETAIL_SALES")) && !closed) controls.push(<ReasonForm key="s" kind={app.suspended_at ? "resume" : "suspend"} hidden={{ applicationId: app.id }} label={app.suspended_at ? "Resume request" : "Suspend request"} />);
+  if (controls.length)
+    out.push(
+      <div key="controls" className="card">
+        <p className="eyebrow">Request controls</p>
+        <div className="stack">{controls}</div>
+      </div>,
+    );
   const pending = (await db.query("SELECT * FROM policy_exceptions WHERE application_id = $1 AND status = 'REQUESTED'", [app.id])).rows.filter((e: { approver_role: string; requested_by: string }) => roles.includes(e.approver_role) && e.requested_by !== staffId && app.initiator_id !== staffId);
   for (const e of pending) out.push(<div key={e.id} className="summary-box small"><strong>{e.type === "MANUAL_ASSESSMENT" ? "Manual Financial Assessment" : e.type} exception requested:</strong> {e.reason}<ExceptionDecision exceptionId={e.id} /></div>);
   if (fac && roles.includes("COLLECTIONS_OFFICER") && ["ACTIVE", "IN_ARREARS", "RESTRUCTURED", "SETTLED"].includes(fac.status)) {

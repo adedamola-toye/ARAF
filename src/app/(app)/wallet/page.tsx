@@ -7,7 +7,8 @@ import { formatKobo } from "@/server/money";
 import { formatLagos, lagosDate, isValidDateString } from "@/server/time";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
-import { WalletCard } from "@/components/WalletCard";
+import { Avatar, HeroBalance, StatTile, Steps } from "@/components/ui/Tiles";
+import { CalendarDays, ChevronRight, Divide, PiggyBank, Plus, Wallet } from "lucide-react";
 import { auditOutsideTx } from "@/server/audit";
 
 export const metadata = { title: "Requested Today" };
@@ -26,76 +27,137 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
   const currentMonth = today.slice(0, 7);
   const month = sp.month && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : currentMonth;
   const m = showMonth ? await walletMonth(db, session.staffId, month) : null;
+  // This month at a glance (always shown beside today's balance).
+  const thisMonth = m && month === currentMonth ? m : await walletMonth(db, session.staffId, currentMonth);
+  const avgToday = todayTotals.count ? (BigInt(todayTotals.totalKobo) / BigInt(todayTotals.count)).toString() : "0";
+  const maxDay = m ? m.days.reduce((x, d) => (BigInt(d.totalKobo) > x ? BigInt(d.totalKobo) : x), 0n) : 0n;
   await auditOutsideTx(ctx, { action: "WALLET_VIEWED", details: { day, month: showMonth ? month : null } });
   return (
     <>
       <PageHeader eyebrow="Relationship Manager" title="Requested financing" intro="Each submitted application counts once, on the Lagos date it was first submitted, at the amount submitted. Corrections, resubmissions and retries never add to it." />
-      <WalletCard totalKobo={todayTotals.totalKobo} count={todayTotals.count} day={today} />
-      <section className="card" aria-labelledby="h-day" style={{ marginTop: "var(--space-4)" }}>
-        <div className="card-head">
-          <h2 id="h-day">Daily breakdown · {day}</h2>
-          <form method="get" className="row">
-            <label htmlFor="day" className="small">Day</label>
-            <input id="day" name="day" type="date" defaultValue={day} max={today} />
-            <button className="btn btn-sm">Show</button>
-          </form>
+
+      <div className="hero-grid">
+        <HeroBalance
+          labelId="wallet-title"
+          icon={<Wallet />}
+          label="Total requested today"
+          amount={formatKobo(todayTotals.totalKobo)}
+          meta={`${todayTotals.count} submitted application${todayTotals.count === 1 ? "" : "s"} · ${today} (Lagos) · requested amounts only; approvals and disbursements are tracked separately`}
+          actions={
+            <>
+              <Link className="btn btn-sm btn-primary" href="/requests/new">
+                <Plus className="icon" aria-hidden="true" /> New request
+              </Link>
+              <Link className="btn btn-sm" href={showMonth ? "/wallet" : "/wallet?view=month"}>
+                <CalendarDays className="icon" aria-hidden="true" /> {showMonth ? "Back to today" : "View Monthly Requested Total"}
+              </Link>
+            </>
+          }
+        />
+        <div className="tile-col">
+          <StatTile tone="blue" icon={<PiggyBank />} label={`This month (${currentMonth})`} value={formatKobo(thisMonth.totalKobo)} hint={`${thisMonth.count} application${thisMonth.count === 1 ? "" : "s"} on ${thisMonth.days.length} day${thisMonth.days.length === 1 ? "" : "s"}`} href="/wallet?view=month" privateValue />
+          <StatTile tone="green" icon={<Divide />} label="Average request today" value={formatKobo(avgToday)} hint={todayTotals.count ? `Across ${todayTotals.count} request${todayTotals.count === 1 ? "" : "s"}` : "No requests submitted yet today"} privateValue />
         </div>
-        <p className="small muted" style={{ marginTop: 0 }}>Total requested on {day}: <strong className="tnum">{formatKobo(d.totalKobo)}</strong> across {d.count} application{d.count === 1 ? "" : "s"}.</p>
-        <div className="table-wrap">
-          <table className="data responsive">
-            <thead>
-              <tr><th>Request</th><th>Customer</th><th>Product</th><th className="right">Requested (submitted)</th><th>Submitted</th><th>Current status</th><th className="right">Approved · disbursed</th></tr>
-            </thead>
-            <tbody>
-              {d.rows.length === 0 && <tr><td colSpan={7} className="empty">No applications submitted on this day.</td></tr>}
-              {d.rows.map((r) => (
-                <tr key={r.application_id} className="clickable">
-                  <td data-label="Request"><Link className="row-link mono" href={`/requests/${r.application_id}`}>{r.ref}</Link></td>
-                  <td data-label="Customer">{r.customer_name}</td>
-                  <td data-label="Product">{r.product_label}</td>
-                  <td data-label="Requested" className="num">{formatKobo(r.requested_amount_kobo)}{r.latest_requested_amount_kobo && r.latest_requested_amount_kobo !== r.requested_amount_kobo ? <div className="small muted">now {formatKobo(r.latest_requested_amount_kobo)}</div> : null}</td>
-                  <td data-label="Submitted" className="small nowrap">{formatLagos(r.submitted_at)}</td>
-                  <td data-label="Status"><span className="badge">{r.status.toLowerCase()}</span> <span className="small muted">{STAGE_LABELS[r.stage as Stage] ?? r.stage}</span></td>
-                  <td data-label="Approved · disbursed" className="num small">{r.approved_kobo ? formatKobo(r.approved_kobo) : "—"} · {r.disbursed_kobo ? formatKobo(r.disbursed_kobo) : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {!showMonth ? (
-        <p style={{ marginTop: "var(--space-4)" }}>
-          <Link className="btn" href={`/wallet?view=month&day=${day}`}>View Monthly Requested Total</Link>
-        </p>
+      </div>
+
+      {showMonth && m ? (
+        <section aria-labelledby="h-month">
+          <div className="section-head">
+            <h2 id="h-month">Monthly requested total · {month}</h2>
+            <form method="get" className="row">
+              <input type="hidden" name="view" value="month" />
+              <label htmlFor="month" className="small">Month</label>
+              <select id="month" name="month" defaultValue={month}>
+                {[...new Set([currentMonth, ...months])].sort().reverse().map((x) => <option key={x} value={x}>{x}</option>)}
+              </select>
+              <button className="btn btn-sm">Show</button>
+            </form>
+          </div>
+          <div className="tile-row">
+            <StatTile tone="yellow" icon={<Wallet />} label="Total requested" value={formatKobo(m.totalKobo)} privateValue />
+            <StatTile tone="blue" icon={<PiggyBank />} label="Applications" value={m.count} />
+            <StatTile tone="green" icon={<CalendarDays />} label="Days with requests" value={m.days.length} />
+          </div>
+          {m.days.length === 0 ? (
+            <p className="qempty">No requests in this month.</p>
+          ) : (
+            <ul className="item-list">
+              {m.days.map((x) => {
+                const pct = maxDay > 0n ? Number((BigInt(x.totalKobo) * 100n) / maxDay) : 0;
+                return (
+                  <li key={x.day}>
+                    <Link className="item-card day-card" href={`/wallet?day=${x.day}`}>
+                      <span className="day-badge" aria-hidden="true">{x.day.slice(8)}</span>
+                      <span className="who">
+                        <b>{x.day}</b>
+                        <span className="sub">{x.count} application{x.count === 1 ? "" : "s"}</span>
+                      </span>
+                      <span className="mid day-bar" aria-hidden="true"><i style={{ width: `${Math.max(3, pct)}%` }} /></span>
+                      <span className="amount" data-private="">{formatKobo(x.totalKobo)}</span>
+                      <span className="acts"><ChevronRight className="icon" aria-hidden="true" /></span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="small muted">The monthly total is the sum of the daily balances above; nothing is counted twice.</p>
+        </section>
       ) : (
-        m && (
-          <section className="card" aria-labelledby="h-month" style={{ marginTop: "var(--space-4)" }}>
-            <div className="card-head">
-              <h2 id="h-month">Monthly requested total · {month}</h2>
-              <form method="get" className="row">
-                <input type="hidden" name="view" value="month" />
-                <label htmlFor="month" className="small">Month</label>
-                <select id="month" name="month" defaultValue={month}>
-                  {[...new Set([currentMonth, ...months])].sort().reverse().map((x) => <option key={x} value={x}>{x}</option>)}
-                </select>
-                <button className="btn btn-sm">Show</button>
-              </form>
-            </div>
-            <div className="metric-grid">
-              <div className="metric"><div className="k">Total requested</div><div className="v tnum">{formatKobo(m.totalKobo)}</div></div>
-              <div className="metric"><div className="k">Applications</div><div className="v">{m.count}</div></div>
-              <div className="metric"><div className="k">Days with requests</div><div className="v">{m.days.length}</div></div>
-            </div>
-            <table className="data" style={{ marginTop: 12 }}>
-              <thead><tr><th>Day</th><th className="right">Applications</th><th className="right">Requested</th></tr></thead>
-              <tbody>
-                {m.days.length === 0 && <tr><td colSpan={3} className="empty">No requests in this month.</td></tr>}
-                {m.days.map((x) => <tr key={x.day}><td><Link href={`/wallet?day=${x.day}&view=month&month=${month}`}>{x.day}</Link></td><td className="num">{x.count}</td><td className="num">{formatKobo(x.totalKobo)}</td></tr>)}
-              </tbody>
-            </table>
-            <p className="small muted">The monthly total is the sum of the daily balances above; nothing is counted twice.</p>
-          </section>
-        )
+        <section aria-labelledby="h-day">
+          <div className="section-head">
+            <h2 id="h-day">
+              Daily breakdown · {day}
+              <span className="count"> · {formatKobo(d.totalKobo)} across {d.count} application{d.count === 1 ? "" : "s"}</span>
+            </h2>
+            <form method="get" className="row">
+              <label htmlFor="day" className="small">Day</label>
+              <input id="day" name="day" type="date" defaultValue={day} max={today} />
+              <button className="btn btn-sm">Show</button>
+            </form>
+          </div>
+          {d.rows.length === 0 ? (
+            <p className="qempty">No applications submitted on this day.</p>
+          ) : (
+            <ul className="item-list">
+              {d.rows.map((r) => {
+                const done = ["COMPLETED", "CLOSED"].includes(r.stage) || !!r.disbursed_kobo;
+                const step = r.disbursed_kobo ? 3 : r.approved_kobo ? 2 : 1;
+                const ended = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(r.status) || ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(r.stage);
+                return (
+                  <li key={r.application_id}>
+                    <Link className="item-card" href={`/requests/${r.application_id}`}>
+                      <Avatar name={r.customer_name} />
+                      <span className="who">
+                        <b>{r.customer_name ?? "Customer not entered yet"}</b>
+                        <span className="sub">
+                          <span className="mono">{r.ref}</span> · {r.product_label} · {formatLagos(r.submitted_at)}
+                        </span>
+                      </span>
+                      <span className="amount" data-private="">
+                        {formatKobo(r.requested_amount_kobo)}
+                        {r.latest_requested_amount_kobo && r.latest_requested_amount_kobo !== r.requested_amount_kobo ? <small>now {formatKobo(r.latest_requested_amount_kobo)}</small> : <small>requested</small>}
+                      </span>
+                      <span className="mid">
+                        {ended ? (
+                          <span className="pill pill-red">{STAGE_LABELS[r.stage as Stage] ?? r.status.toLowerCase()}</span>
+                        ) : (
+                          <Steps steps={["Submitted", "Approved", "Disbursed"]} current={done ? 3 : step} />
+                        )}
+                        <span className="sub" style={{ display: "block", marginTop: 4 }}>
+                          {STAGE_LABELS[r.stage as Stage] ?? r.stage}
+                          {r.approved_kobo ? ` · approved ${formatKobo(r.approved_kobo)}` : ""}
+                          {r.disbursed_kobo ? ` · disbursed ${formatKobo(r.disbursed_kobo)}` : ""}
+                        </span>
+                      </span>
+                      <span className="acts"><ChevronRight className="icon" aria-hidden="true" /></span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       )}
     </>
   );

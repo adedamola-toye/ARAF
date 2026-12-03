@@ -308,11 +308,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </Link>
           )}
           <CadPanel appId={app.id} stage={app.stage} workflow={app.workflow} staffId={session.staffId} />
-          {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
-          {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
-          <ClosingDocuments appId={app.id} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
-          <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
-          {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
+          {/* What is happening now comes first; credit checks sit together; request controls follow. */}
           {!myTask && c.openTask && (
             <div className="card">
               <p className="eyebrow">Current step</p>
@@ -329,6 +325,11 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               </p>
             </div>
           )}
+          {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
+          <ClosingDocuments appId={app.id} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
+          <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
+          {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
+          {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
           {!c.openTask && <ClosureCard c={c} compact />}
           {previewDoc && <Preview doc={previewDoc} link={link} closeHref={tabHref("documents")} />}
         </aside>

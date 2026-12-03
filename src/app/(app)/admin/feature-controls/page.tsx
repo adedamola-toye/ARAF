@@ -67,6 +67,8 @@ export default async function FeatureControls() {
               {k === "AI_DOCUMENT_READER" && (
                 <p className="small" role="status">AI provider key on the server: {readerCredentialPresent() ? "configured" : "not configured (set it in the server environment; it is never shown here). Documents are read only when this switch is ON and the key is configured"}.</p>
               )}
+              <div className="subpanel">
+                <h3>Change this setting</h3>
               <SwitchForm k={k} enabled={s.enabled} approval={NEEDS_BANK_APPROVAL[k]} />
               <details style={{ marginTop: "var(--space-3)" }}>
                 <summary className="small">Change history ({h.length})</summary>
@@ -84,6 +86,7 @@ export default async function FeatureControls() {
                   <p className="small muted">Not changed since it was introduced.</p>
                 )}
               </details>
+              </div>
             </section>
           ) : null,
         )}
