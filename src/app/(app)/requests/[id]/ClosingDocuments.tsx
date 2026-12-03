@@ -19,6 +19,8 @@ export async function ClosingDocuments({ appId, canEdit, canSign = false, link }
   const emailOn = !!(await db.query("SELECT customer_email_enabled FROM document_settings WHERE id = 1")).rows[0]?.customer_email_enabled;
   const app = (await db.query("SELECT id, workflow, product_code, customer_profile FROM applications WHERE id = $1", [appId])).rows[0];
   const checklist = await checklistStatus(db, app);
+  // The customer's online link: opened, and whether they submitted the signed copies.
+  const cl = (await db.query<{ created_at: Date; first_opened_at: Date | null; submitted_at: Date | null; expires_at: Date }>("SELECT created_at, first_opened_at, submitted_at, expires_at FROM customer_pack_links WHERE application_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1", [appId])).rows[0] ?? null;
   return (
     <section className="card" id="closing-documents" aria-labelledby="cd-h">
       <p className="eyebrow">After final approval</p>
@@ -26,8 +28,19 @@ export async function ClosingDocuments({ appId, canEdit, canSign = false, link }
       <p className="small muted" style={{ marginTop: 0 }}>
         Prefilled from the approved request.{" "}
         {emailOn ? "They are also e-mailed to the customer (copied to you) once all are ready. " : "If the customer is with you, they can sign on your tablet; otherwise download, have them signed on paper and "}
-        {emailOn ? "Upload the signed copies in Documents." : "upload the signed copies in Documents."}
+        {emailOn ? "The customer can sign and return them through the link in that e-mail; you can also upload the signed copies in Documents on their behalf." : "upload the signed copies in Documents."}
       </p>
+      {cl && (
+        <p className={`alert ${cl.submitted_at ? "alert-success" : "alert-info"}`} role="status" style={{ margin: "0 0 10px" }}>
+          <span>
+            {cl.submitted_at
+              ? `Returned by the customer online ${formatLagos(cl.submitted_at)}: the signed copies are in Documents. Check them and continue the pack.`
+              : cl.first_opened_at
+                ? `The customer opened their link ${formatLagos(cl.first_opened_at)} but has not submitted yet. Link valid until ${formatLagos(cl.expires_at)}.`
+                : `Link sent to the customer ${formatLagos(cl.created_at)}; not opened yet. If they did not get it, download the documents and upload the signed copies for them.`}
+          </span>
+        </p>
+      )}
       <ul className="closing-list">
         {st.items.map((i) => (
           <li key={i.kind}>

@@ -257,7 +257,7 @@ describe("Authorised retail letters sent to the customer", () => {
     let m = await mails();
     expect(m).toHaveLength(1);
     expect(m[0].to_addresses).toEqual(["amina@example.com"]);
-    expect(m[0].cc_addresses).toEqual([RM]);
+    expect(m[0].cc_addresses).toEqual([RM, "unit.head@altbank.ng"]); // the RM and the Unit Head are copied
     expect(m[0].attachment_document_ids).toHaveLength(3);
     expect(m[0].subject).toMatch(/offer/i);
     expect(m[0].body_text).toMatch(/GSI mandate form/);

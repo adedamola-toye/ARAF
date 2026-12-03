@@ -24,6 +24,7 @@ import { approvedAssessment } from "./assessment";
 import { config } from "../config";
 import { forbidden, invalid } from "../errors";
 import { holdsRole } from "./access";
+import { customerPackUrl, issueCustomerLink, LINK_TTL_DAYS, unitHeadFor } from "./customer-pack";
 
 export const CLOSING_KINDS = ["OFFER", "GSI", "REMITA_SETUP"] as const;
 export type ClosingKind = (typeof CLOSING_KINDS)[number];
@@ -107,7 +108,9 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
     const since = setting.customer_email_enabled_at ?? new Date(0);
     const offer = rows.find((r) => r.kind === "OFFER");
     if (!offer || offer.status !== "GENERATED" || new Date(offer.updated_at) < since) return false;
-    const unsent = rows.filter((r) => r.status === "GENERATED" && r.document_id && !r.customer_sent_at && new Date(r.updated_at) >= since);
+    const unsent = rows
+      .filter((r) => r.status === "GENERATED" && r.document_id && !r.customer_sent_at && new Date(r.updated_at) >= since)
+      .sort((a, b) => CLOSING_KINDS.indexOf(a.kind) - CLOSING_KINDS.indexOf(b.kind)); // offer letter first
     if (!unsent.length) return false;
     const firstSend = !offer.customer_sent_at;
     // Send together: hold the first e-mail while a document still waits for something the initiator can supply.
@@ -129,6 +132,9 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       return false;
     }
     const docs = unsent.map((r) => CLOSING_LABELS[r.kind]);
+    // A personal link to download, sign and return the documents online (replaces any earlier link).
+    const token = await issueCustomerLink(tx, appId, app.current_version_id, email, now);
+    const uh = await unitHeadFor(tx, appId);
     const name = String(v.customerName ?? "").trim() || app.customer_name || "Customer";
     const product = app.product_label ?? "financing";
     const lines = [
@@ -143,7 +149,13 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       "  1. Read the offer letter and sign where indicated if you accept it.",
       ...(unsent.some((r) => r.kind === "GSI") ? ["  2. Complete the GSI mandate form: affix a passport photograph, sign, and have a witness sign."] : []),
       ...(unsent.some((r) => r.kind === "REMITA_SETUP") ? ["  3. Sign the Remita direct debit set-up sheet (payer signature)."] : []),
-      `Return the signed documents to your Relationship Manager${rm ? `, ${rm.full_name} (${rm.email})` : ""}.`,
+      "",
+      "Sign and return online:",
+      `  ${customerPackUrl(token)}`,
+      "  Open the link, download the documents, upload a signed copy of each and click Submit.",
+      `  The link is personal to you and works for ${LINK_TTL_DAYS} days. Do not forward it.`,
+      "",
+      `You can also return the signed documents to your Relationship Manager${rm ? `, ${rm.full_name} (${rm.email})` : ""}.`,
       "",
       "If anything in these documents is incorrect, contact your Relationship Manager before signing.",
       "",
@@ -154,7 +166,7 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       dedupeKey: `customer-pack:${appId}:${unsent.map((r) => r.document_id).sort().join(",")}`,
       applicationId: appId,
       to: [email],
-      cc: rm ? [rm.email] : [],
+      cc: [...new Set([rm?.email, uh?.email].filter((x): x is string => !!x))],
       subject: firstSend ? `Your ${product} offer — ${app.ref}` : `Updated documents — ${product} — ${app.ref}`,
       text: lines.join("\n"),
       attachmentDocumentIds: unsent.map((r) => r.document_id!),
@@ -165,7 +177,7 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       recipientId: app.initiator_id,
       kind: "CUSTOMER_PACK_SENT",
       title: `${firstSend ? "Offer and documents" : "Updated documents"} sent to the customer — ${app.ref}`,
-      body: `${docs.join(", ")} e-mailed to the customer (copied to you).`,
+      body: `${docs.join(", ")} e-mailed to the customer with a link to sign and return them online (copied to you${uh ? ` and ${uh.full_name}` : ""}).`,
       applicationId: appId,
       link: `/requests/${appId}#closing-documents`,
       dedupeKey: `customer-pack-sent:${appId}:${now.getTime()}`,

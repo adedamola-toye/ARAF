@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { StageChip } from "@/components/Status";
 import { AlarmClock, ArrowRight, Banknote, Inbox, RotateCcw, Search, Wallet } from "lucide-react";
 import { Avatar, StatTile, TileRow } from "@/components/ui/Tiles";
+import { customerReturned } from "@/server/domain/customer-pack";
 import { walletToday } from "@/server/domain/wallet";
 import { PRIORITY_LABEL, PRIORITY_ORDER, priorityClassifier, type Priority } from "@/server/domain/queue-priority";
 
@@ -51,6 +52,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
   };
   const sla = await slaPolicy(db);
   const exceptionIds = new Set((await db.query<{ application_id: string }>("SELECT application_id FROM credit_exceptions WHERE status = 'PENDING_REVIEW'")).rows.map((x) => x.application_id));
+  const returnedOnline = await customerReturned(db, q.rows.map((r) => r.application_id));
   const stages = [...new Set(q.facets.map((f) => f.stage))];
   const roles = [...new Set(q.facets.map((f) => f.assignee_role))];
   const filtered = all.total !== all.allTotal;
@@ -186,6 +188,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                   {r.priority === "URGENT" && <span className="badge badge-warn">Needs attention</span>}
                   {r.priority === "RETURNED" && <span className="badge badge-yellow">Returned</span>}
                   {r.priority === "NEW" && <span className="badge badge-blue">New</span>}
+                  {returnedOnline.has(r.application_id) && <span className="badge badge-green">Signed by the customer online</span>}
                 </span>
                 </span>
               </span>

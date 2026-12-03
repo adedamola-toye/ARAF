@@ -322,9 +322,14 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
   return { allowed, role };
 }
 
-export async function uploadDocument(ctx: Ctx, input: UploadInput): Promise<{ id: string; version: number; scanStatus: string }> {
+export async function uploadDocument(
+  ctx: Ctx,
+  input: UploadInput,
+  /** Customer link uploads: no staff actor; the link (checked by the caller) decides which categories are allowed. */
+  customer?: { allowed: string[]; linkId: string },
+): Promise<{ id: string; version: number; scanStatus: string }> {
   const actor = ctx.actor;
-  if (!actor) throw forbidden();
+  if (!actor && !customer) throw forbidden();
   const filename = sanitizeFilename(input.filename);
   if (input.data.length === 0) throw invalid("The file is empty.");
   if (input.data.length > config.maxDocumentBytes) throw invalid(`The file exceeds the ${Math.round(config.maxDocumentBytes / 1048576)} MB limit.`);
@@ -354,12 +359,12 @@ export async function uploadDocument(ctx: Ctx, input: UploadInput): Promise<{ id
       const app = (await tx.query("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [input.applicationId])).rows[0];
       if (!app) throw notFound();
       if (app.suspended_at) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
-      const { allowed, role } = await uploadRights(tx, actor.staffId, app, input.category);
+      const { allowed, role } = customer ? { allowed: customer.allowed, role: "CUSTOMER" } : await uploadRights(tx, actor!.staffId, app, input.category);
       const retail = app.workflow === "RETAIL";
       if (!allowed.includes(input.category)) {
         throw forbidden("You cannot upload this document type at the current stage.");
       }
-      const meta = validateDocumentMeta(input.category, input.meta, retail);
+      const meta = customer ? { source: "CUSTOMER_LINK", linkId: customer.linkId } : validateDocumentMeta(input.category, input.meta, retail);
       const draftVersion = (await tx.query("SELECT id FROM application_versions WHERE application_id = $1 AND submitted_at IS NULL", [app.id])).rows[0];
       const r = await insertDocumentRow(tx, ctx, {
         appId: app.id,
