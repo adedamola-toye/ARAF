@@ -1,5 +1,7 @@
 import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-checklist";
 import { ClosingConfirmations } from "./ClosingConfirmations";
+import { InsuranceCard } from "./InsuranceCard";
+import { insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
 import { ExceptionAckForm, ExceptionBanner } from "@/components/CreditException";
@@ -661,6 +663,8 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else body.push(<GenerateOffer key="g" applicationId={app.id} hasOffer={has("GENERATED_OFFER")} templateLabel={`${tpl.name} v${tpl.version}`} />);
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
+      const ins = await insuranceInstruction(db, app.id);
+      if (ins) body.unshift(<InsuranceCard key="ins" ins={ins} canConfirm />);
       const docsList = checklist.filter((i) => !i.confirmation);
       body.push(<ul key="cl" className="checklist">{docsList.map((i) => <Check key={i.code} ok={i.onFile}>{i.label}{i.required ? "" : " (optional)"}</Check>)}</ul>);
       body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...docsList.filter((i) => i.code !== "GENERATED_OFFER").map((i) => i.code), "SUPPORTING"].map((x) => ({ code: x, label: CHECKLIST_LABELS[x] ?? CATEGORY_LABEL[x] }))} />);
@@ -830,5 +834,5 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
 
 /** Closing-pack confirmations for the tick-box list. */
 function confirmationItems(list: Awaited<ReturnType<typeof checklistStatus>>) {
-  return list.filter((c) => c.confirmation).map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }));
+  return list.filter((c) => c.confirmation && c.code !== "INSURANCE_TRANSACTIONS").map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }));
 }

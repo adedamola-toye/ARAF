@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import { ROLE_LABELS } from "@/server/domain/roles";
 import { originationProduct } from "@/lib/origination-products";
 import { PageHeader } from "@/components/PageHeader";
+import { InsuranceNotice } from "@/components/InsuranceNotice";
 import { NewRequestForm } from "../NewRequestForm";
 import { NewRetailForm } from "../NewRetailForm";
 import { availability, categoriesOffered, initiatorRolesFor, originationSettings, retailCatalogue, usesCustomerStep, visibleProducts } from "../catalogue";
@@ -43,6 +44,7 @@ export default async function NewProductRequest({ params, searchParams }: { para
       <>
         {back}
         <PageHeader eyebrow="New Financing Request" title={p.name} intro={p.description} />
+      <InsuranceNotice />
         <div className="card">
           <p style={{ margin: 0 }}>
             {p.name} is not offered to {category.title.toLowerCase()} customers. <Link href={`/requests/new?customer=${category.slug}`}>Choose another product</Link>.
@@ -56,6 +58,7 @@ export default async function NewProductRequest({ params, searchParams }: { para
       <>
         {back}
         <PageHeader eyebrow="New Financing Request" title={p.name} intro={p.description} />
+      <InsuranceNotice />
         <div className="card">
           <p style={{ margin: 0 }}>{a.status === "UNAVAILABLE" ? a.reason : "You do not hold a role that can initiate this product."} Contact a Super Admin or the product owner.</p>
         </div>
@@ -67,6 +70,7 @@ export default async function NewProductRequest({ params, searchParams }: { para
       <>
         {back}
         <PageHeader eyebrow="New Financing Request" title="WakeelBoost" intro="Merchant stock financing. Choose the applicant type to start the draft; it is saved on the server and can be resumed at any time." />
+      <InsuranceNotice />
         <div className="card" style={{ maxWidth: 820 }}>
           <NewRequestForm roles={options} defaultRole={def} attribution={attribution} />
         </div>
@@ -80,6 +84,7 @@ export default async function NewProductRequest({ params, searchParams }: { para
     <>
       {back}
       <PageHeader eyebrow="New Financing Request" title={p.name} intro={category ? "Choose the customer's legal form and the financing structure. Your draft is saved on the server and can be resumed at any time." : "Choose the customer profile and the financing structure. Your draft is saved on the server and can be resumed at any time."} />
+      <InsuranceNotice />
       <NewRetailForm products={[cat]} roles={options} defaultRole={def} attribution={attribution} category={category ? { title: category.title, changeHref: `/requests/new?prefer=${category.slug}` } : null} />
     </>
   );

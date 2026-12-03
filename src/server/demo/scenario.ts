@@ -234,6 +234,7 @@ export async function preparePack(appId: string, now = new Date()) {
 
 /** The initiator ticks the closing-pack confirmations (monitoring pledge, Altmall line of business, repayment undertaking). */
 export async function confirmClosing(ctx: Ctx, appId: string) {
+  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
   for (const code of CONFIRMATION_CODES) await setClosingConfirmation(ctx, appId, code, true);
 }
 

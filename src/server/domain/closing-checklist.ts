@@ -17,11 +17,12 @@ export interface ChecklistItem {
 }
 /** Documents a checklist may include. */
 /** Confirmations the initiator ticks in the closing pack (no document); recorded with name and time. */
-export const CONFIRMATION_CODES = ["RM_MONITORING_PLEDGE", "ALTMALL_LINE_OF_BUSINESS", "REPAYMENT_UNDERTAKING"] as const;
+export const CONFIRMATION_CODES = ["RM_MONITORING_PLEDGE", "ALTMALL_LINE_OF_BUSINESS", "REPAYMENT_UNDERTAKING", "INSURANCE_TRANSACTIONS"] as const;
 export const CONFIRMATION_TEXT: Record<string, string> = {
   RM_MONITORING_PLEDGE: "I pledge to monitor this facility's performance after disbursement.",
   ALTMALL_LINE_OF_BUSINESS: "I confirm the customer's line of business is supported on Altmall.",
   REPAYMENT_UNDERTAKING: "I confirm the customer has undertaken to repay on time as agreed.",
+  INSURANCE_TRANSACTIONS: "I confirm the Takaful insurance debit and both transfers have been completed.",
 };
 export const isConfirmation = (code: string) => (CONFIRMATION_CODES as readonly string[]).includes(code);
 export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED", ...CONFIRMATION_CODES];
@@ -48,6 +49,7 @@ export const CHECKLIST_LABELS: Record<string, string> = {
   RM_MONITORING_PLEDGE: "RM pledge to monitor facility performance",
   ALTMALL_LINE_OF_BUSINESS: "Customer's line of business confirmed on Altmall",
   REPAYMENT_UNDERTAKING: "Customer's undertaking to ensure timely repayment",
+  INSURANCE_TRANSACTIONS: "Takaful insurance debited and transferred",
 };
 
 /** Checklist key: product and customer category for retail (e.g. ALT_POWER:SALARY_EARNER); WAKEELBOOST otherwise. */
@@ -62,7 +64,10 @@ export async function checklistItems(q: Db, key: string): Promise<ChecklistItem[
   const product = key.split(":")[0];
   const rows = (await q.query<{ product_code: string; items: ChecklistItem[] }>("SELECT product_code, items FROM closing_checklists WHERE product_code = ANY($1)", [[key, product]])).rows;
   const items = rows.find((r) => r.product_code === key)?.items ?? rows.find((r) => r.product_code === product)?.items ?? DEFAULT_CHECKLISTS[key] ?? STANDARD_CHECKLIST;
-  return [...items, ...CONFIRMATION_CODES.filter((c) => !items.some((i) => i.code === c)).map((code) => ({ code, required: true }))];
+  // Insurance confirmation applies while the Super Admin's insurance instruction is switched on.
+  const insuranceOn = !!(await q.query<{ enabled: boolean }>("SELECT enabled FROM insurance_settings WHERE id = 1")).rows[0]?.enabled;
+  const codes = CONFIRMATION_CODES.filter((c) => c !== "INSURANCE_TRANSACTIONS" || insuranceOn);
+  return [...items.filter((i) => i.code !== "INSURANCE_TRANSACTIONS" || insuranceOn), ...codes.filter((c) => !items.some((i) => i.code === c)).map((code) => ({ code, required: true }))];
 }
 
 export interface ChecklistStatus {
@@ -136,6 +141,10 @@ export async function setClosingConfirmation(ctx: Ctx, appId: string, code: stri
     if (!app) throw forbidden();
     if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
     if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
+    if (confirmed && code === "INSURANCE_TRANSACTIONS") {
+      const ev = await tx.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'INSURANCE_PAYMENT_EVIDENCE' AND superseded_at IS NULL AND scan_status <> 'REJECTED' AND purged_at IS NULL", [appId]);
+      if (!ev.rowCount) throw invalid("Upload the evidence of the Takaful insurance payment before you confirm.");
+    }
     if (confirmed) {
       await tx.query("INSERT INTO closing_confirmations (application_id, code, confirmed_by, confirmed_at) VALUES ($1,$2,$3,$4) ON CONFLICT (application_id, code) DO NOTHING", [appId, code, actor.staffId, ctx.now]);
     } else {

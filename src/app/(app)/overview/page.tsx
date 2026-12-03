@@ -8,6 +8,8 @@ import { initiatorFigures, myDrafts, myPipeline, myReturned, myStageTimes, PERIO
 import { actionQueue } from "@/server/domain/views";
 import { PRIORITY_ORDER, priorityClassifier } from "@/server/domain/queue-priority";
 import { isInitiatorRole } from "@/server/domain/roles";
+import { insuranceInstruction } from "@/server/domain/insurance";
+import { InsuranceCard } from "../requests/[id]/InsuranceCard";
 import { STAGE_LABELS, STAGES, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, lagosParts, fromLagos } from "@/server/time";
 
@@ -47,6 +49,21 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const stageIdx = (st: string) => { const i = (STAGES as readonly string[]).indexOf(st); return i < 0 ? 999 : i; };
   const pipeline = initiator ? (await myPipeline(db, session.staffId)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
   const times = initiator ? (await myStageTimes(db, session.staffId, period, now)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
+  // Takaful insurance the initiator must process and confirm after final approval.
+  const insuranceDue = initiator
+    ? (
+        await Promise.all(
+          (
+            await db.query<{ id: string }>(
+              `SELECT a.id FROM applications a WHERE a.initiator_id = $1 AND a.stage IN ('OFFER_PREPARATION','DISBURSEMENT_CORRECTION')
+                 AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')
+               ORDER BY a.updated_at`,
+              [session.staffId],
+            )
+          ).rows.map((r) => insuranceInstruction(db, r.id)),
+        )
+      ).filter((x): x is NonNullable<typeof x> => !!x)
+    : [];
   const next = ranked[0] ?? null;
   const waiting = (r: (typeof ranked)[number]) => formatDuration(now.getTime() - new Date(r.assigned_at).getTime());
   const flag = (r: (typeof ranked)[number]) =>
@@ -82,6 +99,14 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           )}
         </div>
       </div>
+
+      {insuranceDue.length > 0 && (
+        <section aria-label="Insurance to process" style={{ marginBottom: "var(--space-4)" }}>
+          {insuranceDue.map((ins) => (
+            <InsuranceCard key={ins.applicationId} ins={ins} canConfirm showRequestLink />
+          ))}
+        </section>
+      )}
 
       <section className={`focus${next ? "" : " focus-empty"}`} aria-labelledby="h-next">
         <div className="lead">

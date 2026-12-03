@@ -69,12 +69,15 @@ describe("closing-pack confirmations", () => {
     // Only the initiator can tick.
     await expect(setClosingConfirmation(await ctxFor("superadmin@altbank.ng"), id, "RM_MONITORING_PLEDGE", true)).rejects.toMatchObject({ code: "FORBIDDEN" });
     const rm = await ctxFor(RM);
+    // Insurance cannot be confirmed without evidence of payment.
+    await expect(setClosingConfirmation(rm, id, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/evidence of the Takaful insurance payment/);
+    await uploadDocument(rm, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
     for (const code of CONFIRMATION_CODES) await setClosingConfirmation(rm, id, code, true);
     const st = await checklistStatus(db, app);
     const pledge = st.find((s) => s.code === "RM_MONITORING_PLEDGE")!;
     expect(pledge.onFile).toBe(true);
     expect(pledge.confirmation?.by).toBeTruthy();
-    expect((await db.query("SELECT count(*)::int AS n FROM audit_events WHERE application_id = $1 AND action = 'CLOSING_CONFIRMATION_GIVEN'", [id])).rows[0].n).toBe(3);
+    expect((await db.query("SELECT count(*)::int AS n FROM audit_events WHERE application_id = $1 AND action = 'CLOSING_CONFIRMATION_GIVEN'", [id])).rows[0].n).toBe(4);
 
     // Withdrawn → outstanding again; ticked → the pack goes forward.
     await setClosingConfirmation(rm, id, "REPAYMENT_UNDERTAKING", false);
@@ -84,5 +87,29 @@ describe("closing-pack confirmations", () => {
     expect((await db.query("SELECT stage FROM applications WHERE id = $1", [id])).rows[0].stage).not.toBe("OFFER_PREPARATION");
     // Locked once the pack has moved on.
     await expect(setClosingConfirmation(rm, id, "REPAYMENT_UNDERTAKING", false)).rejects.toThrow(/offer pack is being prepared/);
+  });
+});
+
+describe("Takaful insurance instruction", () => {
+  it("splits 1% of the approved amount into 0.5% to the partner and the balance to the remainder account, and prompts the initiator", async () => {
+    const { insuranceSplit, insuranceInstruction } = await import("@/server/domain/insurance");
+    expect(insuranceSplit(N(10_000_000), { total_bp: 100, partner_bp: 50 })).toEqual({ totalKobo: N(100_000), partnerKobo: N(50_000), remainderKobo: N(50_000) });
+    const odd = insuranceSplit(333_333, { total_bp: 100, partner_bp: 50 });
+    expect(odd.partnerKobo + odd.remainderKobo).toBe(odd.totalKobo);
+
+    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING"));
+    const id = await newCase();
+    await driveBusinessReview(id);
+    await driveCredit(id);
+    const ins = (await insuranceInstruction(db, id))!;
+    expect(ins.split.totalKobo).toBe(Math.round(ins.approvedKobo / 100));
+    expect(ins.text).toMatch(/001NGN2202770007/);
+    expect(ins.text).toMatch(/NOOR TAKAFUL INSURANCE LIMITED/);
+    expect(ins.text).toMatch(/0514455401 \(Mandatory\)/);
+    expect(ins.narration).toMatch(/^Takaful ifo /);
+    const n = (await db.query("SELECT 1 FROM notifications WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rowCount;
+    const m = (await db.query("SELECT to_addresses FROM notification_outbox WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rows;
+    expect(n).toBe(1);
+    expect(m[0].to_addresses).toEqual([RM]);
   });
 });

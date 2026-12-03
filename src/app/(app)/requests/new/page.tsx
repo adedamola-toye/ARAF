@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Briefcase, Car, Package, Store, Zap } from "luci
 import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { PageHeader } from "@/components/PageHeader";
+import { InsuranceNotice } from "@/components/InsuranceNotice";
 import { CUSTOMER_CATEGORIES, categoryBySlug } from "@/lib/customer-types";
 import { availability, categoriesOffered, originationSettings, usesCustomerStep, visibleProducts } from "./catalogue";
 
@@ -37,6 +38,7 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
     return (
       <>
         <PageHeader eyebrow="Work" title="New Financing Request" intro="Who is the customer? This decides which products and documents apply." />
+      <InsuranceNotice />
         <div className="new-grid">
         <form method="get" className="customer-step" data-tour="new-request">
           <fieldset>
@@ -89,6 +91,7 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
         title="New Financing Request"
         intro={category ? `Choose the product for this ${category.title.toLowerCase()}. Each opens its own application, with the details, documents and checks that apply.` : "Choose the product. Each opens its own application, with that product's customer details, documents and checks."}
       />
+      <InsuranceNotice />
       {category && (
         <div className="category-summary" style={{ marginBottom: "var(--space-4)" }}>
           <span className="customer-icon">{CATEGORY_ICONS[category.slug]}</span>

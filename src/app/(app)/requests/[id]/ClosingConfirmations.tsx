@@ -43,11 +43,11 @@ function Tick({ applicationId, item, canEdit }: { applicationId: string; item: C
 }
 
 /** Closing-pack confirmations the initiator ticks: recorded with name and time, counted before disbursement. */
-export function ClosingConfirmations({ applicationId, items, canEdit }: { applicationId: string; items: ConfirmationItem[]; canEdit: boolean }) {
+export function ClosingConfirmations({ applicationId, items, canEdit, title = "Confirmations" }: { applicationId: string; items: ConfirmationItem[]; canEdit: boolean; title?: string | null }) {
   if (!items.length) return null;
   return (
     <>
-      <h3 style={{ margin: "14px 0 6px", fontSize: 14 }}>Confirmations</h3>
+      {title && <h3 style={{ margin: "14px 0 6px", fontSize: 14 }}>{title}</h3>}
       <ul className="confirm-list">
         {items.map((i) => (
           <Tick key={i.code} applicationId={applicationId} item={i} canEdit={canEdit} />
