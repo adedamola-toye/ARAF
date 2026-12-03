@@ -34,6 +34,10 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
 import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
+import { ClosingConfirmations } from "./ClosingConfirmations";
+import { DocTiles } from "@/components/DocTiles";
+import { InsuranceCard } from "./InsuranceCard";
+import { insuranceInstruction } from "@/server/domain/insurance";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 import { facilityState } from "@/server/domain/facility-timeline";
 import { FacilityTimeline } from "./FacilityTimeline";
@@ -326,7 +330,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </div>
           )}
           {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
-          <ClosingDocuments appId={app.id} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
+          <ClosingDocuments appId={app.id} viewerId={session.staffId} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
           <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
           {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
           {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
@@ -1085,7 +1089,9 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
       // owner needs the Kafala bond; WakeelBoost does not).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
-      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER");
+      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
+      const ins = await insuranceInstruction(db, app.id);
+      if (ins) body.push(<InsuranceCard key="ins" ins={ins} canConfirm />);
       const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
       const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(
@@ -1114,12 +1120,19 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
           </div>,
         );
       body.push(
-        <ul key="cl" className="checklist">
-          <Check ok={has("GENERATED_OFFER")}>Offer letter generated from the bank template</Check>
-          {packItems.map((p) => <Check key={p.code} ok={p.onFile}>{p.label}{p.required ? "" : " (optional)"}</Check>)}
-        </ul>,
+        <DocTiles
+          key="tiles"
+          applicationId={app.id}
+          title="Documents for the offer pack"
+          intro="Upload each one on its own card."
+          items={[
+            { code: "GENERATED_OFFER", label: "Offer letter generated from the bank template", required: true, onFile: has("GENERATED_OFFER"), readOnly: true, note: "Prepared by ARAF" },
+            ...packItems.map((p) => ({ code: p.code, label: p.label, required: p.required, onFile: p.onFile, readOnly: !uploadable.includes(p.code) })),
+            { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING, required: false, onFile: has("SUPPORTING") },
+          ]}
+        />,
       );
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...packItems.map((i) => i.code).filter((x) => uploadable.includes(x)), "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={pack.filter((c) => c.confirmation && c.code !== "INSURANCE_TRANSACTIONS").map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }))} canEdit />);
       if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);
       body.push(<TaskButton key="s" hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={missing.length > 0} doneHref={doneHref} />);
       break;

@@ -57,6 +57,8 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "AFS", label: "Audited financial statements (AFS)", multiple: true },
   { code: "BUSINESS_OPERATIONS_EVIDENCE", label: "Evidence of business operations and financial capacity", multiple: true },
   { code: "VISIT_EVIDENCE", label: "Business / management visit evidence", multiple: true },
+  { code: "CALL_MEMO", label: "Call memo / evidence of visit", multiple: true },
+  { code: "INSURANCE_PAYMENT_EVIDENCE", label: "Evidence of Takaful insurance payment", multiple: true },
   { code: "DATA_ACCESS_CONSENT", label: "Data-access permission (configured purpose)", multiple: true },
   { code: "EXCEPTION_EVIDENCE", label: "Exception supporting evidence", multiple: true },
   { code: "CONTRACT_EVIDENCE", label: "Structure-specific contracting / acquisition evidence", multiple: true },
@@ -83,6 +85,7 @@ export const COVERAGE_CATEGORIES = ["BANK_STATEMENT", "PAYSLIP"];
 export const MISSING_DOCUMENT_MESSAGES: Record<string, string> = {
   SALARY_EVIDENCE: "Upload salary evidence covering the last three months.",
   EMPLOYMENT_LETTER: "Upload the customer's employment letter.",
+  CALL_MEMO: "Upload the call memo or evidence of your visit to the customer (regulatory requirement).",
 };
 /** Shown as "Submitted — pending review" until a reviewer accepts them: their contents are not verified automatically. */
 export const REVIEW_PENDING_CATEGORIES = ["SALARY_EVIDENCE", "EMPLOYMENT_LETTER"];
@@ -93,13 +96,13 @@ export const CATEGORY_LABEL = Object.fromEntries(DOC_CATEGORIES.map((c) => [c.co
 export const ACQUISITION_EVIDENCE_MESSAGE = "Please upload evidence of delivery or acquisition before confirming disbursement.";
 export const INVOICE_CATEGORIES = ["SUPPLIER_INVOICE", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION"];
 
-const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "SUPPORTING"];
+const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO", "SUPPORTING"];
 export const PACK = ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "KAFALA_BOND"];
 
 const RETAIL_INITIAL = [
   "BANK_STATEMENT", "CAC_CERTIFICATE", "EMPLOYMENT_CONFIRMATION", "PAYSLIP", "SALARY_EVIDENCE", "EMPLOYMENT_LETTER", "CREDIT_REPORT", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION",
   "SUPPLIER_INVOICE", "VENDOR_CONFIRMATION_EMAIL", "CUSTOMER_REQUEST_LETTER", "BUSINESS_PHOTO", "AFS", "BUSINESS_OPERATIONS_EVIDENCE",
-  "VISIT_EVIDENCE", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
+  "VISIT_EVIDENCE", "CALL_MEMO", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
 ];
 /** Evidence an explicitly assigned RM supplies for a Delight Officer case (proposal visit + RM photograph). */
 export const ASSIGNED_RM_UPLOADS = ["BUSINESS_PHOTO", "VISIT_EVIDENCE", "SUPPORTING"];
@@ -112,10 +115,10 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   HEAD_OF_UNIT_APPROVAL: ["SUPPORTING"],
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
+  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_BOOKING: ["SUPPORTING"],
   PAYMENT_RECONCILIATION: ["PAYMENT_EVIDENCE", "SUPPORTING"],
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
@@ -130,11 +133,11 @@ export const UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   INITIATOR_CORRECTION: INITIAL,
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
+  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   // Evidence that the CRMS code was logged (Dec 2026: required for every product before disbursement).
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   VENDOR_CONFIRMATION: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
 };
 
@@ -322,9 +325,14 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
   return { allowed, role };
 }
 
-export async function uploadDocument(ctx: Ctx, input: UploadInput): Promise<{ id: string; version: number; scanStatus: string }> {
+export async function uploadDocument(
+  ctx: Ctx,
+  input: UploadInput,
+  /** Customer link uploads: no staff actor; the link (checked by the caller) decides which categories are allowed. */
+  customer?: { allowed: string[]; linkId: string },
+): Promise<{ id: string; version: number; scanStatus: string }> {
   const actor = ctx.actor;
-  if (!actor) throw forbidden();
+  if (!actor && !customer) throw forbidden();
   const filename = sanitizeFilename(input.filename);
   if (input.data.length === 0) throw invalid("The file is empty.");
   if (input.data.length > config.maxDocumentBytes) throw invalid(`The file exceeds the ${Math.round(config.maxDocumentBytes / 1048576)} MB limit.`);
@@ -354,12 +362,12 @@ export async function uploadDocument(ctx: Ctx, input: UploadInput): Promise<{ id
       const app = (await tx.query("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [input.applicationId])).rows[0];
       if (!app) throw notFound();
       if (app.suspended_at) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
-      const { allowed, role } = await uploadRights(tx, actor.staffId, app, input.category);
+      const { allowed, role } = customer ? { allowed: customer.allowed, role: "CUSTOMER" } : await uploadRights(tx, actor!.staffId, app, input.category);
       const retail = app.workflow === "RETAIL";
       if (!allowed.includes(input.category)) {
         throw forbidden("You cannot upload this document type at the current stage.");
       }
-      const meta = validateDocumentMeta(input.category, input.meta, retail);
+      const meta = customer ? { source: "CUSTOMER_LINK", linkId: customer.linkId } : validateDocumentMeta(input.category, input.meta, retail);
       const draftVersion = (await tx.query("SELECT id FROM application_versions WHERE application_id = $1 AND submitted_at IS NULL", [app.id])).rows[0];
       const r = await insertDocumentRow(tx, ctx, {
         appId: app.id,

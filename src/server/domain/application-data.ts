@@ -74,7 +74,7 @@ export const TIN_RE = /^[0-9]{8,14}(-[0-9]{4})?$/;
 
 /** Required documents at submission by applicant type. */
 export function requiredSubmissionDocuments(type: ApplicantType): string[] {
-  const base = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT"];
+  const base = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO"];
   return type === "INDIVIDUAL" ? base : [...base, "CAC_CERTIFICATE"];
 }
 

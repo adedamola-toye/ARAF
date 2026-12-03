@@ -14,6 +14,7 @@
 import { freezeOriginator, resolveOriginator } from "./booking-directory";
 import { emitFacilityEvent } from "../autopilot";
 import { generateClosingDocuments, queueClosingDocuments } from "./closing-docs";
+import { promptInsurance } from "./insurance";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
@@ -123,7 +124,10 @@ export async function moveTo(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, chosen
   // ARAF Autopilot: recorded in this transaction, dispatched by the worker only if the change commits.
   await emitFacilityEvent(tx, { applicationId: app.id, event: "STAGE_CHANGED", stage, payload: { from, to: stage }, at: ctx.now });
   await settleCreditException(tx, app.id, stage, ctx.now);
-  if (stage === "OFFER_PREPARATION") await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
+  if (stage === "OFFER_PREPARATION") {
+    await queueClosingDocuments(tx, app.id, app.current_version_id, ctx.now);
+    await promptInsurance(tx, app.id, ctx.now);
+  }
   if (stage === "TEAM_LEAD_REVIEW") await enterTeamLeadReview(tx, app, ctx.now);
   if (chosen) return openTask(tx, ctx, app, stage, chosen, note);
   return null;

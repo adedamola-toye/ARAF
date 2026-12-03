@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../db";
 import type { Ctx } from "../context";
 import { createDraft, saveDraft, submitApplication, performTaskAction, type TaskActionInput } from "../domain/workflow";
+import { CONFIRMATION_CODES, setClosingConfirmation } from "../domain/closing-checklist";
 import { uploadDocument } from "../domain/documents";
 import { recordAssessment } from "../domain/assessment";
 import { generateOffer } from "../domain/offer";
@@ -153,7 +154,7 @@ export async function createSubmittedCase(opts: {
     tin: type === "INDIVIDUAL" ? null : "12345678-0001",
     directors: type === "LIMITED" ? [{ fullName: "Director One", bvn: "22200000001" }, { fullName: "Director Two", bvn: "22200000002" }, { fullName: "Director Three", bvn: "22200000003" }] : undefined,
   });
-  const cats = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", ...(type === "INDIVIDUAL" ? [] : ["CAC_CERTIFICATE"])];
+  const cats = ["BANK_STATEMENT", "SUPPLIER_INVOICE", "APPLICATION_FORM", "CONSENT_FORM", "RENT_RECEIPT", "CALL_MEMO", ...(type === "INDIVIDUAL" ? [] : ["CAC_CERTIFICATE"])];
   for (const c of cats) await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(`${c} synthetic`) });
   await submitApplication(ctx, id, randomUUID());
   return id;
@@ -228,6 +229,13 @@ export async function preparePack(appId: string, now = new Date()) {
   for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED"]) {
     await uploadDocument(ctx, { applicationId: appId, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
+  await confirmClosing(ctx, appId);
+}
+
+/** The initiator ticks the closing-pack confirmations (monitoring pledge, Altmall line of business, repayment undertaking). */
+export async function confirmClosing(ctx: Ctx, appId: string) {
+  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
+  for (const code of CONFIRMATION_CODES) await setClosingConfirmation(ctx, appId, code, true);
 }
 
 export async function driveToClosed(appId: string, now = new Date(), txRef = `TRX${Date.now()}${Math.floor(Math.random() * 1000)}`) {

@@ -6,7 +6,7 @@
 import { approvedRetailAssessment } from "@/server/domain/retail";
 import { randomUUID } from "node:crypto";
 import { db } from "../db";
-import { ctxFor, makePdf, openTaskOf, act } from "./scenario";
+import { ctxFor, makePdf, openTaskOf, act, confirmClosing } from "./scenario";
 import { uploadDocument } from "../domain/documents";
 import { proposeProductConfig, decideProductConfig, effectiveConfig, INITIAL_PRODUCT_CONFIGS, type ProductConfig } from "../domain/products";
 import { createRetailDraft, saveRetailDraft, saveProposal, recordFinalAssessment, PROPOSAL_FIELDS, type ProposalContent } from "../domain/retail";
@@ -239,6 +239,7 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
     await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
+  await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
   await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });

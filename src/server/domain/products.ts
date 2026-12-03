@@ -132,6 +132,21 @@ export const docRequirementSchema = z.object({
 });
 export type DocRequirement = z.infer<typeof docRequirementSchema>;
 
+/** Regulatory: a call memo / evidence of visit is mandatory at origination for every product and customer type,
+ *  whatever the saved configuration says. */
+export const CALL_MEMO_REQUIREMENT: DocRequirement = { code: "CALL_MEMO", requirement: "MANDATORY", stage: "SUBMISSION", minCount: 1, coverageFrom: null, amountAboveKobo: null, structures: null, exceptionType: null, note: "Regulatory requirement: record of the customer call or visit." };
+export function withRegulatoryDocuments<T extends { profiles: Record<string, { documents: DocRequirement[] } | undefined> }>(config: T): T {
+  const profiles = { ...config.profiles };
+  for (const k of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const p = profiles[k];
+    if (!p) continue;
+    profiles[k] = { ...p, documents: [...p.documents.filter((d) => d.code !== "CALL_MEMO"), CALL_MEMO_REQUIREMENT] };
+  }
+  return { ...config, profiles };
+}
+
+
+
 export const profileRulesSchema = z.object({
   enabled: z.boolean(),
   eligibleApplicantTypes: z.array(z.enum(["INDIVIDUAL", "ENTERPRISE", "LIMITED"])).min(1),
@@ -191,7 +206,7 @@ export function platformCapErrors(config: { profiles?: Record<string, { maxAmoun
   return out;
 }
 
-export const productConfigSchema = z.object({
+const productConfigObject = z.object({
   profiles: z.object({ SALARY_EARNER: profileRulesSchema.optional(), BUSINESS_OWNER: profileRulesSchema.optional() }),
   /** Approval chain for requests submitted under this version (pinned on each request at first submission). */
   approvalPolicy: z.enum(APPROVAL_POLICIES).default("STANDARD"),
@@ -207,7 +222,9 @@ export const productConfigSchema = z.object({
   draftExpiryDays: z.number().int().min(1).max(365).nullable().default(null),
   privacyConsents: z.array(z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]+$/), purpose: z.string().min(10).max(500) })).default([]),
 });
-export type ProductConfig = z.infer<typeof productConfigSchema>;
+/** Every parsed configuration carries the regulatory call memo (see withRegulatoryDocuments). */
+export const productConfigSchema = productConfigObject.transform((c) => withRegulatoryDocuments(c));
+export type ProductConfig = z.infer<typeof productConfigObject>;
 
 // ------------------------------------------------------------------ initial rules (as supplied)
 
