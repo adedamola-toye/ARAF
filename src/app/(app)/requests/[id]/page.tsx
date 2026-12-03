@@ -35,6 +35,7 @@ import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
 import { ClosingConfirmations } from "./ClosingConfirmations";
+import { DocTiles } from "@/components/DocTiles";
 import { InsuranceCard } from "./InsuranceCard";
 import { insuranceInstruction } from "@/server/domain/insurance";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
@@ -1119,12 +1120,18 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
           </div>,
         );
       body.push(
-        <ul key="cl" className="checklist">
-          <Check ok={has("GENERATED_OFFER")}>Offer letter generated from the bank template</Check>
-          {packItems.map((p) => <Check key={p.code} ok={p.onFile}>{p.label}{p.required ? "" : " (optional)"}</Check>)}
-        </ul>,
+        <DocTiles
+          key="tiles"
+          applicationId={app.id}
+          title="Documents for the offer pack"
+          intro="Upload each one on its own card."
+          items={[
+            { code: "GENERATED_OFFER", label: "Offer letter generated from the bank template", required: true, onFile: has("GENERATED_OFFER"), readOnly: true, note: "Prepared by ARAF" },
+            ...packItems.map((p) => ({ code: p.code, label: p.label, required: p.required, onFile: p.onFile, readOnly: !uploadable.includes(p.code) })),
+            { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING, required: false, onFile: has("SUPPORTING") },
+          ]}
+        />,
       );
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...packItems.map((i) => i.code).filter((x) => uploadable.includes(x)), "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
       body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={pack.filter((c) => c.confirmation && c.code !== "INSURANCE_TRANSACTIONS").map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }))} canEdit />);
       if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);
       body.push(<TaskButton key="s" hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={missing.length > 0} doneHref={doneHref} />);
