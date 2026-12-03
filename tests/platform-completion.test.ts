@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { db } from "@/server/db";
 import { audits, resetDb } from "./helpers";
-import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf } from "@/server/demo/scenario";
+import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf, confirmClosing } from "@/server/demo/scenario";
 import { CREDIT_PERSON, TestBureau } from "@/server/demo/altphones-scenario";
 import { applyConfig, approveRetailTemplates, completeAll, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, passRetailCreditChecks, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
@@ -353,6 +353,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Remita/);
     await uploadDocument(rm, { applicationId: id, category: "REMITA_MANDATE", filename: "remita.pdf", data: makePdf("remita") });
+    await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     expect((await app(id)).stage).toBe("CO3_PACK_REVIEW");
   });
@@ -385,6 +386,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     const rm = await ctxFor(RM);
     await uploadDocument(rm, { applicationId: id, category: "SUPPLIER_INVOICE", filename: "inv.pdf", data: makePdf("inv") });
     for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     const co3 = await openTaskOf(id);
     await uploadDocument(await ctxFor(co3.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });

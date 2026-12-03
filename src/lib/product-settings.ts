@@ -190,7 +190,8 @@ export function publishChecks(cfg: Cfg, general: General, opts: { ceiling: reado
     if (r.equityContribution?.applies && blank(r.equityContribution?.minPercent)) errors[at("equityContribution.minPercent")] = "Enter the minimum equity.";
     if (r.principalTurnoverCap?.applies && blank(r.principalTurnoverCap?.maxPercent)) errors[at("principalTurnoverCap.maxPercent")] = "Enter the cap.";
     if (r.assetEligibility?.required && blank(r.assetEligibility?.criteria)) errors[at("assetEligibility.criteria")] = "Describe the asset eligibility criteria.";
-    const docs = (r.documents ?? []) as { code: string; requirement: string; stage: string; coverageFrom?: string | null }[];
+    // The regulatory call memo is added to every product automatically; the product still needs its own documents.
+    const docs = ((r.documents ?? []) as { code: string; requirement: string; stage: string; coverageFrom?: string | null }[]).filter((d) => d.code !== "CALL_MEMO");
     if (!docs.some((d) => d.requirement === "MANDATORY" && d.stage === "SUBMISSION")) errors[at("documents")] = "Add at least one mandatory document for submission.";
     const unknown = docs.filter((d) => !opts.knownDocuments.includes(d.code)).map((d) => d.code);
     if (unknown.length) errors[at("documents")] = `Unknown document type: ${unknown.join(", ")}.`;
