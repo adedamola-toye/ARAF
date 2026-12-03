@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { ArrowRight, FilePlus2 } from "lucide-react";
+import { AlarmClock, ArrowRight, BadgeCheck, CheckCheck, FilePlus2, Inbox, Send, ThumbsUp } from "lucide-react";
+import { Avatar, StatTile, TileRow } from "@/components/ui/Tiles";
+import { formatKobo } from "@/server/money";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { initiatorFigures, myDrafts, myPipeline, myReturned, myStageTimes, PERIOD_LABEL, type HomePeriod } from "@/server/domain/home";
@@ -10,7 +12,6 @@ import { STAGE_LABELS, STAGES, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, lagosParts, fromLagos } from "@/server/time";
 
 const formatDateLong = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long" }).format(d);
-import { Money } from "@/components/Money";
 import { DeleteDraft } from "./DeleteDraft";
 
 export const metadata = { title: "Overview" };
@@ -134,37 +135,18 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </section>
 
       {figures ? (
-        <section className="kpis" aria-label={`Your financing, ${PERIOD_LABEL[period].toLowerCase()}`}>
-          <div className="kpi">
-            <Money size="lg" label="Requested" kobo={figures.initiated.kobo} private hint={`${figures.initiated.count} submitted · drafts not counted`} />
-          </div>
-          <div className="kpi">
-            <Money size="lg" label="Approved" kobo={figures.approved.kobo} private hint={`${figures.approved.count} final approval${figures.approved.count === 1 ? "" : "s"}`} />
-          </div>
-          <div className="kpi">
-            <Money size="lg" label="Disbursed" kobo={figures.disbursed.kobo} private hint={`${figures.disbursed.count} disbursement${figures.disbursed.count === 1 ? "" : "s"} recorded`} />
-          </div>
-          <div className="kpi">
-            <span className="fig-label">Awaiting your action</span>
-            <span className="kpi-v">{ranked.length}</span>
-            <span className="fig-hint">{overdue ? `${overdue} overdue` : "none overdue"}</span>
-          </div>
-        </section>
+        <TileRow label={`Your financing, ${PERIOD_LABEL[period].toLowerCase()}`}>
+          <StatTile tone="yellow" icon={<Send />} label="Requested" value={formatKobo(figures.initiated.kobo)} hint={`${figures.initiated.count} submitted · drafts not counted`} privateValue />
+          <StatTile tone="blue" icon={<ThumbsUp />} label="Approved" value={formatKobo(figures.approved.kobo)} hint={`${figures.approved.count} final approval${figures.approved.count === 1 ? "" : "s"}`} privateValue />
+          <StatTile tone="green" icon={<BadgeCheck />} label="Disbursed" value={formatKobo(figures.disbursed.kobo)} hint={`${figures.disbursed.count} disbursement${figures.disbursed.count === 1 ? "" : "s"} recorded`} privateValue />
+          <StatTile tone={overdue ? "red" : "violet"} icon={<Inbox />} label="Awaiting your action" value={ranked.length} hint={overdue ? `${overdue} overdue` : "none overdue"} href="/queue" />
+        </TileRow>
       ) : (
-        <section className="kpis kpis-3" aria-label="Your work">
-          <div className="kpi">
-            <span className="fig-label">Awaiting your action</span>
-            <span className="kpi-v">{ranked.length}</span>
-          </div>
-          <div className="kpi">
-            <span className="fig-label">Overdue</span>
-            <span className="kpi-v">{overdue}</span>
-          </div>
-          <div className="kpi">
-            <span className="fig-label">Decisions this month</span>
-            <span className="kpi-v">{decidedThisMonth}</span>
-          </div>
-        </section>
+        <TileRow label="Your work">
+          <StatTile tone="yellow" icon={<Inbox />} label="Awaiting your action" value={ranked.length} hint="Across all your roles" href="/queue" />
+          <StatTile tone="red" icon={<AlarmClock />} label="Overdue" value={overdue} hint={overdue ? "Open these first" : "Nothing overdue"} href={overdue ? "/queue?pri=OVERDUE" : undefined} />
+          <StatTile tone="green" icon={<CheckCheck />} label="Decisions this month" value={decidedThisMonth} hint="Approvals, returns and decisions you recorded" />
+        </TileRow>
       )}
 
       {initiator && (
@@ -265,24 +247,35 @@ export default async function Overview({ searchParams }: { searchParams: Promise
 
       {initiator && (
         <section aria-labelledby="h-drafts" style={{ marginBottom: "var(--space-6)" }}>
-          <h2 id="h-drafts">Resume a draft</h2>
+          <div className="section-head">
+            <h2 id="h-drafts">Resume a draft</h2>
+            {drafts.length > 0 && <span className="count">{drafts.length}</span>}
+          </div>
           {drafts.length ? (
-            <ul className="home-list">
-              {drafts.slice(0, 5).map((d) => (
-                <li key={d.id} className="home-row">
-                  <Link href={`/requests/${d.id}/edit`} className="home-main">
-                    <strong>{d.customer_name || "Customer not entered yet"}</strong>
-                    <span className="small muted">
-                      {d.ref} · {d.product_label ?? "WakeelBoost"} · last saved {formatLagos(d.updated_at)}
+            <ul className="draft-grid draft-grid-actions">
+              {drafts.slice(0, 6).map((d) => (
+                <li key={d.id} className="draft-card">
+                  <Avatar name={d.customer_name || "Draft"} size={34} />
+                  <Link href={`/requests/${d.id}/edit`} className="who card-link">
+                    <b>{d.customer_name || "Customer not entered yet"}</b>
+                    <span className="sub">
+                      <span className="mono">{d.ref}</span> · {d.product_label ?? "WakeelBoost"}
+                    </span>
+                    <span className="sub">
+                      {d.requested_amount_kobo ? <span data-private="">{formatKobo(d.requested_amount_kobo)} · </span> : null}last saved {formatLagos(d.updated_at)}
                     </span>
                   </Link>
-                  {d.requested_amount_kobo && <Money size="table" as="span" kobo={d.requested_amount_kobo} private />}
-                  <DeleteDraft id={d.id} label={d.ref} />
+                  <span className="go">
+                    <DeleteDraft id={d.id} label={d.ref} />
+                    <Link className="btn btn-sm" href={`/requests/${d.id}/edit`}>
+                      Continue <ArrowRight className="icon" aria-hidden="true" />
+                    </Link>
+                  </span>
                 </li>
               ))}
             </ul>
           ) : null}
-          {drafts.length > 5 && (
+          {drafts.length > 6 && (
             <p className="small" style={{ marginTop: 8 }}>
               <Link href="/requests">See all {drafts.length} drafts</Link>
             </p>

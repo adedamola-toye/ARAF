@@ -29,6 +29,7 @@ import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
+import { acceptedRevisionAfter, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -908,6 +909,8 @@ export async function preliminaryOk(tx: Db, app: AppRow): Promise<{ ok: boolean;
 
 export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string | null> {
   const a = input.action;
+  if (a === "PROPOSE_AMOUNT") return proposeLowerAmount(tx, ctx, app, task, input.proposedAmountKobo, reason ?? "");
+  if (a === "ACCEPT_AMOUNT" || a === "DECLINE_AMOUNT") return decideAmountProposal(tx, ctx, app, task, a === "ACCEPT_AMOUNT", reason);
   switch (task.stage) {
     case "BUSINESS_ENDORSEMENT":
     case "CX_CREDIT_REVIEW":
@@ -1168,13 +1171,17 @@ export async function recordFinalAssessment(ctx: Ctx, appId: string, f: FinalAss
 export async function approvedRetailAssessment(q: Db, appId: string) {
   const approved = (
     await q.query(
-      `SELECT ra.* FROM decisions d JOIN retail_assessments ra ON ra.id = d.retail_assessment_id
+      `SELECT ra.*, d.created_at AS approved_decision_at FROM decisions d JOIN retail_assessments ra ON ra.id = d.retail_assessment_id
         WHERE d.application_id = $1 AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
         ORDER BY d.seq DESC LIMIT 1`,
       [appId],
     )
   ).rows[0];
-  if (approved) return approved;
+  if (approved) {
+    // A lower amount proposed by a credit approver and accepted by the RM after this approval replaces the terms.
+    const { approved_decision_at, ...row } = approved;
+    return (await acceptedRevisionAfter(q, appId, approved_decision_at)) ?? row;
+  }
   // A route configured with no credit review: once approvals are complete, the offer and the disbursement check use
   // the terms on record (a final assessment if one was recorded, otherwise the RM's submitted assessment).
   const noCredit = await q.query(
@@ -1184,9 +1191,10 @@ export async function approvedRetailAssessment(q: Db, appId: string) {
     [appId],
   );
   if (!noCredit.rowCount) return null;
-  return (
-    await q.query("SELECT * FROM retail_assessments WHERE application_id = $1 AND superseded_at IS NULL ORDER BY (kind = 'FINAL') DESC, created_at DESC LIMIT 1", [appId])
+  const onRecord = (
+    await q.query("SELECT * FROM retail_assessments WHERE application_id = $1 AND kind <> 'REVISION' AND superseded_at IS NULL ORDER BY (kind = 'FINAL') DESC, created_at DESC LIMIT 1", [appId])
   ).rows[0] ?? null;
+  return (await acceptedRevisionAfter(q, appId, onRecord?.created_at ?? null)) ?? onRecord;
 }
 
 // ------------------------------------------------------------------ proposals

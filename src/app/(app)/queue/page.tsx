@@ -10,8 +10,8 @@ import { formatDuration, formatLagos } from "@/server/time";
 import { pageHref } from "@/components/SortHeader";
 import { PageHeader } from "@/components/PageHeader";
 import { StageChip } from "@/components/Status";
-import { ArrowRight, Inbox, Search } from "lucide-react";
-import { WalletCard } from "@/components/WalletCard";
+import { AlarmClock, ArrowRight, Banknote, Inbox, RotateCcw, Search, Wallet } from "lucide-react";
+import { Avatar, StatTile, TileRow } from "@/components/ui/Tiles";
 import { walletToday } from "@/server/domain/wallet";
 import { PRIORITY_LABEL, PRIORITY_ORDER, priorityClassifier, type Priority } from "@/server/domain/queue-priority";
 
@@ -54,6 +54,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
   const stages = [...new Set(q.facets.map((f) => f.stage))];
   const roles = [...new Set(q.facets.map((f) => f.assignee_role))];
   const filtered = all.total !== all.allTotal;
+  const queueValueKobo = withPri.reduce((t, r) => t + BigInt(r.requested_amount_kobo ?? 0), 0n).toString();
   return (
     <>
       <PageHeader
@@ -66,7 +67,14 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
           </>
         }
       />
-      {wallet && <WalletCard totalKobo={wallet.totalKobo} count={wallet.count} day={wallet.day} />}
+      {/* At a glance: what is waiting, what is late, what came back, and the value in hand. */}
+      <TileRow label="Your queue at a glance">
+        <StatTile tone="yellow" icon={<Inbox />} label="Waiting for you" value={withPri.length} hint={counts.NEW ? `${counts.NEW} new` : "Across all your roles"} href={priHref(null)} />
+        <StatTile tone="red" icon={<AlarmClock />} label="Past service time" value={counts.OVERDUE} hint={counts.OVERDUE ? "Open these first" : "Nothing overdue"} href={counts.OVERDUE ? priHref("OVERDUE") : undefined} />
+        <StatTile tone="blue" icon={<RotateCcw />} label="Returned or needs attention" value={counts.RETURNED + counts.URGENT} hint={`${counts.RETURNED} returned · ${counts.URGENT} need attention`} />
+        <StatTile tone="green" icon={<Banknote />} label="Value in your queue" value={formatKobo(queueValueKobo)} hint="Requested amounts" privateValue />
+        {wallet && <StatTile tone="violet" icon={<Wallet />} label="Requested today" value={formatKobo(wallet.totalKobo)} hint={`${wallet.count} submitted · open breakdown`} href="/wallet" privateValue />}
+      </TileRow>
       {rmAssigned.length > 0 && (
         <section className="card" aria-labelledby="h-rm" style={{ margin: "var(--space-4) 0" }}>
           <h2 id="h-rm">Assigned to you as Relationship Manager</h2>
@@ -167,8 +175,10 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
             <Link key={r.task_id} href={href} className={`qrow t-${tone}`} aria-label={`Open ${r.ref} for ${r.customer_name ?? "customer"}: ${STAGE_LABELS[r.stage as Stage]}, waiting ${formatDuration(waited)}${st?.overdue ? ", overdue" : ""}`}>
               <span className="sla" aria-hidden="true" />
               <span className="who">
-                <b className="tnum">{r.ref}</b>
-                <span>{r.customer_name ?? "Customer not entered yet"}</span>
+                <Avatar name={r.customer_name} size={38} />
+                <span className="who-text">
+                <b>{r.customer_name ?? "Customer not entered yet"}</b>
+                <span className="tnum">{r.ref}</span>
                 <span className="flags">
                   {r.suspended && <span className="badge badge-red">Suspended</span>}
                   {r.photo_skipped && <span className="badge badge-warn">Business photo not uploaded</span>}
@@ -176,6 +186,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                   {r.priority === "URGENT" && <span className="badge badge-warn">Needs attention</span>}
                   {r.priority === "RETURNED" && <span className="badge badge-yellow">Returned</span>}
                   {r.priority === "NEW" && <span className="badge badge-blue">New</span>}
+                </span>
                 </span>
               </span>
               <span className="amt">

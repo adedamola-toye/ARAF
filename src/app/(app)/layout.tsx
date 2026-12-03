@@ -28,6 +28,7 @@ import { crmNavCounts, crmPrincipal, isOversight } from "@/server/crm/core";
 import Link from "next/link";
 import { PerformanceSummary } from "@/components/Performance";
 import { DailySummaryDialog } from "./performance/DailySummaryDialog";
+import { NavFeedback } from "@/components/NavFeedback";
 import { ReturnPromptDialog } from "./ReturnPromptDialog";
 import { formatLagos } from "@/server/time";
 import { pendingReturnPrompts } from "@/server/domain/return-prompts";
@@ -551,6 +552,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         )}
       </main>
       <Footer />
+      <NavFeedback />
       <SearchShortcut />
       <BottomNav items={bottom} />
       <ShellPrefsInit />

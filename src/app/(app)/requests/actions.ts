@@ -150,6 +150,7 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
       rmPhotoConfirmed: fd.get("rmPhotoConfirmed") === "on" || fd.get("rmPhotoConfirmed") === "true",
       contractStepsConfirmed: fd.get("contractStepsConfirmed") === "on" || fd.get("contractStepsConfirmed") === "true",
       verification: parseVerification(fd.get("verification")),
+      proposedAmountKobo: action === "PROPOSE_AMOUNT" ? (parseNairaToKobo(str(fd, "proposedAmount")) ?? -1) : null,
       facilityBooking:
         action === "BOOK_FACILITY"
           ? {

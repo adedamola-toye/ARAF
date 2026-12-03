@@ -1216,7 +1216,7 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .comment-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
 .comment-meter .icon-swap { border-radius: 50%; }
 .comment-meter[data-ok] { color: var(--success); }
-.comment-meter[data-ok] .icon-swap { animation: pulse-ring 0.6s var(--ease); }
+.comment-meter[data-ok] .icon-swap { animation: pulse-ring 0.36s var(--ease); }
 
 dialog.modal.modal-return { max-width: 520px; overflow: hidden; }
 dialog.modal.modal-return[open] { animation: mask-reveal 0.38s var(--ease); }
@@ -1285,3 +1285,67 @@ table.data tbody + tbody tr.group-row th { border-top: 1px solid var(--line); }
 .shell .reader-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; margin: 6px 0 0; }
 .shell .reader-fields dt { font-size: 11px; }
 .shell .reader-fields dd { margin: 0; word-break: break-word; }
+
+/* ------------------------------------------------------------ responsiveness and focus (Dec 2026)
+   Doherty threshold: every action answers within one frame and every motion completes in under 400 ms.
+   Pulse to confirm: a completed action pulses once. Stage the focus: what matters now is brought forward and
+   the rest steps back. The global prefers-reduced-motion rule switches all of it off. */
+
+/* Doherty: the moment a link is clicked, a bar starts at the top and the link confirms with a pulse. */
+.nav-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 1000; pointer-events: none; transform-origin: 0 50%; transform: scaleX(0); opacity: 0; background: var(--accent, var(--brand)); }
+.nav-progress[data-busy] { opacity: 1; animation: nav-progress 8s cubic-bezier(0.1, 0.7, 0.2, 1) forwards; }
+@keyframes nav-progress { 0% { transform: scaleX(0); } 4% { transform: scaleX(0.35); } 100% { transform: scaleX(0.92); } }
+a[data-pressed].nav-link, a[data-pressed].btn, a[data-pressed].card, a[data-pressed].qa-card { animation: link-pulse 0.36s var(--ease); }
+@keyframes link-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent, var(--brand)) 40%, transparent); } to { box-shadow: 0 0 0 8px transparent; } }
+
+/* Doherty: pressing answers immediately; a pending button shows a spinner from the first frame. */
+.btn:active:not([disabled]) { transform: translateY(1px) scale(0.985); transition-duration: 0.06s; }
+.btn-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: btn-spin 0.6s linear infinite; flex-shrink: 0; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+
+/* Pulse to confirm: a saved action's message pulses once; a refusal gives one short shake. */
+.pulse-confirm { animation: confirm-pulse 0.36s var(--ease); }
+@keyframes confirm-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); transform: scale(0.99); } 45% { transform: scale(1.01); } 100% { box-shadow: 0 0 0 10px transparent; transform: none; } }
+.alert-shake { animation: alert-shake 0.3s var(--ease); }
+@keyframes alert-shake { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+
+/* Stage the focus: a page's sections arrive top to bottom (done within 320 ms). */
+.main > *:not(dialog) { animation: stage-in 0.22s var(--ease) both; }
+.main > *:nth-child(2) { animation-delay: 0.03s; }
+.main > *:nth-child(3) { animation-delay: 0.06s; }
+.main > *:nth-child(4) { animation-delay: 0.08s; }
+.main > *:nth-child(n+5) { animation-delay: 0.1s; }
+/* Stage the focus: the card being worked on lifts; dialogs dim and soften the page behind them. */
+.card { transition: box-shadow var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.card:has(:is(input:not([type=hidden]), select, textarea):focus-visible, :is(input, select, textarea):focus) { border-color: color-mix(in srgb, var(--accent, var(--brand)) 45%, var(--line)); box-shadow: var(--shadow-card, var(--shadow-sm)), 0 0 0 3px color-mix(in srgb, var(--accent, var(--brand)) 12%, transparent); }
+dialog.modal::backdrop { backdrop-filter: blur(4px) saturate(0.85); animation: backdrop-in 0.2s var(--ease); }
+
+/* ------------------------------------------------------------ grouping and alignment (Dec 2026)
+   Shared rules so related content reads as one group and related elements line up, on every screen. */
+
+/* Inline rows (filters such as "Day [date] Show"): label, fields and buttons sit on one line, centred. */
+.row > label { margin-bottom: 0; }
+.row > :is(input, select):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { width: auto; flex: 1 1 200px; min-width: 0; max-width: 320px; }
+.row > :is(input[type="date"], input[type="month"], input[type="number"], select) { flex: 0 1 200px; }
+/* Buttons never wrap their label; actions in a table cell stay on one line, right-aligned. */
+.btn { white-space: nowrap; }
+table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
+/* Groups of loose figures read as a row of stat tiles of equal height. */
+.shell :is(.grid-2, .grid-3, .grid-4) > .fig { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm); justify-content: flex-start; }
+/* Tabs wrap onto a second line instead of hiding the last ones off the edge. */
+.tabs { flex-wrap: wrap; overflow-x: visible; }
+/* A form placed under a table or list in the same card is set apart as its own group. */
+.card > :is(.table-wrap, ul, ol) + :is(form, section, div.subpanel, h3) { margin-top: var(--space-4); }
+.subpanel { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-4); margin-top: var(--space-4); }
+.subpanel > h3 { margin: 0 0 var(--space-3); font-size: 14px; }
+/* Fields and their button on one line, aligned to the bottom of the fields. */
+.field-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.field-row > .field, .field-row > div:not(.actions) { flex: 1 1 200px; min-width: 0; }
+.field-row > .actions, .field-row > .btn { flex: 0 0 auto; }
+/* Section groups on hub pages: a small heading over a grid of related cards. */
+.group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: var(--muted); margin: var(--space-5) 0 var(--space-2); }
+.group-title:first-of-type { margin-top: 0; }
+/* Figure strips (request overview): amounts never clipped; text values (e.g. "Insurance not applicable") read as text. */
+.shell .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
+.shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }

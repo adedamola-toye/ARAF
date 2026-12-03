@@ -3,6 +3,7 @@
  * The configuration applied by `configureForTesting` is SYNTHETIC: it fills parameters the bank has not
  * supplied so the full lifecycle can be exercised. It must never be used as real policy.
  */
+import { approvedRetailAssessment } from "@/server/domain/retail";
 import { randomUUID } from "node:crypto";
 import { db } from "../db";
 import { ctxFor, makePdf, openTaskOf, act } from "./scenario";
@@ -246,7 +247,8 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   await uploadDocument(await ctxFor(do1.email!, now), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("crms") });
   await act(id, "OKAY", { crmsLogged: true }, now);
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
-  const principal = (await db.query("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'FINAL' AND superseded_at IS NULL", [id])).rows[0].inputs.principalKobo;
+  // The approved terms in force (an accepted lower amount replaces the first credit approval's principal).
+  const principal = (await approvedRetailAssessment(db, id))!.inputs.principalKobo;
   void app;
   await act(id, "BOOK_FACILITY", { facilityBooking: { bookingRef, principalKobo: Number(principal), firstDueDate: addDaysToDateString(lagosDate(now), 30), branchName: "Synthetic Branch", branchCode: "BR001", rmName: "Synthetic RM", daoCode: "DAO001", disbursementLedgerAccount: "Disbursement ledger", ledgerAccountNumber: "0123456789", repaymentMethod: "MONTHLY" } }, now);
   return bookingRef;

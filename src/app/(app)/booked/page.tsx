@@ -3,11 +3,11 @@ import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { bookedRequests, repaymentPrompts } from "@/server/domain/views";
-import { type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
-import { StageChip } from "@/components/Status";
 import { INITIATOR_ROLES } from "@/server/domain/roles";
 import { formatKobo } from "@/server/money";
+import { Avatar, StatTile, TileRow } from "@/components/ui/Tiles";
+import { BadgeCheck, CalendarClock, ChevronRight, Landmark, Store } from "lucide-react";
 import { addDaysToDateString, formatDateOnly, lagosDate } from "@/server/time";
 
 export const metadata = { title: "Booked Requests" };
@@ -46,80 +46,117 @@ export default async function Booked({ searchParams }: { searchParams: Promise<R
         <button className="btn">Apply</button>
         {filtered && <Link className="btn btn-ghost" href="/booked">Clear</Link>}
       </form>
-      <div className="metric-grid" style={{ marginBottom: 16 }}>
-        <div className="metric"><div className="k">Bookings{filtered ? " (filtered)" : ""}</div><div className="v">{rows.length}</div></div>
-        <div className="metric"><div className="k">Disbursed</div><div className="v">{formatKobo(totalDisbursed)}</div></div>
-        <div className="metric"><div className="k">Vendor confirmation pending</div><div className="v">{pendingVendor}</div></div>
-      </div>
+      <TileRow label="Booking figures">
+        <StatTile tone="blue" icon={<Landmark />} label={`Bookings${filtered ? " (filtered)" : ""}`} value={rows.length} hint={`${rows.filter((r) => r.status === "CLOSED").length} closed`} />
+        <StatTile tone="green" icon={<BadgeCheck />} label="Disbursed" value={formatKobo(totalDisbursed)} hint="Recorded postings" privateValue />
+        <StatTile tone="yellow" icon={<Store />} label="Vendor confirmation pending" value={pendingVendor} hint={pendingVendor ? "Follow up with the vendor" : "All confirmed"} href={pendingVendor ? "/booked?vendor=pending" : undefined} />
+        {!showAll && <StatTile tone="violet" icon={<CalendarClock />} label="Repayments due in 14 days" value={prompts.length} hint={prompts.length ? formatKobo(prompts.reduce((t, p) => t + Number(p.amount_kobo), 0)) : "Nothing due soon"} privateValue />}
+      </TileRow>
       {prompts.length > 0 && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <h2>Repayment prompts: due in the next 14 days</h2>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
+        <section aria-labelledby="h-due">
+          <div className="section-head">
+            <h2 id="h-due">Repayments due in the next 14 days</h2>
+            <span className="count">{prompts.length}</span>
+          </div>
+          <ul className="due-list">
             {prompts.map((p, i) => (
               <li key={i}>
-                <strong>{formatDateOnly(p.due_date)}</strong> · <Link href={`/requests/${p.id}`}>{p.ref}</Link> {p.customer_name} · instalment {p.seq} · {formatKobo(p.amount_kobo)}
+                <span className="due-date" aria-hidden="true">
+                  <b>{formatDateOnly(p.due_date).split(" ")[0]}</b>
+                  <small>{formatDateOnly(p.due_date).split(" ").slice(1, 2).join(" ")}</small>
+                </span>
+                <span className="who">
+                  <Link className="card-link" href={`/requests/${p.id}`}>
+                    <b>{p.customer_name}</b>
+                  </Link>
+                  <span className="sub">
+                    <span className="mono">{p.ref}</span> · instalment {p.seq} · due {formatDateOnly(p.due_date)}
+                  </span>
+                </span>
+                <span className="amount" data-private="">{formatKobo(p.amount_kobo)}</span>
               </li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
-      <div className="table-wrap">
-        <table className="data responsive">
-          <thead>
-            <tr>
-              <th>Request ID</th>
-              <th>Customer</th>
-              <th>Owner</th>
-              <th className="right">Requested</th>
-              <th className="right">Approved</th>
-              <th className="right">Disbursed</th>
-              <th>Transaction ref</th>
-              <th>Booking date</th>
-              <th>Status</th>
-              <th>Vendor confirmation</th>
-              <th>Payment schedule</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={11} className="empty">
-                  {filtered ? "No bookings match these filters." : "No disbursements yet."}
-                </td>
-              </tr>
-            )}
-            {rows.map((r) => (
-              <tr key={r.id} className="clickable">
-                <td data-label="Request ID" className="nowrap">
-                  <Link className="row-link mono" href={`/requests/${r.id}`}>
-                    {r.ref}
-                  </Link>
-                </td>
-                <td data-label="Customer">{r.customer_name}</td>
-                <td data-label="Owner" className="small">{r.owner_name}</td>
-                <td data-label="Requested" className="num">{formatKobo(r.requested_amount_kobo)}</td>
-                <td data-label="Approved" className="num">{formatKobo(r.approved_amount_kobo)}</td>
-                <td className="num" data-label="Disbursed">
-                  <strong>{formatKobo(r.disbursed_kobo)}</strong>
-                </td>
-                <td data-label="Transaction ref" className="mono small">{r.transaction_ref}</td>
-                <td data-label="Booking date" className="small nowrap">{formatDateOnly(r.disbursed_on)}</td>
-                <td data-label="Status">
-                  <StageChip stage={r.stage as Stage} status={r.status} />
-                </td>
-                <td data-label="Vendor confirmation">{r.vendor_confirmed_at ? <span className="badge badge-green">Confirmed</span> : <span className="badge badge-warn">Pending</span>}</td>
-                <td className="small nowrap" data-label="Payment schedule">
-                  {(r.schedule ?? []).map((s: { seq: number; due: string; amount: string }) => (
-                    <div key={s.seq}>
-                      {formatDateOnly(s.due)} · {formatKobo(s.amount)}
-                    </div>
-                  ))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {rows.length === 0 && <p className="qempty">{filtered ? "No bookings match these filters." : "No disbursements yet."}</p>}
+      {/* Bookings grouped by what they need: vendor confirmation first, then active facilities, then closed ones. */}
+      {(
+        [
+          { key: "vendor", title: "Waiting for vendor confirmation", tone: "yellow", list: rows.filter((r) => r.status !== "CLOSED" && !r.vendor_confirmed_at), fold: false },
+          { key: "active", title: "Active, repaying", tone: "green", list: rows.filter((r) => r.status !== "CLOSED" && !!r.vendor_confirmed_at), fold: false },
+          { key: "closed", title: "Closed", tone: "neutral", list: rows.filter((r) => r.status === "CLOSED"), fold: true },
+        ] as const
+      )
+        .filter((g) => g.list.length > 0)
+        .map((g) => {
+          const total = g.list.reduce((t, r) => t + Number(r.disbursed_kobo), 0);
+          const cards = (
+            <ul className="item-list">
+              {g.list.map((r) => {
+                const sched = (r.schedule ?? []) as { seq: number; due: string; amount: string }[];
+                const next = sched.find((x) => x.due >= today) ?? null;
+                const parts = next ? formatDateOnly(next.due).split(" ") : [];
+                return (
+                  <li key={r.id}>
+                    <Link className="booking-card" href={`/requests/${r.id}`}>
+                      <Avatar name={r.customer_name} />
+                      <span className="who">
+                        <b>{r.customer_name}</b>
+                        <span className="sub">
+                          <span className="mono">{r.ref}</span> · booked {formatDateOnly(r.disbursed_on)}
+                          {showAll ? ` · ${r.owner_name}` : ""}
+                        </span>
+                        <span className="sub" title={`Transaction reference ${r.transaction_ref}`}>
+                          Ref <span className="mono">{r.transaction_ref}</span>
+                        </span>
+                      </span>
+                      <span className="amount" data-private="">
+                        {formatKobo(r.disbursed_kobo)}
+                        <small>disbursed of {formatKobo(r.approved_amount_kobo)} approved</small>
+                      </span>
+                      <span className="next-pay">
+                        {next ? (
+                          <>
+                            <span className="due-date" aria-hidden="true">
+                              <b>{parts[0]}</b>
+                              <small>{parts[1]}</small>
+                            </span>
+                            <span className="np-text">
+                              <span className="sub">Next repayment · {next.seq} of {sched.length}</span>
+                              <b data-private="">{formatKobo(next.amount)}</b>
+                            </span>
+                          </>
+                        ) : (
+                          <span className="sub">{sched.length ? "No upcoming repayment" : "No schedule recorded"}</span>
+                        )}
+                      </span>
+                      <ChevronRight className="icon chev" aria-hidden="true" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+          const head = (
+            <span className="group-head">
+              <span className={`pill pill-${g.tone}`}>{g.list.length}</span>
+              <b>{g.title}</b>
+              <span className="count" data-private="">{formatKobo(total)}</span>
+            </span>
+          );
+          return g.fold ? (
+            <details key={g.key} className="booking-group">
+              <summary>{head}</summary>
+              {cards}
+            </details>
+          ) : (
+            <section key={g.key} className="booking-group" aria-label={g.title}>
+              <h2 className="section-title">{head}</h2>
+              {cards}
+            </section>
+          );
+        })}
     </>
   );
 }
