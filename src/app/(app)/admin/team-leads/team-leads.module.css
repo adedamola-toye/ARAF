@@ -1,0 +1,21 @@
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); align-items: start; }
+.card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.head h3 { margin: 0; font-size: 15px; }
+.label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 800; margin: 0 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); line-height: 18px; }
+.chipOn { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.chipX { border: 0; background: none; padding: 0 0 0 2px; cursor: pointer; color: inherit; font-size: 14px; line-height: 1; }
+.adder { display: flex; gap: 6px; flex-wrap: wrap; }
+.adder select, .adder input { flex: 1 1 140px; min-width: 0; }
+.rms { margin: 0; padding: 0; list-style: none; font-size: 13px; display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+.rms li { display: flex; justify-content: space-between; gap: 8px; }
+.rms span:last-child { color: var(--muted); font-size: 12px; text-align: right; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.uncovered { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.uncovered li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; }
+.uncovered li:first-child { border-top: 0; padding-top: 0; }
+.uncovered form { display: flex; gap: 6px; flex-wrap: wrap; }
+.newCard { border: 2px dashed var(--line-strong); box-shadow: none; }
+.stats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-4); }

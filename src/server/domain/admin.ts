@@ -128,7 +128,8 @@ async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: strin
   const team = (p.team ?? "").trim().toUpperCase() || null;
   const businessUnit = p.businessUnit?.trim() || staff.business_unit || null;
   if (team && !/^[A-Z0-9][A-Z0-9 _-]{1,40}$/.test(team)) throw invalid("Team codes use letters, digits, spaces, - or _.", { team: "Invalid team." });
-  if (["RM", "TEAM_LEAD"].includes(p.role) && !team) throw invalid("Relationship Managers and Team Leads need a team so requests can be routed to the right Team Lead.", { team: "Team required." });
+  // A Team Lead with no team covers every Relationship Manager in their states (Team Lead coverage, Dec 2026).
+  if (p.role === "RM" && !team) throw invalid("Relationship Managers need a team so requests can be routed to the right Team Lead.", { team: "Team required." });
   if (SINGLE_HOLDER_ROLES.includes(p.role)) {
     const holder = await tx.query("SELECT staff_id FROM role_assignments WHERE role = $1 AND active FOR UPDATE", [p.role]);
     if (holder.rowCount) throw conflict("This position already has an active holder. Revoke it first.");
@@ -140,8 +141,8 @@ async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: strin
   }
   try {
     await tx.query(
-      `INSERT INTO role_assignments (staff_id, role, region, regions, business_unit, granted_by, granted_at, team) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [p.staffId, p.role, region, regions, businessUnit, ctx.actor!.staffId, ctx.now, team],
+      `INSERT INTO role_assignments (staff_id, role, region, regions, business_unit, granted_by, granted_at, team, teams) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [p.staffId, p.role, region, regions, businessUnit, ctx.actor!.staffId, ctx.now, team, team ? [team] : []],
     );
   } catch (e) {
     if ((e as { code?: string }).code === "23505") throw conflict("The staff member already holds this role.");
@@ -151,6 +152,102 @@ async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: strin
   await audit(tx, ctx, { action: "ROLE_GRANTED", actorRole: "SUPER_ADMIN", details: { staffId: p.staffId, role: p.role, region, regions, team } });
   // A role move must follow through to this person's in-flight requests that are awaiting a state-scoped review.
   await rerouteOpenTasksForInitiator(tx, ctx, p.staffId, p.role);
+}
+
+// ------------------------------------------------------------------ Team Lead coverage
+
+const TEAM_RE = /^[A-Z0-9][A-Z0-9 _-]{1,40}$/;
+
+/**
+ * Super Admin maps a person as Team Lead for one or more states and, optionally, named teams. With no team named,
+ * they cover every Relationship Manager in those states. Grants the role when the person does not hold it yet.
+ * Requests already waiting with no Team Lead are then assigned automatically.
+ */
+export async function saveTeamLeadCoverage(ctx: Ctx, p: { staffId: string; states: string[]; teams: string[] }): Promise<{ assigned: number; granted: boolean }> {
+  return adminOp(ctx, "TEAM_LEAD_COVERAGE_CHANGED", async (tx) => {
+    if (!uuidRe.test(p.staffId)) throw notFound();
+    if (p.staffId === ctx.actor!.staffId) throw forbidden("Super Admins cannot change their own role assignments.");
+    const states = [...new Set(p.states.map((x) => x.trim()).filter(Boolean))];
+    if (!states.length) throw invalid("Pick at least one state for this Team Lead.", { states: "Pick at least one state." });
+    for (const st of states) if (!isRegion(st)) throw invalid(`Unknown state: ${st}.`, { states: "Unknown state." });
+    const teams = [...new Set(p.teams.map((x) => x.trim().toUpperCase()).filter(Boolean))];
+    for (const t of teams) if (!TEAM_RE.test(t)) throw invalid(`Team "${t}" can only use letters, digits, spaces, - or _.`, { teams: "Invalid team." });
+    const current = (
+      await tx.query<{ id: string; region: string | null; regions: string[] | null; team: string | null; teams: string[] }>(
+        "SELECT id, region, regions, team, teams FROM role_assignments WHERE staff_id = $1 AND role = 'TEAM_LEAD' AND active FOR UPDATE",
+        [p.staffId],
+      )
+    ).rows[0];
+    let granted = false;
+    if (!current) {
+      await grantRoleInTx(tx, ctx, { staffId: p.staffId, role: "TEAM_LEAD", region: states[0], regions: states, team: teams[0] ?? null });
+      await tx.query("UPDATE role_assignments SET teams = $2 WHERE staff_id = $1 AND role = 'TEAM_LEAD' AND active", [p.staffId, teams]);
+      granted = true;
+    } else {
+      await tx.query("UPDATE role_assignments SET region = $2, regions = $3, team = $4, teams = $5 WHERE id = $1", [current.id, states[0], states, teams[0] ?? null, teams]);
+    }
+    await audit(tx, ctx, {
+      action: "TEAM_LEAD_COVERAGE_CHANGED",
+      actorRole: "SUPER_ADMIN",
+      details: { staffId: p.staffId, before: current ? { states: current.regions?.length ? current.regions : [current.region].filter(Boolean), teams: current.teams } : null, after: { states, teams } },
+    });
+    const assigned = await assignWaitingTeamLeadReviews(tx, ctx);
+    return { assigned, granted };
+  });
+}
+
+/**
+ * One-step fix for a Relationship Manager with no Team Lead: extend an existing Team Lead's coverage to the RM's
+ * state (and the RM's team, when that Team Lead is named for specific teams).
+ */
+export async function coverRmWithTeamLead(ctx: Ctx, leadId: string, rmId: string) {
+  if (!uuidRe.test(leadId) || !uuidRe.test(rmId)) throw notFound();
+  const lead = (await db.query<{ region: string | null; regions: string[] | null; teams: string[] }>("SELECT region, regions, teams FROM role_assignments WHERE staff_id = $1 AND role = 'TEAM_LEAD' AND active", [leadId])).rows[0];
+  if (!lead) throw notFound("This person is no longer a Team Lead.");
+  const rm = (await db.query<{ state: string | null; team: string | null }>("SELECT coalesce(ra.region, s.region) AS state, ra.team FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.staff_id = $1 AND ra.role = 'RM' AND ra.active", [rmId])).rows[0];
+  if (!rm) throw notFound("This person is no longer a Relationship Manager.");
+  if (!rm.state) throw invalid("This Relationship Manager has no state yet. Set their state on the Staff page first.");
+  if (leadId === rmId) throw invalid("A Relationship Manager cannot be their own Team Lead.");
+  const states = lead.regions?.length ? lead.regions : lead.region ? [lead.region] : [];
+  const teams = lead.teams ?? [];
+  return saveTeamLeadCoverage(ctx, {
+    staffId: leadId,
+    states: [...states, rm.state],
+    teams: teams.length && rm.team ? [...teams, rm.team] : teams,
+  });
+}
+
+/** Stop someone being a Team Lead. Their open reviews go to another Team Lead in scope, or to the exception queue. */
+export async function removeTeamLead(ctx: Ctx, staffId: string) {
+  await revokeRole(ctx, { staffId, role: "TEAM_LEAD" });
+  return withTx(async (tx) => assignWaitingTeamLeadReviews(tx, ctx));
+}
+
+/** Open Team Lead reviews with nobody assigned: give each to a Team Lead now in scope (same rules as routing). */
+async function assignWaitingTeamLeadReviews(tx: Tx, ctx: Ctx): Promise<number> {
+  const waiting = (
+    await tx.query<{ id: string; application_id: string }>(
+      "SELECT id, application_id FROM tasks WHERE status = 'OPEN' AND stage = 'TEAM_LEAD_REVIEW' AND assignee_id IS NULL ORDER BY entered_at",
+    )
+  ).rows;
+  let n = 0;
+  for (const w of waiting) {
+    const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [w.application_id])).rows[0];
+    const task = (await tx.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [w.id])).rows[0];
+    if (!app || !task || task.status !== "OPEN" || task.assignee_id) continue;
+    const chosen = await chooseAssignee(tx, app, "TEAM_LEAD_REVIEW");
+    if (!chosen.staffId) continue;
+    await tx.query("UPDATE tasks SET assignee_id = $2, assignee_role = $3, assigned_at = $4 WHERE id = $1", [task.id, chosen.staffId, chosen.role, ctx.now]);
+    await tx.query(
+      `INSERT INTO assignment_changes (task_id, from_staff_id, to_staff_id, method, eligible_pool, changed_by, changed_at) VALUES ($1,NULL,$2,'TEAM_LEAD_COVERAGE',$3,$4,$5)`,
+      [task.id, chosen.staffId, JSON.stringify(chosen.pool.map((x) => ({ id: x.staff_id, role: x.role }))), ctx.actor?.staffId ?? null, ctx.now],
+    );
+    await tx.query("UPDATE applications SET team_lead_id = $2, lock_version = lock_version + 1, updated_at = $3 WHERE id = $1", [app.id, chosen.staffId, ctx.now]);
+    await audit(tx, ctx, { action: "TASK_REASSIGNED", actorRole: "SUPER_ADMIN", applicationId: app.id, stage: "TEAM_LEAD_REVIEW", reason: "Team Lead coverage now includes this request.", assignmentTo: chosen.staffId, details: { taskId: task.id, method: "TEAM_LEAD_COVERAGE" } });
+    await notifyAssignment(tx, ctx, app, task.id, "TEAM_LEAD_REVIEW", chosen.staffId, `:coverage:${ctx.now.getTime()}`);
+    n++;
+  }
+  return n;
 }
 
 export async function grantRole(ctx: Ctx, p: { staffId: string; role: string; region?: string | null; regions?: string[] | null; businessUnit?: string | null; team?: string | null }) {

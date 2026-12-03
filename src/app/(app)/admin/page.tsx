@@ -10,23 +10,25 @@ export const metadata = { title: "Administration" };
 export default async function AdminHome() {
   await requireSuperAdmin();
   const n = async (sql: string) => Number((await db.query(sql)).rows[0].n);
-  const [staff, exceptions, dead, members, incidents] = await Promise.all([
+  const [staff, exceptions, dead, members, incidents, tlWaiting] = await Promise.all([
     n("SELECT count(*) AS n FROM staff WHERE status = 'ACTIVE'"),
     n("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id IS NULL"),
     n("SELECT count(*) AS n FROM notification_outbox WHERE status IN ('FAILED','DEAD')"),
     n("SELECT count(*) AS n FROM recipient_group_members"),
     n("SELECT count(*) AS n FROM incidents WHERE status IN ('DETECTED','INVESTIGATING')"),
+    n("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND stage = 'TEAM_LEAD_REVIEW' AND assignee_id IS NULL"),
   ]);
   const tpl = (await db.query("SELECT name, version, production_approved FROM offer_templates WHERE status = 'ACTIVE'")).rows[0];
   const recent = (
     await db.query(
       `SELECT e.occurred_at, e.action, e.actor_email, e.details FROM audit_events e
-        WHERE e.action IN ('DIRECTORY_IMPORTED','STAFF_PROVISIONED','ROLE_GRANTED','ROLE_REVOKED','STAFF_STATUS_CHANGED','GROUP_MEMBER_ADDED','GROUP_MEMBER_REMOVED','TEMPLATE_CREATED','TEMPLATE_ACTIVATED','TEMPLATE_APPROVED','PRICING_SETTINGS_CHANGED','SCHEDULE_UPDATED','TASK_REASSIGNED')
+        WHERE e.action IN ('DIRECTORY_IMPORTED','STAFF_PROVISIONED','ROLE_GRANTED','ROLE_REVOKED','STAFF_STATUS_CHANGED','GROUP_MEMBER_ADDED','GROUP_MEMBER_REMOVED','TEMPLATE_CREATED','TEMPLATE_ACTIVATED','TEMPLATE_APPROVED','PRICING_SETTINGS_CHANGED','SCHEDULE_UPDATED','TASK_REASSIGNED','TEAM_LEAD_COVERAGE_CHANGED')
         ORDER BY e.id DESC LIMIT 12`,
     )
   ).rows;
   const cards = [
     { href: "/admin/staff", icon: Users, title: "Users & roles", body: `${staff} active staff. Provision verified @altbank.ng staff and assign roles, states and positions.` },
+    { href: "/admin/team-leads", icon: UsersRound, title: "Team Lead coverage", body: tlWaiting ? `${tlWaiting} request(s) waiting for a Team Lead. Map Team Leads to states and teams.` : "Map Team Leads to states and teams." },
     { href: "/admin/directory", icon: BookUser, title: "Bank directory", body: "Upload the bank's staff list (Excel or CSV). Provisioning and recipients are checked against it." },
     { href: "/admin/exceptions", icon: Route, title: "Routing exceptions", body: exceptions ? `${exceptions} stage(s) need an eligible assignee.` : "No unassigned stages. Hand over assigned tasks here." },
     { href: "/admin/groups", icon: UsersRound, title: "Closure recipients", body: `${members} approved Legal and Shariah Compliance recipient(s).` },

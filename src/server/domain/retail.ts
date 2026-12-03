@@ -702,9 +702,15 @@ async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
   const teamKey = scope.team ? scope.team.toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
   const r = await tx.query<{ staff_id: string }>(
     `SELECT ra.staff_id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
-      WHERE ra.active AND s.status = 'ACTIVE' AND ra.role = 'TEAM_LEAD' AND ra.region = ANY($1::text[])
-        AND ($2::text IS NULL OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = $2)
-      ORDER BY s.full_name LIMIT 1`,
+      WHERE ra.active AND s.status = 'ACTIVE' AND ra.role = 'TEAM_LEAD'
+        AND (ra.region = ANY($1::text[]) OR coalesce(ra.regions, '{}') && $1::text[])
+        -- The RM's team, one of the Team Lead's teams, or a Team Lead covering every team in those states.
+        AND ($2::text IS NULL
+             OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = $2
+             OR EXISTS (SELECT 1 FROM unnest(ra.teams) t WHERE regexp_replace(upper(t), '[^A-Z0-9]', '', 'g') = $2)
+             OR (ra.team IS NULL AND cardinality(ra.teams) = 0))
+      -- Someone named for the RM's exact team comes first.
+      ORDER BY (ra.team IS NULL AND cardinality(ra.teams) = 0), s.full_name LIMIT 1`,
     [regionScopeValues(scope.region), teamKey],
   );
   return r.rows[0]?.staff_id ?? null;

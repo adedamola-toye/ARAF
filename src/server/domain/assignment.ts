@@ -120,7 +120,13 @@ export interface EligibleStaff {
   role: Role;
   full_name: string;
   email: string;
+  /** Named for the request's exact team (rather than covering it state-wide). */
+  specific?: boolean;
 }
+
+/** SQL: the role assignment's team, or one of its teams, matches $3 (letters and digits only, case-insensitive). */
+const TEAM_MATCH = `(regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper($3), '[^A-Z0-9]', '', 'g')
+  OR EXISTS (SELECT 1 FROM unnest(ra.teams) t WHERE regexp_replace(upper(t), '[^A-Z0-9]', '', 'g') = regexp_replace(upper($3), '[^A-Z0-9]', '', 'g')))`;
 
 /**
  * The application column that records who holds a review stage. Automatic routing writes these as it enters
@@ -157,11 +163,13 @@ export async function eligibleStaff(
   // A state and its legacy zone (SOUTH/NORTH) must match each other; see regionScopeValues.
   const regions = scope.region ? regionScopeValues(scope.region) : null;
   const r = await tx.query<EligibleStaff>(
-    `SELECT ra.staff_id, ra.role, s.full_name, s.email
+    `SELECT ra.staff_id, ra.role, s.full_name, s.email,
+            ($3::text IS NOT NULL AND (${TEAM_MATCH})) AS specific
        FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
       WHERE ra.active AND s.status = 'ACTIVE' AND ra.role = ANY($1::text[])
         AND NOT (ra.staff_id = ANY($2::uuid[]))
-        AND ($3::text IS NULL OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = regexp_replace(upper($3), '[^A-Z0-9]', '', 'g'))
+        -- Team: the assignment's team or one of its teams; a Team Lead with no team covers every team in its states.
+        AND ($3::text IS NULL OR ${TEAM_MATCH} OR (ra.role = 'TEAM_LEAD' AND ra.team IS NULL AND cardinality(ra.teams) = 0))
         AND ($4::uuid[] IS NULL OR ra.staff_id = ANY($4::uuid[]))
         AND ($5::text[] IS NULL OR ra.region = ANY($5::text[]) OR coalesce(ra.regions, '{}') && $5::text[])
       ORDER BY ra.role, s.full_name`,
@@ -419,7 +427,9 @@ export async function chooseAssignee(
       ? { staffId: me.staff_id, role: me.role, method: "INITIATOR", pool }
       : { staffId: null, role: app.initiator_role, method: "NO_ELIGIBLE", pool };
   }
-  const pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
+  let pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
+  // Someone named for the request's exact team is preferred over a state-wide Team Lead.
+  if (spec.team && pool.some((p) => p.specific)) pool = pool.filter((p) => p.specific);
   if (opts.preferred) {
     const p = pool.find((x) => x.staff_id === opts.preferred);
     if (p) return { staffId: p.staff_id, role: p.role, method: opts.random ? "RETAINED" : "ROUTED", pool };

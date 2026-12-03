@@ -53,3 +53,16 @@ Read-only map taken before the redesign and the facility/disbursement handoff wo
 - **Invoice confirmation route above ₦50 million**, and the designated pilot officers.
 - **Payment or final-booking references:** add separate fields only if Operations confirms they are needed.
 - **Two-business-hour target** for clean cases: a proposed pilot target until Operations confirms it.
+
+## Team Lead coverage (Dec 2026)
+
+Super Admin → Configuration → **Team Lead coverage** (`/admin/team-leads`). This is a card page:
+- **Make someone a Team Lead:** pick a person, add one or more states, and optionally add teams. With no team, the Team Lead covers every RM in those states.
+- **Team Lead cards:** each shows the states, the teams, the RMs covered and the open reviews, with Edit coverage and Remove.
+- **RMs with no Team Lead:** one step ("Cover") extends a chosen Team Lead to the RM's state.
+
+**Routing:**
+- A Team Lead named for the RM's exact team is chosen before a state-wide one.
+- Saving coverage assigns any Team Lead reviews already waiting in the exception queue.
+- Migration 079 adds `role_assignments.teams`.
+- Granting TEAM_LEAD no longer requires a team; RMs still do.
