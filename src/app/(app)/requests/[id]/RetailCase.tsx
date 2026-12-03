@@ -1,4 +1,5 @@
 import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-checklist";
+import { ClosingConfirmations } from "./ClosingConfirmations";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
 import { ExceptionAckForm, ExceptionBanner } from "@/components/CreditException";
@@ -660,8 +661,10 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else body.push(<GenerateOffer key="g" applicationId={app.id} hasOffer={has("GENERATED_OFFER")} templateLabel={`${tpl.name} v${tpl.version}`} />);
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
-      body.push(<ul key="cl" className="checklist">{checklist.map((i) => <Check key={i.code} ok={i.onFile}>{i.label}{i.required ? "" : " (optional)"}</Check>)}</ul>);
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...checklist.filter((i) => i.code !== "GENERATED_OFFER").map((i) => i.code), "SUPPORTING"].map((x) => ({ code: x, label: CHECKLIST_LABELS[x] ?? CATEGORY_LABEL[x] }))} />);
+      const docsList = checklist.filter((i) => !i.confirmation);
+      body.push(<ul key="cl" className="checklist">{docsList.map((i) => <Check key={i.code} ok={i.onFile}>{i.label}{i.required ? "" : " (optional)"}</Check>)}</ul>);
+      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...docsList.filter((i) => i.code !== "GENERATED_OFFER").map((i) => i.code), "SUPPORTING"].map((x) => ({ code: x, label: CHECKLIST_LABELS[x] ?? CATEGORY_LABEL[x] }))} />);
+      body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={confirmationItems(checklist)} canEdit />);
       if (missing.length) body.push(<Blocked key="miss">Missing: {missing.map((m) => CHECKLIST_LABELS[m] ?? CATEGORY_LABEL[m]).join(", ")}.</Blocked>);
       body.push(<SubmitPack key="sp" hidden={hidden} doneHref={doneHref} disabled={missing.length > 0 || contracting.length > 0} sequence={seq} />);
       break;
@@ -823,4 +826,9 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
   }
   if (!out.length) return null;
   return <div className="stack">{out}</div>;
+}
+
+/** Closing-pack confirmations for the tick-box list. */
+function confirmationItems(list: Awaited<ReturnType<typeof checklistStatus>>) {
+  return list.filter((c) => c.confirmation).map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }));
 }

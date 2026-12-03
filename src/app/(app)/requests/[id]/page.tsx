@@ -34,6 +34,7 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
 import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
+import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 import { facilityState } from "@/server/domain/facility-timeline";
 import { FacilityTimeline } from "./FacilityTimeline";
@@ -1085,7 +1086,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
       // owner needs the Kafala bond; WakeelBoost does not).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
-      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER");
+      const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
       const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
       const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(
@@ -1120,6 +1121,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
         </ul>,
       );
       body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload pack document" categories={[...packItems.map((i) => i.code).filter((x) => uploadable.includes(x)), "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={pack.filter((c) => c.confirmation).map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }))} canEdit />);
       if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);
       body.push(<TaskButton key="s" hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={missing.length > 0} doneHref={doneHref} />);
       break;
