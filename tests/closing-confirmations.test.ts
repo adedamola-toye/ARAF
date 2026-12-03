@@ -113,3 +113,19 @@ describe("Takaful insurance instruction", () => {
     expect(m[0].to_addresses).toEqual([RM]);
   });
 });
+
+describe("Insurance settings (Super Admin)", () => {
+  it("validates, saves with a reason, audits the previous values and changes the instruction", async () => {
+    const { saveInsuranceSettings, insuranceSettings } = await import("@/server/domain/insurance");
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const base = { enabled: true, totalPercent: "1", partnerPercent: "0.5", collectionsAccountNo: "001NGN2202770007", collectionsAccountName: "Wakeel Insurance Collections Account", partnerAccountName: "NOOR TAKAFUL INSURANCE LIMITED", partnerBank: "The Alternative Bank", partnerAccountNo: "0500642095", remainderAccountNo: "0514455401", narrationPrefix: "Takaful ifo", reason: "Partner share revised by the insurance desk." };
+    await expect(saveInsuranceSettings(admin, { ...base, partnerPercent: "2" })).rejects.toMatchObject({ fields: { partnerPercent: expect.stringMatching(/cannot be more/) } });
+    await expect(saveInsuranceSettings(admin, { ...base, reason: "short" })).rejects.toMatchObject({ fields: { reason: expect.any(String) } });
+    await expect(saveInsuranceSettings(await ctxFor(RM), base)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await saveInsuranceSettings(admin, { ...base, partnerPercent: "0.6" });
+    expect((await insuranceSettings(db))!.partner_bp).toBe(60);
+    const ev = (await db.query("SELECT details FROM audit_events WHERE action = 'INSURANCE_SETTINGS_CHANGED'")).rows[0];
+    expect(ev.details.previous.partner_bp).toBe(50);
+    expect(ev.details.next.partner_bp).toBe(60);
+  });
+});

@@ -817,3 +817,5 @@
   .shell .doc-tile .dt-icon { width: 30px; height: 30px; }
   .shell .doc-tile .btn { padding-inline: 12px; }
 }
+.shell .ins-fieldset { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 4px; margin: 0; }
+.shell .ins-fieldset legend { padding: 0 6px; font-weight: 650; font-size: 13.5px; }

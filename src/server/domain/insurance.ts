@@ -13,6 +13,8 @@ import { enqueueEmail } from "../notify/outbox";
 import { config } from "../config";
 
 export interface InsuranceSettings {
+  updated_at?: Date;
+  updated_by?: string | null;
   enabled: boolean;
   total_bp: number;
   partner_bp: number;
@@ -126,5 +128,66 @@ export async function promptInsurance(tx: Tx, appId: string, now: Date) {
       "",
       "Once the transactions are completed, upload the evidence of payment and confirm on ARAF. The offer pack cannot go forward until you do.",
     ].join("\n"),
+  });
+}
+
+/** Super Admin changes the insurance instruction settings. Reason required; audited with the previous values. */
+export async function saveInsuranceSettings(
+  ctx: import("../context").Ctx,
+  p: { enabled: boolean; totalPercent: string; partnerPercent: string; collectionsAccountNo: string; collectionsAccountName: string; partnerAccountName: string; partnerBank: string; partnerAccountNo: string; remainderAccountNo: string; narrationPrefix: string; reason: string },
+) {
+  const { withTx } = await import("../db");
+  const { audit } = await import("../audit");
+  const { forbidden, invalid } = await import("../errors");
+  const { holdsRole } = await import("./access");
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const f: Record<string, string> = {};
+  const bp = (v: string, k: string) => {
+    const n = Number(v.trim());
+    if (!/^\d+(\.\d{1,2})?$/.test(v.trim()) || n < 0 || n > 100) {
+      f[k] = "Enter a percentage between 0 and 100 (up to two decimals).";
+      return 0;
+    }
+    return Math.round(n * 100);
+  };
+  const total = bp(p.totalPercent, "totalPercent");
+  const partner = bp(p.partnerPercent, "partnerPercent");
+  if (!f.partnerPercent && !f.totalPercent && partner > total) f.partnerPercent = "The insurance partner's share cannot be more than the total debit.";
+  const t = (v: string, k: string, label: string, max = 120) => {
+    const x = v.trim();
+    if (!x) f[k] = `Enter the ${label}.`;
+    else if (x.length > max) f[k] = `Keep the ${label} under ${max} characters.`;
+    return x;
+  };
+  const acct = (v: string, k: string, label: string) => {
+    const x = t(v, k, label, 30).toUpperCase();
+    if (x && !/^[A-Z0-9]{6,30}$/.test(x)) f[k] = `Enter the ${label} as letters and digits only.`;
+    return x;
+  };
+  const next = {
+    enabled: p.enabled,
+    total_bp: total,
+    partner_bp: partner,
+    collections_account_no: acct(p.collectionsAccountNo, "collectionsAccountNo", "collections account number"),
+    collections_account_name: t(p.collectionsAccountName, "collectionsAccountName", "collections account name"),
+    partner_account_name: t(p.partnerAccountName, "partnerAccountName", "insurance partner's account name"),
+    partner_bank: t(p.partnerBank, "partnerBank", "insurance partner's bank"),
+    partner_account_no: acct(p.partnerAccountNo, "partnerAccountNo", "insurance partner's account number"),
+    remainder_account_no: acct(p.remainderAccountNo, "remainderAccountNo", "remaining-balance account number"),
+    narration_prefix: t(p.narrationPrefix, "narrationPrefix", "narration", 40),
+  };
+  if (p.reason.trim().length < 20) f.reason = "Give a reason of at least 20 characters.";
+  if (Object.keys(f).length) throw invalid("Check the insurance settings.", f);
+  await withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden();
+    const before = await insuranceSettings(tx);
+    await tx.query(
+      `UPDATE insurance_settings SET enabled = $1, total_bp = $2, partner_bp = $3, collections_account_no = $4, collections_account_name = $5,
+              partner_account_name = $6, partner_bank = $7, partner_account_no = $8, remainder_account_no = $9, narration_prefix = $10,
+              updated_by = $11, updated_at = $12 WHERE id = 1`,
+      [next.enabled, next.total_bp, next.partner_bp, next.collections_account_no, next.collections_account_name, next.partner_account_name, next.partner_bank, next.partner_account_no, next.remainder_account_no, next.narration_prefix, actor.staffId, ctx.now],
+    );
+    await audit(tx, ctx, { action: "INSURANCE_SETTINGS_CHANGED", actorRole: "SUPER_ADMIN", reason: p.reason.trim(), details: { previous: before, next } });
   });
 }
