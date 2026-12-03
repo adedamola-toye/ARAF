@@ -292,6 +292,19 @@ export async function completionRecord(q: Db, appId: string) {
   };
 }
 
+/**
+ * A disbursement officer can see a facility in the CAD workspace (and so download its documents) while it is at a
+ * disbursement stage or once its disbursement is recorded: the same facilities the Disbursements page lists.
+ */
+export async function inCadWorkspace(q: Db, staffId: string, appId: string) {
+  if (!(await isCad(q, staffId))) return false;
+  const r = await q.query(
+    "SELECT 1 FROM applications a WHERE a.id = $1 AND (a.stage IN ('DISBURSEMENT_CHECK','DISBURSEMENT_BOOKING','DISBURSEMENT_CORRECTION') OR EXISTS (SELECT 1 FROM disbursements d WHERE d.application_id = a.id))",
+    [appId],
+  );
+  return !!r.rowCount;
+}
+
 export async function canUseCad(q: Db, staffId: string) {
   return isCad(q, staffId);
 }

@@ -33,7 +33,6 @@ export default async function ConfigurationCentre() {
       [
         { href: "/admin/bouquet-settings", title: "Facility Bouquet", body: "Divisional Head concurrence over many approved facilities: eligible products, size, inspections, thresholds.", status: `${bouquetOn ? "On" : "Off"} · ${bq?.eligible_products.length ? bq.eligible_products.join(", ") : "no eligible product"} · max ${bq?.max_size ?? "—"} · inspect ${bq?.min_inspections ?? "—"}` },
         { href: "/admin/feature-controls", title: "Business photograph requirement", body: "Vendor Financing Team Lead photograph (upload, or skip with a reason carried to the Unit Head).", status: photoOn ? "Required" : "Off" },
-        { href: "/admin/staff-financing", title: "Salary advance (retired)", body: "Staff Salary Advance has been retired. Past requests stay available for reference, and repayments on advances already paid are still recorded.", status: "Retired" },
         { href: "/admin/periculum", title: "Financial Intelligence", body: "Periculum connection (secret stored encrypted, never shown), sign-in test, integration monitoring and usage.", status: periculumSaved ? "Credentials saved" : "Not set" },
         { href: "/disbursements", title: "Disbursement controls", body: "CAD workspace: pre-disbursement checklist, holds, failed and uncertain postings. Offer acceptance: no expiry configured." },
         { href: "/admin/profile-editors", title: "Team profile editors", body: "Team Leads allowed to correct the name and business unit of people in their own team (never roles or access)." },
@@ -44,6 +43,7 @@ export default async function ConfigurationCentre() {
       "Products and approval",
       [
         { href: "/admin/product-settings", title: "Product settings", body: "Products, customer types, documents, pricing and workflow per product." },
+        { href: "/admin/team-leads", title: "Team Lead coverage", body: "Make anyone a Team Lead and map them to states and teams, see RMs with no Team Lead and fix them in one step." },
         { href: "/admin/rm-routing", title: "RM classification and routing", body: "DBC or Non-DBC for each RM, RBE assignments and provisioning, DBC regional and E-commerce Unit Heads." },
         { href: "/admin/reporting-lines", title: "Reporting lines", body: "Merchant Officer → Lead → Head, and staff → Unit Head → Divisional Head, for routing and reports." },
         { href: "/admin/workflows", title: "Approval workflows", body: "Approval stages per product family. Every route includes a Team Lead or Unit Head." },

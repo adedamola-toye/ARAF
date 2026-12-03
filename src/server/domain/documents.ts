@@ -132,6 +132,8 @@ export const UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   CREDIT_CORRECTION: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
   OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
+  // Evidence that the CRMS code was logged (Dec 2026: required for every product before disbursement).
+  DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
   VENDOR_CONFIRMATION: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
 };
@@ -514,9 +516,13 @@ export async function readDocumentForActor(ctx: Ctx, docId: string, mode: "view"
 }
 
 /**
- * Remove a document the initiator (or the assigned RM on a Delight Officer case) uploaded in error while the
- * request is still a draft or under correction. The row is kept for the audit trail (marked superseded) and the
- * stored file is deleted. Documents that already count towards a submitted case cannot be removed this way.
+ * Remove a document uploaded in error. Allowed:
+ *  - while the request is a draft or under correction, by the initiator (or the assigned RM on a Delight Officer
+ *    case), as before;
+ *  - at any later stage, by the officer holding the open task, for a file they uploaded during that task that no
+ *    reviewer has accepted or rejected yet (e.g. a wrong file in the offer and contract pack). A reason is required.
+ * The row is kept for the audit trail (marked superseded) and the stored file is deleted. If the removed file had
+ * replaced an earlier version, that earlier version becomes current again.
  */
 export async function removeDocument(ctx: Ctx, docId: string, reason?: string | null): Promise<{ removed: boolean; filename: string }> {
   const actor = ctx.actor;
@@ -539,9 +545,19 @@ export async function removeDocument(ctx: Ctx, docId: string, reason?: string | 
       if (!allowed.includes(doc.category) && doc.uploaded_by !== actor.staffId) throw forbidden("You can only remove a document you are allowed to upload at this stage.");
       role = uploadRole ?? role;
     } else {
-      throw forbidden("Documents can only be removed while the request is a draft or under correction.");
+      const task = (await tx.query<{ assignee_id: string; assignee_role: string; assigned_at: Date }>("SELECT assignee_id, assignee_role, assigned_at FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rows[0];
+      if (!task || task.assignee_id !== actor.staffId) throw forbidden("Only the officer handling the request at this stage can remove documents.");
+      if (doc.uploaded_by !== actor.staffId || new Date(doc.uploaded_at) < new Date(task.assigned_at)) throw forbidden("You can only remove a document you uploaded at this stage.");
+      if (doc.review_status) throw forbidden("A reviewer has already marked this document; upload a corrected version instead.");
+      if ((reason ?? "").trim().length < 5) throw invalid("Say why the document is being removed.", { reason: "Reason required." });
+      role = task.assignee_role;
     }
     await tx.query("UPDATE documents SET superseded_at = $2, superseded_by = NULL WHERE id = $1", [doc.id, ctx.now]);
+    // An incorrect replacement is undone: the version it replaced becomes current again.
+    const restored = await tx.query<{ id: string; version_no: number }>(
+      "UPDATE documents SET superseded_at = NULL, superseded_by = NULL WHERE superseded_by = $1 AND purged_at IS NULL AND scan_status <> 'REJECTED' RETURNING id, version_no",
+      [doc.id],
+    );
     await audit(tx, ctx, {
       action: "DOCUMENT_REMOVED",
       actorRole: role,
@@ -550,7 +566,7 @@ export async function removeDocument(ctx: Ctx, docId: string, reason?: string | 
       documentId: doc.id,
       documentVersion: doc.version_no,
       reason: reason?.trim() || null,
-      details: { category: doc.category, filename: doc.filename },
+      details: { category: doc.category, filename: doc.filename, restoredVersion: restored.rows[0]?.version_no ?? null },
     });
     return { removed: true, filename: doc.filename, storageKey: doc.storage_key };
   });

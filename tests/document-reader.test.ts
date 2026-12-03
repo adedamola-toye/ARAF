@@ -8,6 +8,7 @@ import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/re
 import { documentReadingView, maskLongNumbers, revealReadingNumbers, queueDocumentReading, readFacilityDocuments, requestDocumentReading } from "@/server/domain/document-reader";
 import { setDocumentReaderModel, type DocumentReaderModel, type ReadInput } from "@/server/ai/document-reader-model";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
+import { isEnabled, setSwitch, switchHistory } from "@/server/domain/switches";
 
 async function vfCase() {
   await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => {
@@ -217,3 +218,24 @@ describe("AI document reader", () => {
     expect(maskLongNumbers("NUBAN 0123456789, BVN 22233344455, card 4111111111111111, amount 2,000,000.00 on 2026-01-31")).toBe("NUBAN ••••6789, BVN ••••4455, card ••••1111, amount 2,000,000.00 on 2026-01-31");
   });
 });
+
+describe("Bank approval is the Super Admin switch", () => {
+  it("turning the reader ON records the Bank's approval; it cannot be turned on without it", async () => {
+    const sa = await ctxFor("superadmin@altbank.ng");
+    await expect(setSwitch(sa, "AI_DOCUMENT_READER", true, "Start document reading")).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(setSwitch(sa, "AI_DOCUMENT_READER", true, "Start document reading", { confirmed: false, reference: "RC/2026/041" })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(setSwitch(sa, "AI_DOCUMENT_READER", true, "Start document reading", { confirmed: true, reference: "" })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(setSwitch(await ctxFor("div.head@altbank.ng"), "AI_DOCUMENT_READER", true, "Start document reading", { confirmed: true, reference: "RC/2026/041" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await isEnabled(db, "AI_DOCUMENT_READER")).toBe(false);
+    await setSwitch(sa, "AI_DOCUMENT_READER", true, "Start document reading", { confirmed: true, reference: "RC/2026/041" });
+    expect(await isEnabled(db, "AI_DOCUMENT_READER")).toBe(true);
+    const a = (await db.query("SELECT details FROM audit_events WHERE action = 'FEATURE_SWITCH_CHANGED' ORDER BY occurred_at DESC LIMIT 1")).rows[0].details;
+    expect(a.bankApproval.reference).toBe("RC/2026/041");
+    expect(a.bankApproval.statement).toMatch(/Anthropic/);
+    expect((await switchHistory(db, "AI_DOCUMENT_READER"))[0].approval_ref).toBe("RC/2026/041");
+    // Turning it OFF needs only a reason.
+    await setSwitch(sa, "AI_DOCUMENT_READER", false, "Paused by the Bank");
+    expect(await isEnabled(db, "AI_DOCUMENT_READER")).toBe(false);
+  });
+});
+

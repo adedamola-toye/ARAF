@@ -191,6 +191,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
             statedMonthlySalaryKobo: k2s(data.statedMonthlySalaryKobo),
             statedMonthlyTurnoverKobo: k2s(data.statedMonthlyTurnoverKobo),
             turnoverForCapKobo: k2s(data.turnoverForCapKobo),
+            securityDepositKobo: k2s(data.securityDepositKobo),
+            otherIncomeKobo: k2s(data.otherIncomeKobo),
           },
           tenor: data.tenorMonths ? String(data.tenorMonths) : "",
           yearsInOperation: data.yearsInOperation !== null ? String(data.yearsInOperation) : "",

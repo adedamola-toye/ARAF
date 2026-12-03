@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { ArrowRight, FilePlus2 } from "lucide-react";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
@@ -29,8 +28,6 @@ const greeting = (now: Date) => {
 export default async function Overview({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
   const { session, roles } = await requireUser();
   const ws = session.activeRole;
-  // Staff whose only role is the salary advance applicant have their own personal home.
-  if (roles.length === 1 && roles[0] === "STAFF_APPLICANT") redirect("/staff-request");
   const sp = await searchParams;
   const period = (PERIODS as string[]).includes(sp.period ?? "") ? (sp.period as HomePeriod) : "today";
   const now = new Date();

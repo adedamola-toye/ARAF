@@ -32,6 +32,7 @@ import {
   transition,
 } from "./core";
 import { buildSchedule, writeSchedule } from "./origination";
+import { nextSaleStatus } from "./route";
 import { issueUnit, releaseUnit } from "./stock";
 
 export type Decision = "APPROVE" | "RETURN" | "REJECT";
@@ -75,22 +76,24 @@ export async function decide(ctx: Ctx, id: string, p: { action: Decision; commen
       ]);
       const set: Record<string, unknown> = { [actorCol]: ctx.actor!.staffId };
       if (p.action === "APPROVE") {
-        let to: AltStatus;
-        if (st.stage === "BPM") to = "UNDER_PM_REVIEW";
-        else if (st.stage === "PM") {
-          const uh = await routeUnitHead(tx, { ...app, pm_reviewer_id: ctx.actor!.staffId });
+        // Next review on the sale's configured approval route (APPROVED when none remains).
+        const to: AltStatus = await nextSaleStatus(tx, app, app.status);
+        if (to === "UNDER_UNIT_HEAD_REVIEW") {
+          const uh = await routeUnitHead(tx, { ...app, [actorCol]: ctx.actor!.staffId });
           if (uh.problem) {
             await alertOperations(tx, ctx, app, "NO_ROUTE_UNIT_HEAD", "Altphones route has no usable Unit Head", [uh.problem]);
             throw gate(`Approval is blocked: ${uh.problem}`);
           }
-          to = "UNDER_UNIT_HEAD_REVIEW";
-        } else to = "APPROVED";
+        }
         if (to === "APPROVED") set.approved_at = ctx.now;
         app = await transition(tx, ctx, app, { action: `${st.stage}_APPROVED`, to, role: st.role, comments: comments || null, set });
-        if (to === "UNDER_PM_REVIEW") await notifyRole(tx, ctx, app, "PM_QUEUE", [PM_ROLE], "Altphones application awaiting product review", [`${app.ref} passed Business Performance Manager review.`], [app.originator_id, app.bpm_reviewer_id]);
+        if (to === "UNDER_PM_REVIEW") await notifyRole(tx, ctx, app, "PM_QUEUE", [PM_ROLE], "Altphones application awaiting product review", [`${app.ref} passed ${st.label} review.`], [app.originator_id, app.bpm_reviewer_id]);
+        else if (to === "UNDER_BPM_REVIEW") {
+          if (app.routed_bpm_id) await notifyStaffIds(tx, ctx, app, "BPM_QUEUE", [app.routed_bpm_id], "Altphones application awaiting your review", [`${app.ref} passed ${st.label} review and is waiting for your review as the Business Performance Manager for this location.`]);
+        }
         else if (to === "UNDER_UNIT_HEAD_REVIEW") {
           const uh = await routeUnitHead(tx, app);
-          await notifyStaffIds(tx, ctx, app, "UH_QUEUE", [uh.id], "Altphones application awaiting final approval", [`${app.ref} passed Product Manager review and needs your final approval.`]);
+          await notifyStaffIds(tx, ctx, app, "UH_QUEUE", [uh.id], "Altphones application awaiting final approval", [`${app.ref} passed ${st.label} review and needs your approval.`]);
         } else await notifyStaffIds(tx, ctx, app, "APPROVED", [app.originator_id], "Approved — Ready for Disbursement", [`${app.ref} has final approval. Open it to hand over the phone and confirm disbursement.`]);
       } else if (p.action === "RETURN") {
         app = await transition(tx, ctx, app, { action: `${st.stage}_RETURNED`, to: "RETURNED_FOR_CORRECTION", role: st.role, comments, set });

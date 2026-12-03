@@ -16,6 +16,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { isRole, ROLE_LABELS, type Role } from "./roles";
 import { CREDIT_ROUTES } from "./routing";
+import { PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { formatKobo } from "../money";
 import type { ApplicantType } from "./application-data";
 
@@ -46,12 +47,13 @@ export const STRUCTURE_LABELS: Record<string, string> = new Proxy(BUILTIN_LABELS
  * How a quoted rate relates to the tenor. The bank must choose one per structure before final
  * calculation and offer generation; the platform never assumes annual, monthly, flat or reducing.
  */
-export const RATE_CONVENTIONS = ["FLAT_PER_ANNUM", "FLAT_FOR_TENOR", "FLAT_PER_MONTH"] as const;
+export const RATE_CONVENTIONS = ["FLAT_PER_ANNUM", "FLAT_FOR_TENOR", "FLAT_PER_MONTH", "REDUCING_BALANCE"] as const;
 export type RateConvention = (typeof RATE_CONVENTIONS)[number];
 export const RATE_CONVENTION_LABELS: Record<RateConvention, string> = {
   FLAT_PER_ANNUM: "Flat, per annum (profit = principal × rate × tenor ÷ 12)",
   FLAT_FOR_TENOR: "Flat, once for the whole tenor (profit = principal × rate)",
   FLAT_PER_MONTH: "Flat, per month (profit = principal × rate × tenor)",
+  REDUCING_BALANCE: "Reducing balance, annual rate (equal monthly instalments at rate ÷ 12 a month, as the DSR calculator's PMT)",
 };
 
 export const INSURANCE_BEARERS = ["CUSTOMER", "BANK", "NOT_APPLICABLE"] as const;
@@ -136,7 +138,7 @@ export const profileRulesSchema = z.object({
   eligibilityNote: z.string().max(300).nullable().default(null),
   /** Smallest amount the product finances (null: no minimum beyond ₦1). */
   minAmountKobo: kobo.nullable().default(null),
-  maxAmountKobo: kobo.nullable(),
+  maxAmountKobo: kobo.nullable().refine((v) => v === null || v <= PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE),
   maxTenorMonths: z.number().int().min(1).max(360).nullable(),
   /** Minimum repayment period. Null = no minimum. */
   minTenorMonths: z.number().int().min(1).max(360).nullable().default(null),

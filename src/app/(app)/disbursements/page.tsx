@@ -1,10 +1,13 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { cadOverview, type CadRow } from "@/server/domain/cad";
+import { BULK_PACKAGE_LIMIT } from "@/server/domain/document-centre";
+import { cutoffLabel, cutoffTime, processingDay } from "@/server/domain/cutoff";
+import { CutoffForm } from "./CutoffForm";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
-import { formatDuration, formatLagos, fromLagos, lagosParts } from "@/server/time";
+import { formatDuration, formatLagos, fromLagos, lagosDate, lagosParts } from "@/server/time";
 import { Money } from "@/components/Money";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -20,13 +23,59 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
+const BULK_URL = "/api/disbursements/documents";
+
+/**
+ * Bulk document download: tick facilities and download their documents as one ZIP (a folder per facility), or take
+ * the whole tab at once. The server checks the role and each facility's access, and audits every facility.
+ */
+function BulkDownload({ ids, children }: { ids: string[]; children: React.ReactNode }) {
+  const all = ids.slice(0, BULK_PACKAGE_LIMIT);
+  return (
+    <form method="get" action={BULK_URL} className="bulk-docs">
+      <div className="bulk-bar">
+        <span className="small muted">Documents: tick facilities to download them as one ZIP, a folder per facility (up to {BULK_PACKAGE_LIMIT} at a time).</span>
+        <span className="bulk-actions">
+          <button type="submit" className="btn btn-sm">
+            <Download className="icon" aria-hidden="true" /> Download selected
+          </button>
+          <a className="btn btn-sm btn-primary" href={`${BULK_URL}?${all.map((id) => `ids=${id}`).join("&")}`} download>
+            <Download className="icon" aria-hidden="true" /> {ids.length > BULK_PACKAGE_LIMIT ? `Download first ${BULK_PACKAGE_LIMIT} in this tab` : `Download all ${ids.length} in this tab`}
+          </a>
+        </span>
+      </div>
+      {children}
+    </form>
+  );
+}
+
+function Pick({ id, label }: { id: string; label: string }) {
+  return (
+    <label className="bulk-pick">
+      <input type="checkbox" name="ids" value={id} />
+      <span className="sr-only">Include documents for {label}</span>
+    </label>
+  );
+}
+
+function DocsLink({ id, label }: { id: string; label: string }) {
+  return (
+    <a className="bulk-one" href={`/api/requests/${id}/documents`} download title={`Download documents for ${label}`}>
+      <Download className="icon" aria-hidden="true" />
+      <span className="sr-only">Download documents for {label}</span>
+    </a>
+  );
+}
+
+function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: string }) {
   if (!rows.length) return <p className="muted">Nothing here.</p>;
   return (
-    <ul className="home-list">
-      {rows.map((r) => (
-        <li key={r.application_id}>
-          <Link className="home-row" href={`/requests/${r.application_id}${r.mine && r.task_id ? `?task=${r.task_id}` : ""}`}>
+    <BulkDownload ids={rows.map((r) => r.application_id)}>
+      <ul className="home-list">
+        {rows.map((r) => (
+          <li key={r.application_id} className="bulk-li">
+            <Pick id={r.application_id} label={r.customer_name ?? r.ref} />
+            <Link className="home-row" href={`/requests/${r.application_id}${r.mine && r.task_id ? `?task=${r.task_id}` : ""}`}>
             <span className="home-main">
               <strong>{r.customer_name ?? r.ref}</strong>
               <span className="small muted">
@@ -35,19 +84,33 @@ function Rows({ rows, now }: { rows: CadRow[]; now: number }) {
                 {r.hold_reason ? ` · held: ${r.hold_reason}` : ""}
               </span>
             </span>
+            {cutoff && r.assigned_at && (() => {
+              // Shown only while the facility is waiting for a later business day (after the cutoff or a weekend).
+              const pd = processingDay(new Date(r.assigned_at), cutoff);
+              if (!pd.afterCutoff || pd.date <= lagosDate(new Date(now))) return null;
+              const day = new Date(`${pd.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+              return (
+                <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff or at a weekend`}>
+                  For {day} (after cutoff)
+                </span>
+              );
+            })()}
             {r.mine && <span className="badge badge-blue">Yours</span>}
             <Money size="table" as="span" kobo={r.amount_kobo} />
             <ArrowRight className="icon" aria-hidden="true" />
-          </Link>
-        </li>
-      ))}
-    </ul>
+            </Link>
+            <DocsLink id={r.application_id} label={r.customer_name ?? r.ref} />
+          </li>
+        ))}
+      </ul>
+    </BulkDownload>
   );
 }
 
 /** CAD workspace. Every figure comes from records; success only from a recorded core-banking reference. */
 export default async function Disbursements({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { session } = await requireRole(["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "SUPER_ADMIN"]);
+  const { session, roles } = await requireRole(["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "SUPER_ADMIN"]);
+  const cutoff = await cutoffTime(db);
   const sp = await searchParams;
   const tab: Tab = (TABS.find(([k]) => k === sp.tab)?.[0] ?? "ready") as Tab;
   const now = new Date();
@@ -63,7 +126,8 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
   };
   return (
     <>
-      <PageHeader eyebrow="CAD" title="Disbursements" intro="ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded." />
+      <PageHeader eyebrow="CAD" title="Disbursements" intro={`ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded. Cutoff: ${cutoffLabel(cutoff)} Lagos time; a facility ready after the cutoff, or at a weekend, is for the next business day.`} />
+      {roles.includes("SUPER_ADMIN") && <CutoffForm current={cutoff} />}
       <section className="grid-3" style={{ marginBottom: "var(--space-6)" }} aria-label="Disbursement figures">
         <Money size="hero" label="Ready for disbursement" kobo={o.ready.kobo} hint={`${o.ready.rows.length} facilit${o.ready.rows.length === 1 ? "y" : "ies"} checked by DO1, awaiting booking`} />
         <Money size="lg" label="Awaiting verification (DO1)" kobo={o.checking.kobo} hint={`${o.checking.rows.length} facilit${o.checking.rows.length === 1 ? "y" : "ies"}`} />
@@ -82,8 +146,8 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
           </Link>
         ))}
       </nav>
-      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} />}
-      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} />}
+      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} cutoff={cutoff} />}
+      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} cutoff={cutoff} />}
       {tab === "processing" && <Rows rows={o.processing.rows} now={now.getTime()} />}
       {tab === "held" && <Rows rows={o.held.rows} now={now.getTime()} />}
       {tab === "failed" &&
@@ -110,20 +174,30 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
         ))}
       {tab === "done" &&
         (o.done.length ? (
+          <BulkDownload ids={o.done.map((d) => d.application_id)}>
           <div className="table-wrap">
             <table className="data responsive">
               <thead>
                 <tr>
+                  <th>
+                    <span className="sr-only">Select</span>
+                  </th>
                   <th>Customer</th>
                   <th className="num">Amount</th>
                   <th>Reference</th>
                   <th>Value date</th>
                   <th>Recorded by</th>
+                  <th>
+                    <span className="sr-only">Documents</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {o.done.map((d) => (
                   <tr key={d.application_id}>
+                    <td data-label="Select">
+                      <Pick id={d.application_id} label={d.customer_name ?? d.ref} />
+                    </td>
                     <td data-label="Customer">
                       <Link href={`/disbursements/${d.application_id}`}>{d.customer_name ?? d.ref}</Link>
                       <div className="small muted">{d.ref}</div>
@@ -139,11 +213,15 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
                       {d.recorded_by_name}
                       <div className="small muted">{formatLagos(d.recorded_at)}</div>
                     </td>
+                    <td data-label="Documents">
+                      <DocsLink id={d.application_id} label={d.customer_name ?? d.ref} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          </BulkDownload>
         ) : (
           <p className="muted">No disbursements recorded yet.</p>
         ))}

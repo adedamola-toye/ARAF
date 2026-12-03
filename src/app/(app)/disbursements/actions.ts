@@ -4,6 +4,7 @@ import { requireUser } from "../../_lib/auth";
 import { toActionError, type ActionState } from "../../_lib/action";
 import { holdDisbursement, recordAttempt, releaseHold, resolveAttempt } from "@/server/domain/cad";
 import { parseNairaToKobo } from "@/server/money";
+import { setCutoffTime } from "@/server/domain/cutoff";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 const done = (message: string): ActionState => {
@@ -55,4 +56,15 @@ export async function resolveAttemptAction(_p: ActionState, fd: FormData): Promi
   } catch (e) {
     return toActionError(e);
   }
+}
+
+/** Super Admin: change the disbursement cutoff (Lagos time), with a reason. */
+export async function cutoffAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  try {
+    await setCutoffTime(ctx, s(fd, "cutoff"), s(fd, "reason"));
+  } catch (e) {
+    return toActionError(e);
+  }
+  return done("Cutoff updated. The change is recorded with your reason.");
 }

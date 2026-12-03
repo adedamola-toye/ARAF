@@ -442,7 +442,7 @@ These are design targets, shown on the Automation Monitoring and Management Inte
 | Automation monitoring | `/admin/automation`: tasks, success rate, retries, needs-a-person, manual intervention rate, SLA breaches, integration health, bottlenecks | — | via Autopilot tests |
 | Tamper-evident audit | Hash chain with one-time sealing, daily verification job, Verify now, integrity panel | 066 | `audit-chain.test.ts` |
 | Core Banking boundary | Adapter removed, status fixed to NOT_CONNECTED, manual-only payments, build-failing boundary test | — | `core-banking-boundary.test.ts` |
-| Document Centre | 13 folders, versions, audited ZIP (with or without earlier versions) | — | `document-centre.test.ts` |
+| Document Centre | 13 folders, versions, audited ZIP (with or without earlier versions). Disbursement officers: bulk ZIP of up to 25 facilities from the Disbursements page (a folder per facility; access checked and audited per facility) and a per-row download | — | `document-centre.test.ts` |
 | Facility Timeline | Now / with / next / service time / reasons for delay / time per stage / counts / references | — | `facility-timeline.test.ts` |
 
 Behaviour for users is unchanged until a Super Admin loads the directory files and turns the attribution switch on. Facilities keep their current routes; ARAF 2.0 routing starts in Phase 1 behind a per-product policy.
@@ -453,5 +453,5 @@ Behaviour for users is unchanged until a Super Admin loads the directory files a
 - The model is Anthropic Claude through the official SDK (`src/server/ai/document-reader-model.ts`, the only module allowed to import it; enforced by `tests/core-banking-boundary.test.ts`). Answers use structured outputs; refusals and cut-off answers are recorded as failures, and rate limits and overloads are retried by the job.
 - Readings are suggestions only. They never verify, approve, reject or block anything.
 - Account numbers and BVNs: the reading shows the last 4 digits. The full numbers are stored encrypted (migration 071), and any officer on the facility can reveal them with one click to check them before disbursement. Each reveal, and each refused attempt, is audited (`SENSITIVE_REVEAL`), as with the request's own BVN.
-- Off by default (Super Admin switch `AI_DOCUMENT_READER`). It also needs `ANTHROPIC_API_KEY` in the server environment, which is never shown in the admin screen. **Turning it on sends customer documents to Anthropic, so the Bank's approval is needed first (D-15).**
+- Off by default (Super Admin switch `AI_DOCUMENT_READER`). It also needs `ANTHROPIC_API_KEY` in the server environment, which is never shown in the admin screen. **Turning it on sends customer documents to Anthropic, so the switch itself records the Bank's approval (D-15): to turn it ON the Super Admin confirms the approval and enters its reference (e.g. the memo number), which are audited and shown in the switch's change history. Turning it OFF needs only a reason.**
 - PDF and images are read. Word and Excel files, and files over 20 MB, are listed as "not read automatically".

@@ -43,6 +43,8 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   APPROVAL_VERIFIED: ["Verification checklist confirmed", "Decision"],
   APPROVALS_INVALIDATED: ["Earlier approvals invalidated by a material change", "Decision"],
   TASK_APPROVE: ["Approved", "Decision"],
+  ROUTING_RULE_APPLIED: ["Stage passed to the next approver (routing rule)", "Decision"],
+  NO_CREDIT_REVIEW_ON_ROUTE: ["Approved without credit review (configured route)", "Decision"],
   TASK_PROCEED: ["Approved (proceed)", "Decision"],
   TASK_ENDORSE: ["Endorsed", "Decision"],
   TASK_RECOMMEND: ["Recommended", "Decision"],

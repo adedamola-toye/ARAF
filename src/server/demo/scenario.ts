@@ -104,6 +104,11 @@ export async function act(appId: string, action: TaskActionInput["action"], extr
   const t = await openTaskOf(appId);
   if (!t?.email) throw new Error(`No assignee for open task on ${appId} (${t?.stage})`);
   if (t.stage === "DISBURSEMENT_CHECK" && action === "OKAY" && extra.confirmInvoice !== false) await confirmInvoiceIfNeeded(appId, now);
+  // Evidence that the CRMS code was logged (required for every product before disbursement).
+  if (t.stage === "DISBURSEMENT_CHECK" && action === "OKAY" && extra.withEvidence !== false) {
+    const has = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'CRMS_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL", [appId])).rowCount;
+    if (!has) await uploadDocument(await ctxFor(t.email, now), { applicationId: appId, category: "CRMS_EVIDENCE", filename: "crms-log.pdf", data: makePdf("CRMS code logged (synthetic)") });
+  }
   if ((t.stage === "VENDOR_CONFIRMATION" || t.stage === "FULFILMENT") && extra.withEvidence !== false) {
     const has = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'FULFILMENT_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL", [appId])).rowCount;
     if (!has) await uploadDocument(await ctxFor(t.email, now), { applicationId: appId, category: "FULFILMENT_EVIDENCE", filename: "delivery-evidence.pdf", data: makePdf("Evidence of delivery (synthetic)") });

@@ -1,6 +1,6 @@
 import { requireSuperAdmin } from "../guard";
 import { db } from "@/server/db";
-import { switchHistory, switchState, type SwitchKey } from "@/server/domain/switches";
+import { NEEDS_BANK_APPROVAL, switchHistory, switchState, type SwitchKey } from "@/server/domain/switches";
 import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
 import { SwitchForm } from "./SwitchForm";
@@ -28,7 +28,7 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
   AI_DOCUMENT_READER: {
     on: [
       "ARAF reads every current, virus-checked document on open facilities one after the other (PDF and images), then checks the documents against each other and against the request.",
-      "Each document is sent to the AI provider (Anthropic Claude) to be read. Turn on only after the Bank has approved sending customer documents to this provider.",
+      "Each document is sent to the AI provider (Anthropic Claude) to be read. Turning this on records the Bank's approval (D-15): you confirm it and give the approval reference, and both are kept in the change history.",
       "Officers see what each document appears to be, its key details and anything to check. Readings are suggestions: nothing is verified, approved, rejected or blocked by them. Full BVNs and account numbers are never stored.",
     ],
     off: ["No document is sent to the AI provider (current behaviour).", "Readings already made are kept but hidden."],
@@ -65,9 +65,9 @@ export default async function FeatureControls() {
                 </div>
               </div>
               {k === "AI_DOCUMENT_READER" && (
-                <p className="small" role="status">AI provider key on the server: {readerCredentialPresent() ? "configured" : "not configured (set it in the server environment; it is never shown here)"}.</p>
+                <p className="small" role="status">AI provider key on the server: {readerCredentialPresent() ? "configured" : "not configured (set it in the server environment; it is never shown here). Documents are read only when this switch is ON and the key is configured"}.</p>
               )}
-              <SwitchForm k={k} enabled={s.enabled} />
+              <SwitchForm k={k} enabled={s.enabled} approval={NEEDS_BANK_APPROVAL[k]} />
               <details style={{ marginTop: "var(--space-3)" }}>
                 <summary className="small">Change history ({h.length})</summary>
                 {h.length ? (
@@ -76,6 +76,7 @@ export default async function FeatureControls() {
                       <li key={i}>
                         {formatLagos(x.occurred_at)} · {x.actor ?? "system"} · {x.before ? "ON" : "OFF"} → {x.after ? "ON" : "OFF"}
                         {x.reason ? ` · ${x.reason}` : ""}
+                        {x.approval_ref ? ` · Bank approval ${x.approval_ref}` : ""}
                       </li>
                     ))}
                   </ul>

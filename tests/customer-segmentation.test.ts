@@ -49,9 +49,10 @@ beforeEach(async () => {
 });
 
 describe("Part A: Staff Salary Advance (rename only)", () => {
-  it("1-3. the landing card is renamed in place and still opens the staff journey", () => {
+  it("1-3. the landing page no longer offers Staff Salary Advance (removed for everyone, Dec 2026)", () => {
     const src = readFileSync("src/app/page.tsx", "utf8");
-    expect(src).toContain('{ href: "/enter/staff-personal-request", title: "Staff Salary Advance"');
+    expect(src).not.toContain("/enter/staff-personal-request");
+    expect(src).not.toContain("Staff Salary Advance");
     expect(src).not.toContain("Staff Personal Request");
   });
 
