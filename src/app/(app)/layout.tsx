@@ -1,4 +1,4 @@
-import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen } from "lucide-react";
+import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen, Briefcase } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
 import { themePreference } from "../_lib/theme";
@@ -13,6 +13,7 @@ import { signOutAction, switchWorkspaceAction } from "./shell-actions";
 import { retailScope as retailScopeFor } from "@/server/retail-reports";
 import { viewsFor, staffActionCount } from "@/server/staff/views";
 import { altphonesAccess, reviewQueueCount } from "@/server/altphones/views";
+import { wakeelboostAccess, wakeelboostOpenCount } from "@/server/wakeelboost/views";
 import { PWA_VIEW_ROLES } from "@/server/paywitharaf/roles";
 import { portfolioAccess } from "@/server/altphones/portfolio";
 import { migrationAccess } from "@/server/altphones/migration";
@@ -50,6 +51,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Team Leads and Unit Heads may also originate retail requests (never reviewing their own).
   const isInitiatorWs = (isInitiatorRole(ws) || ws === "TEAM_LEAD" || ws === "UNIT_HEAD" || ws === "MERCHANT_OFFICER_LEAD" || ws === "MERCHANT_OFFICER_HEAD") && !altWs;
   const alt = await altphonesAccess(db, session.staffId);
+  const wb = await wakeelboostAccess(db, session.staffId);
+  const wbOpen = wb.any ? await wakeelboostOpenCount(db, session.staffId, wb) : 0;
   const altPortfolio = await portfolioAccess(db, session.staffId);
   const altMigration = (await migrationAccess(db, session.staffId)).view;
   const altLocations = (await locationAccess(db, session.staffId)).view;
@@ -323,6 +326,28 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {(alt.pm || alt.admin) && (
               <NavLink href="/altphones/manage" icon={<Settings2 {...ic} />}>
                 Altphones settings
+              </NavLink>
+            )}
+          </div>
+        )}
+        {wb.any && (
+          <div className="nav-section">
+            <span className="nav-title">WakeelBoost</span>
+            <NavLink href="/wakeelboost" exact icon={<Briefcase {...ic} />}>
+              Overview
+            </NavLink>
+            <NavLink href="/wakeelboost/requests" count={wbOpen} icon={<ClipboardList {...ic} />}>
+              All requests
+            </NavLink>
+            <NavLink href="/wakeelboost/documents" icon={<FileCheck2 {...ic} />}>
+              Documents
+            </NavLink>
+            <NavLink href="/wakeelboost/reports" icon={<BarChart3 {...ic} />}>
+              Reports
+            </NavLink>
+            {wb.settings && (
+              <NavLink href="/wakeelboost/settings" icon={<Settings2 {...ic} />}>
+                Settings
               </NavLink>
             )}
           </div>
