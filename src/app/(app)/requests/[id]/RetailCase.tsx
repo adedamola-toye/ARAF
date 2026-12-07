@@ -24,6 +24,7 @@ import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, st
 import { retailDataSchema } from "@/server/domain/retail-data";
 import { PROPOSAL_FIELDS, approvedRetailAssessment, creditReviewPending, preliminaryOk, unitHeadApprovalBeforeCredit } from "@/server/domain/retail";
 import { amountCeiling, amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
+import { preSteps } from "@/server/domain/pdo-desk";
 import { twoLevelView } from "@/server/domain/two-level";
 import { retailTemplate } from "@/server/domain/retail-offer";
 import { facilityPosition, paymentPosition, beneficiaryRevalidation, type FacilityRow } from "@/server/domain/retail-ops";
@@ -740,6 +741,14 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       secondary.push(["SEND_FOR_CORRECTION", "Send pack for correction (Credit Officer 3)", false], ["RETURN", "Return to initiator (beneficiary revalidation)", false], ["REJECT", "Decline", true]);
       break;
     }
+    case "PRE_DISBURSEMENT_REVIEW": {
+      const steps = await preSteps(db, app as never);
+      body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
+      body.push(<UploadPanel key="cu" compact applicationId={app.id} title="Upload the CRMS evidence" categories={["CRMS_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      body.push(<p key="desk" className="small" style={{ margin: 0 }}>Record the invoice confirmation and CRMS, then send to Disbursement Officer 1, from <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
+      secondary.push(["RETURN", "Return to the RM for correction", false]);
+      break;
+    }
     case "INITIAL_DISBURSEMENT_APPROVAL":
     case "POST_DISBURSEMENT_DOCS":
     case "PDO_REVIEW":
@@ -788,7 +797,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       if (stage === "POST_DISBURSEMENT_DOCS") {
         const back = lastSub?.outcome === "RETURNED" ? lastSub : null;
         if (back) body.push(<div key="pback" className="alert alert-warn"><span><strong>Returned by {back.reviewed_by_name}</strong> ({formatLagos(back.reviewed_at!)}): {back.review_reason}</span></div>);
-        body.push(<ul key="pcl" className="checklist"><Check ok={has("ASSET_DELIVERY_FORM")}>Asset confirmation / delivery form</Check><Check ok={has("TRANSACTION_RECEIPT")}>Transaction receipt</Check></ul>);
+        body.push(<ul key="pcl" className="checklist"><Check ok={has("ASSET_DELIVERY_FORM")}>Asset delivery form</Check><Check ok={has("TRANSACTION_RECEIPT")}>Transaction receipt</Check></ul>);
         body.push(<UploadPanel key="pu" compact applicationId={app.id} title="Upload the post-disbursement documents" categories={["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
         body.push(
           <DisbursementStepForm
@@ -804,26 +813,25 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         );
       }
       if (stage === "PDO_REVIEW") {
-        if (lastSub)
-          body.push(
-            <div key="sub" className="summary-box small">
-              <p className="eyebrow">Submitted by {lastSub.submitted_by_name} · {formatLagos(lastSub.submitted_at)}{tl.submissions.length > 1 ? ` · rework cycle ${tl.submissions.length - 1}` : ""}</p>
-              {lastSub.documents.map((d) => <span key={d.id}>{CATEGORY_LABEL[d.category] ?? d.category}: <Link href={`/requests/${app.id}?tab=documents&doc=${d.id}`}>{d.filename}</Link> (v{d.version})<br /></span>)}
-              {lastSub.remarks ? <>RM response: “{lastSub.remarks}”</> : null}
-            </div>,
-          );
+        // The RM provides the documents; the Pre-disbursement Officer uploads and verifies them.
+        const due = app.post_docs_due_at ? new Date(app.post_docs_due_at) : null;
+        if (due) body.push(<p key="due" className="small muted" style={{ margin: 0 }}>RM documents {due.getTime() < now.getTime() ? "were due" : "due"} {formatLagos(due)}.</p>);
+        body.push(<ul key="pcl" className="checklist"><Check ok={has("ASSET_DELIVERY_FORM")}>Asset delivery form</Check><Check ok={has("TRANSACTION_RECEIPT")}>Transaction receipt</Check></ul>);
+        body.push(<UploadPanel key="pu" compact applicationId={app.id} title="Upload the documents the RM provided" categories={["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
         body.push(
           <DisbursementStepForm
             key="pv"
             hidden={hidden}
             action="VERIFY_DOCUMENTS"
-            submitLabel="Verify and forward"
+            submitLabel="Verified: send for final booking"
             doneHref={doneHref}
-            checklist={["The delivery form is signed by the customer and matches the asset financed", "The transaction receipt matches the initial disbursement (amount, beneficiary, date)", "Nothing is missing for the final booking"]}
+            disabled={!has("ASSET_DELIVERY_FORM") || !has("TRANSACTION_RECEIPT")}
+            disabledReason="Upload the asset delivery form and the transaction receipt first. Use Email RM on your desk to chase them."
+            checklist={["The asset delivery form is signed by the customer and matches the asset financed", "The transaction receipt matches the initial disbursement (amount, beneficiary, date)", "Nothing is missing for the final booking"]}
             fields={[{ name: "reason", label: "Verification remarks (optional)", type: "textarea" }]}
           />,
         );
-        secondary.push(["RETURN", "Return to the RM for rework", false]);
+        body.push(<p key="desk" className="small" style={{ margin: 0 }}><Link href={`/desk?open=${app.id}`}>Open on my desk</Link></p>);
       }
       if (stage === "FINAL_BOOKING_INITIATION") {
         const principal = terms ? k2s((terms.inputs as AffordabilityInput).principalKobo) : "";

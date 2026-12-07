@@ -65,6 +65,7 @@ import { nextStage, routeFor, type ApprovalStage, type ResolvedRoute } from "@/l
 import { definitionForApp } from "./approval-workflows";
 import { recordRequestLedger } from "./wallet";
 import { adoptTwoLevel } from "./two-level";
+import { enterPreDisbursement } from "./pdo-desk";
 
 export interface ActionResult {
   applicationId: string;
@@ -801,6 +802,8 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       await completeTask(tx, ctx, task, a);
       // Retail requests reaching Disbursement Officer 1 from now on follow the two-level disbursement.
       await adoptTwoLevel(tx, app);
+      // Two-level: the Pre-disbursement Officer confirms the invoice and logs CRMS before Disbursement Officer 1.
+      if (app.disbursement_flow === "TWO_LEVEL") return enterPreDisbursement(tx, ctx, app);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CHECK", { preferred: app.do1_id });
       app.do1_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_CHECK", chosen);

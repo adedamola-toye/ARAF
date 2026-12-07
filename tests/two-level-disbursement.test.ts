@@ -14,6 +14,8 @@ import { generateClosingDocuments } from "@/server/domain/closing-docs";
 import { uploadDocument } from "@/server/domain/documents";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { portfolio, portfolioScope } from "@/server/portfolio";
+import { do1Desk, do2Desk, pdoDesk, slaChip } from "@/server/desk";
+import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
 import { addPdoRule, endPdoRule, routingOverview, setCentralOfficer, setTwoLevelEnabled } from "@/server/domain/disbursement-routing";
 
 const N = (n: number) => n * 100;
@@ -70,29 +72,25 @@ describe("two-level disbursement", () => {
     await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341ABCD", valueDate: today() } });
     const d = (await db.query("SELECT amount_kobo, transaction_ref FROM disbursements WHERE application_id = $1", [id])).rows;
     expect(d).toEqual([{ amount_kobo: String(N(10_000_000)), transaction_ref: "FT26341ABCD" }]);
-    // The RM gets an actionable task and an email.
-    expect(await openTaskOf(id)).toMatchObject({ stage: "POST_DISBURSEMENT_DOCS", email: "rm.bola@altbank.ng" });
+    // Straight to the Pre-disbursement Officer; the RM is emailed for the documents with a due time.
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: "pdo@altbank.ng" });
     expect((await db.query("SELECT 1 FROM notification_outbox WHERE kind = 'POST_DISBURSEMENT_REQUIRED' AND application_id = $1", [id])).rowCount).toBe(1);
+    expect((await app(id)).post_docs_due_at).not.toBeNull();
 
-    // Both post-disbursement documents are mandatory.
-    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
-    await expect(act(id, "SUBMIT_POST_DISBURSEMENT", {})).rejects.toThrow(/transaction receipt/);
-    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
-    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
-    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: "pdo@altbank.ng" });
-
-    // PDO returns with a reason; the RM must respond; the disbursement is not repeated.
-    await expect(act(id, "RETURN", {})).rejects.toBeTruthy();
-    await act(id, "RETURN", { reason: "The delivery form is not signed by the customer." });
-    expect((await openTaskOf(id)).stage).toBe("POST_DISBURSEMENT_DOCS");
-    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
-    await expect(act(id, "SUBMIT_POST_DISBURSEMENT", {})).rejects.toMatchObject({ fields: { remarks: expect.any(String) } });
-    await act(id, "SUBMIT_POST_DISBURSEMENT", { reason: "Uploaded the delivery form signed by the customer." });
-    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: "pdo@altbank.ng" });
+    // The RM provides the documents; only the PDO uploads them, and both are needed before verifying.
+    await expect(upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM")).rejects.toBeTruthy();
+    await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/asset delivery form/);
+    const pdo = await ctxFor("pdo@altbank.ng");
+    await expect(remindRmForDocuments(await ctxFor("do1.kano@altbank.ng"), id)).rejects.toThrow(/not assigned to you/);
+    await remindRmForDocuments(pdo, id);
+    await expect(remindRmForDocuments(pdo, id)).rejects.toThrow(/30 minutes/);
+    expect((await db.query("SELECT count(*)::int AS n FROM notification_outbox WHERE kind = 'POST_DISBURSEMENT_REQUIRED' AND application_id = $1", [id])).rows[0].n).toBe(2);
+    await upload(id, "pdo@altbank.ng", "ASSET_DELIVERY_FORM");
+    await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/transaction receipt/);
+    await upload(id, "pdo@altbank.ng", "TRANSACTION_RECEIPT");
     await act(id, "VERIFY_DOCUMENTS", { reason: "Signed form and receipt match the facility." });
-    const subs = (await db.query("SELECT outcome, remarks FROM post_disbursement_submissions WHERE application_id = $1 ORDER BY submitted_at", [id])).rows;
-    expect(subs.map((s) => s.outcome)).toEqual(["RETURNED", "VERIFIED"]);
-    expect(subs[1].remarks).toMatch(/signed by the customer/);
+    const subs = (await db.query("SELECT outcome, submitted_by = (SELECT id FROM staff WHERE email = 'pdo@altbank.ng') AS by_pdo FROM post_disbursement_submissions WHERE application_id = $1", [id])).rows;
+    expect(subs).toEqual([{ outcome: "VERIFIED", by_pdo: true }]);
 
     // Level 2: DO1 initiates the final booking, DO2 approves with evidence.
     expect(await openTaskOf(id)).toMatchObject({ stage: "FINAL_BOOKING_INITIATION", email: "do1.kano@altbank.ng" });
@@ -155,16 +153,65 @@ describe("two-level disbursement", () => {
 
   it("without a PDO assignment rule the request waits visibly and the Super Admin is alerted; it never skips the PDO", async () => {
     await db.query("UPDATE pdo_routing_rules SET active = false");
-    const id = await atDo1();
-    await act(id, "OKAY", DO1_INIT);
-    await upload(id, "do2.kaduna@altbank.ng", "INITIAL_DISBURSEMENT_EVIDENCE");
-    await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341WXYZ", valueDate: today() } });
-    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
-    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
-    const r = await act(id, "SUBMIT_POST_DISBURSEMENT", {});
-    expect(r.message).toMatch(/No Pre-disbursement Officer assignment rule/);
-    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: null });
+    const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
+    await approveRetailTemplates();
+    await driveBusinessReview(id);
+    await driveCredit(id);
+    await generateClosingDocuments(id);
+    await driveToDisbursementCheck(id);
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PRE_DISBURSEMENT_REVIEW", email: null });
     expect((await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'TASK_UNASSIGNED_NO_ELIGIBLE_STAFF'", [id])).rowCount).toBeGreaterThan(0);
+  });
+
+  it("the PDO confirms the invoice by amount band and logs CRMS before DO1; DO1 does not attest CRMS again", async () => {
+    const pdoCtx = await ctxFor("pdo@altbank.ng");
+    // N10m: a call is enough.
+    await db.query("UPDATE vendors SET verification_status = 'PENDING'"); // not yet onboarded: the PDO must call
+    const small = await atDo1(); // the driver confirms the invoice, logs CRMS and clears the pack as the PDO
+    expect((await openTaskOf(small)).stage).toBe("DISBURSEMENT_CHECK");
+    expect((await db.query("SELECT method FROM pre_disbursement_checks WHERE application_id = $1 AND item = 'INVOICE_CONFIRMED'", [small])).rows[0].method).toBe("CALL");
+    // DO1 initiates without the CRMS attestation: the PDO logged it.
+    await act(small, "OKAY", { disbursement: DO1_INIT.disbursement, withEvidence: false });
+    expect((await openTaskOf(small)).stage).toBe("INITIAL_DISBURSEMENT_APPROVAL");
+
+    // N30m: call and email; the pack cannot go to DO1 until every step is done.
+    await db.query("UPDATE vendors SET verification_status = 'VERIFIED'"); // the beneficiary must be verified to submit
+    const big = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(30_000_000), tenorMonths: 12, incomeBasisKobo: N(60_000_000), proposedMonthlyKobo: N(2_900_000), withAfs: true });
+    await driveBusinessReview(big);
+    await driveCredit(big);
+    await generateClosingDocuments(big);
+    await db.query("UPDATE vendors SET verification_status = 'PENDING'");
+    await db.query("UPDATE pdo_routing_rules SET active = false");
+    await driveToDisbursementCheck(big);
+    await db.query("UPDATE pdo_routing_rules SET active = true WHERE kind = 'CENTRAL'");
+    const pdoId = (await db.query("SELECT id FROM staff WHERE email = 'pdo@altbank.ng'")).rows[0].id;
+    await db.query("UPDATE tasks SET assignee_id = $2, assignee_role = 'PRE_DISBURSEMENT_OFFICER', assigned_at = now() WHERE application_id = $1 AND status = 'OPEN'", [big, pdoId]);
+    expect((await invoiceMethod(db, await app(big))).method).toBe("CALL_AND_EMAIL");
+    await expect(act(big, "CLEAR_PACK", {})).rejects.toThrow(/invoice confirmed with the vendor/);
+    await expect(recordInvoiceConfirmation(pdoCtx, big, { remarks: "Called the vendor, confirmed.", emailed: false })).rejects.toMatchObject({ fields: { emailed: expect.any(String) } });
+    await recordInvoiceConfirmation(pdoCtx, big, { remarks: "Called the vendor, confirmed; email reply on file.", emailed: true });
+    await expect(recordCrms(pdoCtx, big)).rejects.toThrow(/CRMS evidence/);
+    await upload(big, "pdo@altbank.ng", "CRMS_EVIDENCE");
+    await recordCrms(pdoCtx, big);
+    // A return to the RM voids the checks so they are done again on the corrected pack.
+    await act(big, "RETURN", { reason: "The invoice on the pack is not the one the vendor confirmed." });
+    expect((await openTaskOf(big)).stage).toBe("OFFER_PREPARATION");
+    expect((await db.query("SELECT count(*)::int AS n FROM pre_disbursement_checks WHERE application_id = $1 AND voided_at IS NULL", [big])).rows[0].n).toBe(0);
+
+    // An onboarded vendor that is active and verified needs no call.
+    const snapVendor = (await db.query("SELECT v.data->'beneficiarySnapshot'->>'vendorId' AS v FROM application_versions v JOIN applications a ON a.current_version_id = v.id WHERE a.id = $1", [small])).rows[0].v;
+    if (snapVendor) {
+      await db.query("UPDATE vendors SET status = 'ACTIVE', verification_status = 'VERIFIED' WHERE id = $1", [snapVendor]);
+      expect((await invoiceMethod(db, await app(small))).method).toBe("NOT_REQUIRED");
+    }
+  });
+
+  it("RM documents are due 2 hours after disbursement, or 9:00 am the next business day after 5:00 pm", () => {
+    const lagos = (iso: string) => new Date(iso + "+01:00");
+    expect(docsDueAt(lagos("2026-12-07T11:30:00")).toISOString()).toBe(lagos("2026-12-07T13:30:00").toISOString()); // Monday morning
+    expect(docsDueAt(lagos("2026-12-07T16:59:00")).toISOString()).toBe(lagos("2026-12-07T18:59:00").toISOString()); // before 5 pm: 2 hours
+    expect(docsDueAt(lagos("2026-12-07T17:00:00")).toISOString()).toBe(lagos("2026-12-08T09:00:00").toISOString()); // 5 pm: next morning
+    expect(docsDueAt(lagos("2026-12-11T18:00:00")).toISOString()).toBe(lagos("2026-12-14T09:00:00").toISOString()); // Friday evening: Monday
   });
 
   it("requests already past the offer pack keep the earlier flow", async () => {
@@ -187,13 +234,8 @@ describe("two-level disbursement", () => {
     const ov = await routingOverview(db);
     expect(ov.rules.map((r) => r.kind)).toEqual(["ORIGINATOR", "CENTRAL"]);
     const id = await atDo1();
-    await act(id, "OKAY", DO1_INIT);
-    await upload(id, "do2.kaduna@altbank.ng", "INITIAL_DISBURSEMENT_EVIDENCE");
-    await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341ROUT", valueDate: today() } });
-    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
-    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
-    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
-    expect((await openTaskOf(id)).email).toBe("pdo.two@altbank.ng");
+    // The originator rule sent the request to the second PDO for the pre-disbursement checks.
+    expect((await app(id)).pdo_id).toBe(pdo2);
     // Ending the rule sends the next request to the central PDO.
     await endPdoRule(admin, { id: ov.rules[0].id, reason: "Book moved back to central" });
     expect((await routingOverview(db)).rules.map((r) => r.staff_id)).toEqual([pdo]);
@@ -206,5 +248,34 @@ describe("two-level disbursement", () => {
     expect((await routingOverview(db)).settings.two_level_enabled).toBe(false);
     const audits = (await db.query("SELECT action FROM audit_events WHERE action IN ('PDO_RULE_ADDED','PDO_RULE_ENDED','DISBURSEMENT_CENTRAL_REMOVED','TWO_LEVEL_DISBURSEMENT_SWITCHED') ORDER BY occurred_at")).rows.map((r) => r.action);
     expect(audits).toEqual(["PDO_RULE_ADDED", "PDO_RULE_ENDED", "DISBURSEMENT_CENTRAL_REMOVED", "TWO_LEVEL_DISBURSEMENT_SWITCHED"]);
+  });
+  it("each officer's desk shows only their own work, with 1-hour SLA timers and nothing about routing", async () => {
+    const id = await atDo1();
+    const staff = async (e: string) => (await db.query("SELECT id FROM staff WHERE email = $1", [e])).rows[0].id as string;
+    const now = new Date();
+    const d1 = await do1Desk(db, await staff("do1.kano@altbank.ng"), now);
+    expect(d1.initial.map((c) => c.appId)).toEqual([id]);
+    expect(d1.initial[0].amountKobo).toBe(N(10_000_000));
+    await act(id, "OKAY", DO1_INIT);
+    const d2 = await do2Desk(db, await staff("do2.kaduna@altbank.ng"), now);
+    expect(d2.initial[0]).toMatchObject({ appId: id, progress: "Deal LD2634100001" });
+    expect((await do1Desk(db, await staff("do1.kano@altbank.ng"), now)).waiting).toHaveLength(1);
+    // Someone else's desk shows nothing of it.
+    expect((await do2Desk(db, await staff("do2.lagos@altbank.ng"), now)).initial).toHaveLength(0);
+    await upload(id, "do2.kaduna@altbank.ng", "INITIAL_DISBURSEMENT_EVIDENCE");
+    await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341DESK", valueDate: today() } });
+    const pd = await pdoDesk(db, await staff("pdo@altbank.ng"), now);
+    expect(pd.post).toHaveLength(1);
+    expect(pd.post[0]).toMatchObject({ appId: id, ready: false, progress: "Waiting for the RM" });
+    expect(pd.tiles.rmOutstanding).toBe(1);
+    expect(pd.tiles.sentToday).toBe(1); // the driver cleared the pack as this PDO today
+    // For control: no zones, central team, regions or other officers' names anywhere on the desks.
+    const text = JSON.stringify([d1, d2, pd]);
+    expect(text).not.toMatch(/zone|central|north|south|lagos|kano|kaduna|ibadan|musa|hauwa|tayo|kemi/i);
+    // SLA: on time under 45 minutes, due soon to 60, over after.
+    const at = (m: number) => new Date(now.getTime() - m * 60_000);
+    expect(slaChip(at(10), now).tone).toBe("green");
+    expect(slaChip(at(50), now)).toEqual({ timer: "50m · due soon", tone: "amber" });
+    expect(slaChip(at(78), now)).toEqual({ timer: "1h 18m · over SLA", tone: "red" });
   });
 });

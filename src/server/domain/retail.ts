@@ -31,6 +31,7 @@ import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
 import { acceptedRevisionAfter, amountCeiling, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
 import { checkInitiation, decideFinalBooking, decideLevelOne, initiateFinalBooking, pdoDecide, startLevelOne, submitPostDisbursement } from "./two-level";
+import { crmsRecordedByPdo, decidePreDisbursement } from "./pdo-desk";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -1075,8 +1076,12 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       const ben = await beneficiaryRevalidation(tx, app, ctx.now);
       if (ben.length) throw gate(`Beneficiary revalidation required before disbursement: ${ben.join(" ")} Return the request to the initiator to update the beneficiary (this triggers re-approval).`);
       const crms = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "CRMS_EVIDENCE");
-      if (!crms.length) throw gate("Upload the CRMS evidence before confirming the pre-disbursement checks.");
-      if (!input.crmsLogged) throw gate('Confirm "Logged CRMS" (officer attestation) before selecting Okay.');
+      // Two-level: the Pre-disbursement Officer has already logged CRMS; Disbursement Officer 1 does not attest it again.
+      const crmsByPdo = app.disbursement_flow === "TWO_LEVEL" && (await crmsRecordedByPdo(tx, app.id));
+      if (!crmsByPdo) {
+        if (!crms.length) throw gate("Upload the CRMS evidence before confirming the pre-disbursement checks.");
+        if (!input.crmsLogged) throw gate('Confirm "Logged CRMS" (officer attestation) before selecting Okay.');
+      }
       {
         const { cfg: c2 } = await currentConfigFor(tx, app, ctx.now);
         const eff = (await effectiveConfig(tx, app.product_code!, ctx.now)) ?? c2;
@@ -1088,7 +1093,7 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       // Two-level flow: Okay is "Initiate initial disbursement"; the Core Banking details are checked before any change.
       const init = app.disbursement_flow === "TWO_LEVEL" ? await checkInitiation(tx, app, input) : null;
       await recordDecision(tx, ctx, app, task, a, reason);
-      await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
+      await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: crmsByPdo ? "PRE_DISBURSEMENT_OFFICER" : "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
       if (init) return startLevelOne(tx, ctx, app, init);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_BOOKING", { preferred: app.do2_id });
       app.do2_id = chosen.staffId;
@@ -1107,6 +1112,8 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       return submitPostDisbursement(tx, ctx, app, task, input, reason);
     case "PDO_REVIEW":
       return pdoDecide(tx, ctx, app, task, input, reason);
+    case "PRE_DISBURSEMENT_REVIEW":
+      return decidePreDisbursement(tx, ctx, app, task, a, reason);
     case "FINAL_BOOKING_INITIATION":
       return initiateFinalBooking(tx, ctx, app, task, input, reason);
     case "FINAL_BOOKING_APPROVAL":

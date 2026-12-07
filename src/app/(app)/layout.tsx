@@ -134,6 +134,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               Overview
             </NavLink>
           )}
+          {(isCad || roles.includes("PRE_DISBURSEMENT_OFFICER")) && (
+            <NavLink href="/desk" icon={<Wallet {...ic} />}>
+              My desk
+            </NavLink>
+          )}
           <NavLink href="/queue" count={queueCount} icon={<Inbox {...ic} />}>
             My Action Queue
           </NavLink>

@@ -3,9 +3,9 @@
  *
  *   Level 1  Disbursement Officer 1 initiates the initial disbursement (Core Banking deal number, ledger account);
  *            Disbursement Officer 2 approves it with the transaction reference, value date and confirmation evidence.
- *            Only then is the disbursement recorded and the RM asked for the post-disbursement documents.
- *   Level 2  RM submits the asset confirmation/delivery form and the transaction receipt -> the Pre-disbursement
- *            Officer verifies them -> Disbursement Officer 1 initiates the final booking -> Disbursement Officer 2
+ *            Only then is the disbursement recorded; the request goes straight to the Pre-disbursement Officer.
+ *   Level 2  The RM provides the asset delivery form and the transaction receipt (due 2 hours after disbursement, or
+ *            9:00 am the next business day after 5:00 pm); the Pre-disbursement Officer uploads and verifies them -> Disbursement Officer 1 initiates the final booking -> Disbursement Officer 2
  *            approves it with evidence. Only then is the facility booked (status active, schedule in force).
  *
  * Maker-checker is by person, at both levels, in the database (disbursement_legs) as well as here. ARAF never
@@ -28,6 +28,7 @@ import { configById } from "./products";
 import { approvedRetailAssessment } from "./retail";
 import { beneficiaryRevalidation, scheduleForMethod } from "./retail-ops";
 import { currentCleanDocuments } from "./documents";
+import { dueLabel, enterPostDisbursement } from "./pdo-desk";
 import { completeTask, createCorrection, moveTo, recordBookingDetails, recordDecision, resolveCorrection, staffEmail, validateBookingDetails, type TaskActionInput, type TaskRow } from "./workflow";
 
 const REF = /^[A-Za-z0-9\-/_.]{4,64}$/;
@@ -186,15 +187,12 @@ export async function decideLevelOne(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   await recordDecision(tx, ctx, app, task, "APPROVE_DISBURSEMENT", reason);
   await completeTask(tx, ctx, task, "APPROVE_DISBURSEMENT", { transactionRef: txRef, valueDate: d.valueDate, evidence });
   await audit(tx, ctx, { action: "INITIAL_DISBURSEMENT_COMPLETED", applicationId: app.id, stage: task.stage, details: { legId: l.id, dealNumber: l.deal_number, transactionRef: txRef, valueDate: d.valueDate, amountKobo: Number(l.amount_kobo), evidence } });
-  const chosen = await chooseAssignee(tx, app, "POST_DISBURSEMENT_DOCS");
-  await moveTo(tx, ctx, app, "POST_DISBURSEMENT_DOCS", chosen, "Initial disbursement completed. Upload the asset confirmation/delivery form and the transaction receipt.");
-  await tell(tx, ctx, app, app.initiator_id, "POST_DISBURSEMENT_REQUIRED", "initial disbursement completed: post-disbursement documents required", [
+  // Straight to the Pre-disbursement Officer; the RM provides the documents, the PDO uploads and verifies them.
+  const post = await enterPostDisbursement(tx, ctx, app, [
     `Facility ${app.ref} for ${app.customer_name ?? "the customer"} (${app.product_label ?? "retail"}).`,
-    `Initially disbursed ${formatKobo(Number(l.amount_kobo))} on ${d.valueDate} (deal ${l.deal_number}, transaction ${txRef}).`,
-    "Outstanding: asset confirmation/delivery form and transaction receipt.",
-    "Next action: upload both documents and submit them for Pre-disbursement Officer review.",
-  ], `post-disb-required:${app.id}`);
-  return `Initial disbursement approved and recorded (${formatKobo(Number(l.amount_kobo))}, transaction ${txRef}). The RM has been asked for the post-disbursement documents.`;
+    `Initially disbursed ${formatKobo(Number(l.amount_kobo))} on ${d.valueDate} (transaction ${txRef}).`,
+  ]);
+  return `Initial disbursement approved and recorded (${formatKobo(Number(l.amount_kobo))}, transaction ${txRef}). The RM has been asked for the asset delivery form and transaction receipt by ${dueLabel(post.due, ctx.now)}.`;
 }
 
 // ------------------------------------------------------------------ Level 2: RM documents and PDO review
@@ -205,7 +203,7 @@ export const POST_DISBURSEMENT_DOCS = ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEI
 export async function submitPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string> {
   const docs = await currentCleanDocuments(tx, app.id);
   const missing = POST_DISBURSEMENT_DOCS.filter((c) => !docs.some((d) => d.category === c));
-  if (missing.length) throw gate(`Upload ${missing.map((c) => (c === "ASSET_DELIVERY_FORM" ? "the asset confirmation/delivery form" : "the transaction receipt")).join(" and ")} before submitting.`);
+  if (missing.length) throw gate(`Upload ${missing.map((c) => (c === "ASSET_DELIVERY_FORM" ? "the asset delivery form" : "the transaction receipt")).join(" and ")} before submitting.`);
   const remarks = (input.disbursement?.remarks ?? reason ?? "").trim();
   const returned = (await tx.query("SELECT 1 FROM post_disbursement_submissions WHERE application_id = $1 AND outcome = 'RETURNED'", [app.id])).rowCount;
   if (returned && remarks.length < 10) throw invalid("Respond to the rework: say what you corrected (at least 10 characters).", { remarks: "Response to rework required." });
@@ -229,7 +227,15 @@ export async function submitPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task
 
 /** Pre-disbursement Officer: verify and forward to Disbursement Officer 1, or return to the RM with what to correct. */
 export async function pdoDecide(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string> {
-  const sub = (await tx.query<{ id: string }>("SELECT id FROM post_disbursement_submissions WHERE application_id = $1 AND outcome IS NULL ORDER BY submitted_at DESC LIMIT 1 FOR UPDATE", [app.id])).rows[0];
+  let sub = (await tx.query<{ id: string }>("SELECT id FROM post_disbursement_submissions WHERE application_id = $1 AND outcome IS NULL ORDER BY submitted_at DESC LIMIT 1 FOR UPDATE", [app.id])).rows[0];
+  if (!sub && input.action !== "RETURN") {
+    // The RM provides the documents; the Pre-disbursement Officer uploads them, so the PDO's upload is the submission.
+    const docs = await currentCleanDocuments(tx, app.id);
+    const missing = POST_DISBURSEMENT_DOCS.filter((c) => !docs.some((x) => x.category === c));
+    if (missing.length) throw gate(`Upload ${missing.map((c) => (c === "ASSET_DELIVERY_FORM" ? "the asset delivery form" : "the transaction receipt")).join(" and ")} the RM provided before verifying.`);
+    const files = docs.filter((x) => (POST_DISBURSEMENT_DOCS as readonly string[]).includes(x.category)).map((x) => ({ id: x.id, category: x.category, version: x.version_no, filename: x.filename }));
+    sub = (await tx.query<{ id: string }>("INSERT INTO post_disbursement_submissions (application_id, submitted_by, submitted_at, remarks, documents) VALUES ($1,$2,$3,$4,$5) RETURNING id", [app.id, ctx.actor!.staffId, ctx.now, "Uploaded by the Pre-disbursement Officer from the RM's documents", JSON.stringify(files)])).rows[0];
+  }
   if (!sub) throw conflict("There is no post-disbursement submission waiting for review.");
   if (input.action === "RETURN") {
     await tx.query("UPDATE post_disbursement_submissions SET outcome = 'RETURNED', reviewed_by = $2, reviewed_at = $3, review_reason = $4 WHERE id = $1", [sub.id, ctx.actor!.staffId, ctx.now, reason]);
@@ -389,5 +395,15 @@ export async function twoLevelView(q: import("../db").Db, appId: string): Promis
       [appId],
     )
   ).rows;
+  // For control, the request page names roles, never the other officers (the audit trail keeps who did what).
+  for (const l of legs) {
+    l.initiated_by_name = "Disbursement Officer 1";
+    if (l.approved_by_name) l.approved_by_name = "Disbursement Officer 2";
+    if (l.returned_by_name) l.returned_by_name = "Disbursement Officer 2";
+  }
+  for (const s of submissions) {
+    s.submitted_by_name = s.remarks?.startsWith("Uploaded by the Pre-disbursement Officer") ? "the Pre-disbursement Officer" : "the RM";
+    if (s.reviewed_by_name) s.reviewed_by_name = "the Pre-disbursement Officer";
+  }
   return { legs, submissions };
 }

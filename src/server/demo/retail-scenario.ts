@@ -3,6 +3,7 @@
  * The configuration applied by `configureForTesting` is SYNTHETIC: it fills parameters the bank has not
  * supplied so the full lifecycle can be exercised. It must never be used as real policy.
  */
+import { invoiceMethod, recordCrms, recordInvoiceConfirmation } from "../domain/pdo-desk";
 import { approvedRetailAssessment } from "@/server/domain/retail";
 import { randomUUID } from "node:crypto";
 import { db } from "../db";
@@ -250,6 +251,21 @@ export async function driveToDisbursementCheck(id: string, now = new Date()) {
   const co3 = await openTaskOf(id);
   await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   await act(id, "FORWARD", {}, now);
+  // Two-level requests go to the Pre-disbursement Officer first: invoice confirmation and CRMS, then DO1.
+  const pre = await openTaskOf(id);
+  if (pre?.stage === "PRE_DISBURSEMENT_REVIEW" && pre.email) await drivePreDisbursement(id, now);
+}
+
+/** Pre-disbursement Officer: confirm the invoice as the band requires, log CRMS, send to Disbursement Officer 1. */
+export async function drivePreDisbursement(id: string, now = new Date()) {
+  const t = await openTaskOf(id);
+  const ctx = await ctxFor(t.email!, now);
+  const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
+  const how = await invoiceMethod(db, app);
+  if (how.method !== "NOT_REQUIRED") await recordInvoiceConfirmation(ctx, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed (synthetic).", emailed: true });
+  await uploadDocument(ctx, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged (synthetic)") });
+  await recordCrms(ctx, id);
+  await act(id, "CLEAR_PACK", {}, now);
 }
 
 export async function driveToBooking(id: string, now = new Date(), bookingRef = `FAC${Date.now()}${Math.floor(Math.random() * 1e4)}`) {

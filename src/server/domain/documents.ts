@@ -68,7 +68,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "REPAYMENT_EVIDENCE", label: "Repayment evidence", multiple: true },
   // Two-level disbursement (Dec 2026)
   { code: "INITIAL_DISBURSEMENT_EVIDENCE", label: "Initial disbursement confirmation (Core Banking)", multiple: true },
-  { code: "ASSET_DELIVERY_FORM", label: "Asset confirmation / delivery form", multiple: false },
+  { code: "ASSET_DELIVERY_FORM", label: "Asset delivery form", multiple: false },
   { code: "TRANSACTION_RECEIPT", label: "Transaction receipt", multiple: false },
   { code: "FINAL_BOOKING_EVIDENCE", label: "Final booking confirmation (Core Banking)", multiple: true },
 ];
@@ -129,7 +129,9 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
   INITIAL_DISBURSEMENT_APPROVAL: ["INITIAL_DISBURSEMENT_EVIDENCE", "SUPPORTING"],
   POST_DISBURSEMENT_DOCS: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
-  PDO_REVIEW: ["SUPPORTING"],
+  // The RM provides the asset delivery form and transaction receipt; the Pre-disbursement Officer uploads them.
+  PDO_REVIEW: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
+  PRE_DISBURSEMENT_REVIEW: ["CRMS_EVIDENCE", "SUPPORTING"],
   FINAL_BOOKING_INITIATION: ["SUPPORTING"],
   FINAL_BOOKING_APPROVAL: ["FINAL_BOOKING_EVIDENCE", "SUPPORTING"],
 };

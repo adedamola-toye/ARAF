@@ -117,6 +117,8 @@ export interface AppRow {
   disbursement_flow?: "TWO_LEVEL" | null;
   /** Pre-disbursement Officer holding the post-disbursement review. */
   pdo_id?: string | null;
+  /** When the RM's post-disbursement documents are due (two-level flow). */
+  post_docs_due_at?: Date | string | null;
 }
 
 export interface EligibleStaff {
@@ -320,16 +322,18 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "PAYMENT_RECONCILIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.do2_id] };
     case "DISBURSEMENT_CHECK":
-      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id] };
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
     case "DISBURSEMENT_BOOKING":
       return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id] };
     // Two-level disbursement: maker-checker by person; the PDO never books what they verified.
     case "INITIAL_DISBURSEMENT_APPROVAL":
-      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id] };
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id, app.pdo_id ?? null] };
     case "POST_DISBURSEMENT_DOCS":
       return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (post-disbursement documents for the request they raised)" };
     case "PDO_REVIEW":
       return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.do1_id, app.do2_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
+    case "PRE_DISBURSEMENT_REVIEW":
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.pack_co3_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
     case "FINAL_BOOKING_INITIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
     case "FINAL_BOOKING_APPROVAL":
@@ -446,14 +450,14 @@ export async function chooseAssignee(
   let pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
   // Someone named for the request's exact team is preferred over a state-wide Team Lead.
   if (spec.team && pool.some((p) => p.specific)) pool = pool.filter((p) => p.specific);
-  if (opts.preferred && !(app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) && stage !== "PDO_REVIEW") {
+  if (opts.preferred && !(app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) && stage !== "PDO_REVIEW" && stage !== "PRE_DISBURSEMENT_REVIEW") {
     const p = pool.find((x) => x.staff_id === opts.preferred);
     if (p) return { staffId: p.staff_id, role: p.role, method: opts.random ? "RETAINED" : "ROUTED", pool };
     if (opts.requirePreferred) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   }
   // Two-level disbursement (Dec 2026): Disbursement Officers from the opposite zone, then the central team.
   if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
-  if (stage === "PDO_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
+  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   const rolesWithStaff = [...new Set(pool.map((p) => p.role))];
   const role = securePick(rolesWithStaff);

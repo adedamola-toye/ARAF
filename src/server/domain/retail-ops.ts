@@ -372,7 +372,7 @@ export async function recordFulfilmentTask(ctx: Ctx, appId: string, kind: Fulfil
 
 /** A clean evidence-of-delivery / acquisition document is on file for the request. */
 export async function hasAcquisitionEvidence(q: Tx, appId: string): Promise<boolean> {
-  // The two-level flow's asset confirmation/delivery form is evidence of delivery too.
+  // The two-level flow's asset delivery form is evidence of delivery too.
   return !!(await q.query("SELECT 1 FROM documents WHERE application_id = $1 AND category IN ('FULFILMENT_EVIDENCE','ASSET_DELIVERY_FORM') AND scan_status = 'CLEAN' AND superseded_at IS NULL LIMIT 1", [appId])).rowCount;
 }
 
