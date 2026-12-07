@@ -1182,7 +1182,18 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
   if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
     await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
     app.active_correction_id = corr.parent_id;
-    await invalidateCreditApprovals(tx, ctx, app, "Returned after final credit approval: fresh credit review required");
+    // Clear only the credit decisions from the first credit review onward: an earlier CX review stays valid
+    // because the rework resumes at (or after) the first credit review, not before it.
+    const route = await approvalRoute(tx, app, ctx.now);
+    const at = route.all.indexOf("FIRST_CREDIT_REVIEW");
+    const redo = at < 0 ? ["FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"] : route.all.slice(at);
+    const r = await tx.query(
+      `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
+        WHERE application_id=$1 AND invalidated_at IS NULL AND action IN ('APPROVE','PROCEED','RECOMMEND')
+          AND stage = ANY($4::text[])`,
+      [app.id, ctx.now, "Returned after final credit approval: fresh credit review required", redo],
+    );
+    await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: "Returned after final credit approval: fresh credit review required", details: { decisions: r.rowCount, stages: redo } });
     return `Resubmitted for fresh credit review. ${await routeToCredit(tx, ctx, app)}`;
   }
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");

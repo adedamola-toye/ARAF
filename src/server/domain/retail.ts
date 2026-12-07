@@ -800,19 +800,18 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 
 /**
- * A final credit-stage return is a re-review, not a fresh submission: clear the earlier business and credit
- * decisions (and the business-approval marker) so the Team Lead and credit reviewer decide again on the reworked
- * case, while keeping the assessment and route as they are.
+ * A final credit-stage return is a re-review, not a fresh submission: clear only the decisions at or after the
+ * stage the rework resumes at, so stages that are not re-run (e.g. OSS for a Delight Officer case, or the RBE and
+ * CX reviews on a route without a Team Lead) keep their valid decision. The assessment and route are kept.
  */
-async function invalidateRetailRework(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
+async function invalidateRetailRework(tx: Tx, ctx: Ctx, app: AppRow, why: string, stages: readonly string[]) {
   const r = await tx.query(
     `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
-      WHERE application_id=$1 AND invalidated_at IS NULL AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')`,
-    [app.id, ctx.now, why],
+      WHERE application_id=$1 AND invalidated_at IS NULL AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')
+        AND stage = ANY($4::text[])`,
+    [app.id, ctx.now, why, stages],
   );
-  app.business_approved_at = null;
-  await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
-  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount } });
+  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount, stages } });
 }
 
 async function invalidateRetailApprovals(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
@@ -861,9 +860,14 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
     await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
     app.active_correction_id = corr.parent_id;
-    await invalidateRetailRework(tx, ctx, app, "Returned after final credit approval: re-review from the Team Lead");
     const route = await retailRoute(tx, app, ctx.now);
-    if (route.stages.includes("TEAM_LEAD_REVIEW")) {
+    const resumeStage: Stage = route.stages.includes("TEAM_LEAD_REVIEW") ? "TEAM_LEAD_REVIEW" : "FIRST_CREDIT_REVIEW";
+    const at = route.all.indexOf(resumeStage);
+    await invalidateRetailRework(tx, ctx, app, "Returned after final credit approval: re-review on resubmission", at < 0 ? route.all : route.all.slice(at));
+    if (resumeStage === "TEAM_LEAD_REVIEW") {
+      // Business approval is being redone, so the marker is cleared until credit is entered again.
+      app.business_approved_at = null;
+      await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
       const chosen = await chooseAssignee(tx, app, "TEAM_LEAD_REVIEW", { preferred: app.team_lead_id });
       app.team_lead_id = chosen.staffId;
       await moveTo(tx, ctx, app, "TEAM_LEAD_REVIEW", chosen, "Re-review after correction at final credit approval");

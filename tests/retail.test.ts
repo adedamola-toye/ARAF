@@ -10,6 +10,7 @@ import { passRetailCreditChecks,
   createRetailCase,
   driveBusinessReview,
   driveCredit,
+  recordFinal,
   approveRetailTemplates,
   driveToBooking,
   payAndReconcile,
@@ -141,6 +142,25 @@ describe("business review routing", () => {
     const a = await app(id);
     expect(a.location_snapshot.outletName).toBe("Yaba Altbox");
     expect(a.assigned_rm_id).toBe(await staffId("rm.bola@altbank.ng"));
+  });
+
+  it("a final credit return re-reviews from the Team Lead and keeps the OSS decision valid", async () => {
+    await vf();
+    const id = await vfCase({ channel: "DO" });
+    await driveBusinessReview(id);
+    await recordFinal(id);
+    await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." });
+    await act(id, (await app(id)).route === 1 ? "APPROVE" : "PROCEED");
+    await act(id, "APPROVE"); // Unit Head
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
+    await act(id, "RETURN", { reason: "Correct the customer address." });
+    await act(id, "RESUBMIT");
+    expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
+    const dec = (await db.query("SELECT stage, action, invalidated_at FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
+    const oss = dec.filter((d) => d.stage === "OSS_REVIEW");
+    expect(oss.length).toBeGreaterThan(0);
+    expect(oss.every((d) => d.invalidated_at === null)).toBe(true);
+    expect(dec.some((d) => d.stage === "TEAM_LEAD_REVIEW" && d.invalidated_at !== null)).toBe(true);
   });
 
   it("an outlet with no supervisor goes to the visible assignment exception queue", async () => {
