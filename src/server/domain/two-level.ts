@@ -22,6 +22,7 @@ import { enqueueEmail } from "../notify/outbox";
 import { caseLink, simpleEmail } from "../notify/templates";
 import { completedReceipt } from "../notify/completed-receipt";
 import { config } from "../config";
+import { EMAIL_RE } from "./retail-data";
 import { PLATFORM_NAME } from "../brand";
 import { notify } from "./notifications";
 import { chooseAssignee, type AppRow } from "./assignment";
@@ -244,7 +245,7 @@ export async function sendCompletedReceipt(tx: Tx, ctx: Ctx, app: AppRow) {
   ).rows;
   const l1 = (await tx.query<{ amount_kobo: string; transaction_ref: string | null; approved_at: Date | null }>("SELECT amount_kobo, transaction_ref, approved_at FROM disbursement_legs WHERE application_id = $1 AND level = 1 AND status = 'APPROVED'", [app.id])).rows[0];
   const customer = app.customer_name ?? "Customer";
-  const receipt = completedReceipt({
+  const receiptData = {
     ref: app.ref,
     customer,
     product: app.product_label,
@@ -254,13 +255,36 @@ export async function sendCompletedReceipt(tx: Tx, ctx: Ctx, app: AppRow) {
     completedAt: ctx.now,
     link: caseLink(app.id),
     logoUrl: `${config.appUrl}/email/alternative-bank-logo.png`,
-  });
+  };
+  const receipt = completedReceipt(receiptData);
   for (const p of people) {
     await notify(tx, ctx.now, { recipientId: p.id, kind: "COMPLETED_RECEIPT", title: `Completed: ${app.ref}`, body: `${customer} (${app.ref}): completed. The asset has been delivered.`, applicationId: app.id, link: `/requests/${app.id}`, dedupeKey: `completed:${app.id}` });
   }
   if (people.length)
     await enqueueEmail(tx, ctx.now, { kind: "COMPLETED_RECEIPT", dedupeKey: `completed:${app.id}`, applicationId: app.id, to: people.map((p) => p.email), subject: receipt.subject, text: receipt.text, html: receipt.html });
-  await audit(tx, ctx, { action: "COMPLETED_RECEIPT_SENT", applicationId: app.id, details: { recipients: people.length } });
+  // The customer gets their own copy (no link into ARAF) when the Super Admin has switched customer e-mails on.
+  const customerEmails = (await tx.query<{ on: boolean }>("SELECT customer_email_enabled AS on FROM document_settings WHERE id = 1")).rows[0]?.on ?? false;
+  let customerSent = false;
+  if (customerEmails) {
+    const v = (await tx.query<{ data: Record<string, unknown> }>("SELECT data FROM application_versions WHERE id = $1", [app.current_version_id])).rows[0]?.data ?? {};
+    const to = String(v.email ?? "").trim().toLowerCase();
+    if (EMAIL_RE.test(to)) {
+      const copy = completedReceipt({ ...receiptData, link: null });
+      await enqueueEmail(tx, ctx.now, { kind: "COMPLETED_RECEIPT_CUSTOMER", dedupeKey: `completed-customer:${app.id}`, applicationId: app.id, to: [to], subject: copy.subject, text: copy.text, html: copy.html });
+      customerSent = true;
+    } else {
+      await notify(tx, ctx.now, {
+        recipientId: app.initiator_id,
+        kind: "COMPLETED_RECEIPT_NO_CUSTOMER_EMAIL",
+        title: `No customer e-mail — ${app.ref}`,
+        body: "The request is completed but has no valid customer e-mail, so the customer's receipt was not sent. Share the receipt with the customer directly.",
+        applicationId: app.id,
+        link: `/requests/${app.id}`,
+        dedupeKey: `completed-no-customer-email:${app.id}`,
+      });
+    }
+  }
+  await audit(tx, ctx, { action: "COMPLETED_RECEIPT_SENT", applicationId: app.id, details: { recipients: people.length, customer: customerSent } });
 }
 
 /** Pre-disbursement Officer: verify and forward to Disbursement Officer 1, or return to the RM with what to correct. */

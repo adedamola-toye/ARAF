@@ -90,6 +90,9 @@ describe("two-level disbursement", () => {
     await upload(id, "pdo@altbank.ng", "ASSET_DELIVERY_FORM");
     await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/transaction receipt/);
     await upload(id, "pdo@altbank.ng", "TRANSACTION_RECEIPT");
+    // Customer e-mails switched on by the Super Admin, with a customer address on the request.
+    await db.query("UPDATE document_settings SET customer_email_enabled = true, customer_email_enabled_at = now() WHERE id = 1");
+    await db.query("UPDATE application_versions SET data = data || '{\"email\": \"customer@example.com\"}'::jsonb WHERE id = (SELECT current_version_id FROM applications WHERE id = $1)", [id]);
     await act(id, "VERIFY_DOCUMENTS", { reason: "Signed form and receipt match the facility." });
     // Everyone who worked on the request gets one "Completed" receipt: customer-safe, with no staff names.
     const receipt = (await db.query("SELECT to_addresses, subject, body_html, body_text FROM notification_outbox WHERE application_id = $1 AND kind = 'COMPLETED_RECEIPT'", [id])).rows;
@@ -100,6 +103,13 @@ describe("two-level disbursement", () => {
     expect(receipt[0].body_html).toContain("FT26341ABCD");
     for (const name of ["Musa Disburse-North", "Hauwa Approve-North", "Pre-disbursement Officer"]) expect(`${receipt[0].body_html}${receipt[0].body_text}`).not.toContain(name);
     expect((await db.query("SELECT count(*)::int AS n FROM notifications WHERE application_id = $1 AND kind = 'COMPLETED_RECEIPT'", [id])).rows[0].n).toBeGreaterThanOrEqual(4);
+    // The customer gets their own copy: same receipt, no link into ARAF, not mixed into the staff e-mail.
+    expect(receipt[0].to_addresses).not.toContain("customer@example.com");
+    const mine = (await db.query("SELECT to_addresses, body_html, body_text FROM notification_outbox WHERE application_id = $1 AND kind = 'COMPLETED_RECEIPT_CUSTOMER'", [id])).rows;
+    expect(mine).toHaveLength(1);
+    expect(mine[0].to_addresses).toEqual(["customer@example.com"]);
+    expect(mine[0].body_html).toContain("Completed");
+    expect(`${mine[0].body_html}${mine[0].body_text}`).not.toMatch(/View the request|\/requests\//);
     const subs = (await db.query("SELECT outcome, submitted_by = (SELECT id FROM staff WHERE email = 'pdo@altbank.ng') AS by_pdo FROM post_disbursement_submissions WHERE application_id = $1", [id])).rows;
     expect(subs).toEqual([{ outcome: "VERIFIED", by_pdo: true }]);
 
