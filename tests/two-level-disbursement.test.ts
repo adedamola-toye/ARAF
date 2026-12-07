@@ -18,7 +18,7 @@ import { do1Desk, do2Desk, pdoDesk, slaChip } from "@/server/desk";
 import { invoiceConfirmationBlocker, pdoConfirmsInvoice } from "@/server/domain/invoice-confirmation";
 import { processingDay } from "@/server/domain/cutoff";
 import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
-import { addPdoRule, endPdoRule, routingOverview, setCentralOfficer, setTwoLevelEnabled } from "@/server/domain/disbursement-routing";
+import { addPdoRule, createZone, endPdoRule, renameZone, retireZone, routingOverview, setCentralOfficer, setOfficerZone, setTwoLevelEnabled, setZoneStates } from "@/server/domain/disbursement-routing";
 
 const N = (n: number) => n * 100;
 const today = () => lagosDate(new Date());
@@ -250,6 +250,43 @@ describe("two-level disbursement", () => {
     expect((await routingOverview(db)).settings.two_level_enabled).toBe(false);
     const audits = (await db.query("SELECT action FROM audit_events WHERE action IN ('PDO_RULE_ADDED','PDO_RULE_ENDED','DISBURSEMENT_CENTRAL_REMOVED','TWO_LEVEL_DISBURSEMENT_SWITCHED') ORDER BY occurred_at")).rows.map((r) => r.action);
     expect(audits).toEqual(["PDO_RULE_ADDED", "PDO_RULE_ENDED", "DISBURSEMENT_CENTRAL_REMOVED", "TWO_LEVEL_DISBURSEMENT_SWITCHED"]);
+  });
+  it("the Super Admin names the zones and picks their states; routing follows them and never uses the request's own zone", async () => {
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const staffId = async (e: string) => (await db.query("SELECT id FROM staff WHERE email = $1", [e])).rows[0].id as string;
+    // Seeded with the North / South split used until now.
+    expect((await routingOverview(db)).zones.map((z) => z.name)).toEqual(["North", "South"]);
+    await expect(createZone(await ctxFor("rm.bola@altbank.ng"), { name: "Lagos Metro", reason: "Split Lagos out" })).rejects.toThrow(/Super Admin/);
+    await expect(createZone(admin, { name: "south", reason: "Duplicate name" })).rejects.toThrow(/already a zone/);
+    const lagos = await createZone(admin, { name: "Lagos Metro", reason: "Split Lagos out" });
+    await setZoneStates(admin, { id: lagos, states: ["LAGOS"], reason: "Lagos is its own zone" });
+    await expect(setZoneStates(admin, { id: lagos, states: ["ATLANTIS"], reason: "Typo in the state" })).rejects.toThrow(/Not a state/);
+    const south = (await routingOverview(db)).zones.find((z) => z.name === "South")!;
+    await renameZone(admin, { id: south.id, name: "South (excluding Lagos)", reason: "Clearer name" });
+    const ov = await routingOverview(db);
+    expect(ov.zones.map((z) => z.name)).toEqual(["Lagos Metro", "North", "South (excluding Lagos)"]);
+    expect(ov.zones.find((z) => z.id === south.id)!.states).not.toContain("LAGOS");
+    expect(ov.officers.find((o) => o.email === "do2.lagos@altbank.ng")?.zone?.name).toBe("Lagos Metro");
+
+    // With no North DO1, a Lagos request may now go to the Ibadan officer (another zone), not the central team.
+    await db.query("UPDATE role_assignments SET active = false WHERE staff_id = (SELECT id FROM staff WHERE email = 'do1.kano@altbank.ng')");
+    const id = await atDo1();
+    expect((await openTaskOf(id)).email).toBe("do1.ibadan@altbank.ng");
+    // Placing the Ibadan officer in Lagos Metro directly puts them in the request's own zone: central team instead.
+    await setOfficerZone(admin, { staffId: await staffId("do1.ibadan@altbank.ng"), zoneId: lagos, reason: "Covers the Lagos desk" });
+    const id2 = await atDo1();
+    expect((await openTaskOf(id2)).email).toBe("do1@altbank.ng");
+
+    // A zone with states cannot be retired until they move; officers placed in it go back to their state's zone.
+    await expect(retireZone(admin, { id: lagos, reason: "Merge back" })).rejects.toThrow(/Move the 1 state/);
+    await setZoneStates(admin, { id: south.id, states: [...ov.zones.find((z) => z.id === south.id)!.states, "LAGOS"], reason: "Merge Lagos back" });
+    await retireZone(admin, { id: lagos, reason: "Merge back" });
+    const after = await routingOverview(db);
+    expect(after.zones.map((z) => z.name)).toEqual(["North", "South (excluding Lagos)"]);
+    expect(after.officers.find((o) => o.email === "do1.ibadan@altbank.ng")).toMatchObject({ zone_direct: false, zone: { id: south.id } });
+    expect(after.unzoned).toEqual([]);
+    const audits = (await db.query("SELECT action FROM audit_events WHERE action LIKE 'DISBURSEMENT_%ZONE%' ORDER BY occurred_at")).rows.map((r) => r.action);
+    expect(audits).toEqual(["DISBURSEMENT_ZONE_CREATED", "DISBURSEMENT_ZONE_STATES_SET", "DISBURSEMENT_ZONE_RENAMED", "DISBURSEMENT_OFFICER_ZONE_SET", "DISBURSEMENT_ZONE_STATES_SET", "DISBURSEMENT_ZONE_RETIRED"]);
   });
   it("each officer's desk shows only their own work, with 1-hour SLA timers and nothing about routing", async () => {
     const id = await atDo1();

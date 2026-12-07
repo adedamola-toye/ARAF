@@ -1356,6 +1356,12 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
 .shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }
 .dr-reason { gap: 6px; align-items: flex-start; flex-wrap: wrap; }
+.dr-zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: var(--space-4); }
+.dr-zone { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--surface); }
+.dr-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; border: 0; padding: 0; margin: 0; max-height: 280px; overflow: auto; }
+.dr-states legend { margin-bottom: 6px; }
+.dr-create { align-items: flex-end; }
+.dr-states label { display: flex; gap: 6px; align-items: center; }
 .ins-modal { max-width: 480px; }
 .ins-modal-title { display: flex; align-items: center; gap: 8px; margin-top: 0; }
 .ins-modal-amount { display: grid; gap: 2px; padding: 14px 16px; margin: 0 0 14px; border-radius: 12px; background: var(--surface-2); }
