@@ -207,7 +207,8 @@ export async function financingFacts(q: Db, scope: Scope, f: FinFilters = {}): P
   const facts: FinFact[] = rows.map((r) => {
     // A Unit Head can approve before the credit review (bank process flow, Dec 2026): a request still on its
     // approval route is not approved yet, whatever decisions it already has.
-    const approved = POST_APPROVAL.includes(r.stage) || (!!r.approved_at && !APPROVAL_ROUTE_STAGES.includes(r.stage));
+    // (Retail only; WakeelBoost keeps its existing reporting.)
+    const approved = POST_APPROVAL.includes(r.stage) || (!!r.approved_at && !(r.product_code && APPROVAL_ROUTE_STAGES.includes(r.stage)));
     const disbursed = r.disbursed_kobo !== null;
     const completed = ["COMPLETED", "CLOSED"].includes(r.stage);
     const declined = r.stage === "REJECTED";
