@@ -506,7 +506,7 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
  * Credit approver: propose a lower amount with a reason. The request goes to the RM to confirm with the customer,
  * then comes back to you. Never higher than the current approved amount.
  */
-export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: Hidden; doneHref: string; currentKobo: number }) {
+export function ProposeAmountForm({ hidden, doneHref, currentKobo, beforeCredit = false }: { hidden: Hidden; doneHref: string; currentKobo: number; beforeCredit?: boolean }) {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState("");
   if (!open)
@@ -523,7 +523,9 @@ export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: H
           <Hiddens h={{ ...hidden, action: "PROPOSE_AMOUNT" }} />
           <input type="hidden" name="proposedAmount" value={amount} />
           <p className="small muted" style={{ marginTop: 0 }}>
-            Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.
+            {beforeCredit
+              ? <>Amount for review {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. The new amount must be lower, never higher. The RM confirms with the customer before the request comes back to you, and the CX reviewer cannot assess more than it.</>
+              : <>Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.</>}
           </p>
           <div className="field">
             <label htmlFor="pa-amount">Proposed amount</label>

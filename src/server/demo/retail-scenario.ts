@@ -217,14 +217,19 @@ export async function recordFinal(id: string, o: { incomeBasisKobo?: number; ann
 
 /** Credit appraisal and approvals through to offer preparation. */
 export async function driveCredit(id: string, now = new Date()) {
+  // CX route (bank process flow, Dec 2026): the Unit Head approves before the CX reviewer.
+  if ((await openTaskOf(id))?.stage === "UNIT_HEAD_REVIEW") await act(id, "APPROVE", {}, now);
   await recordFinal(id, {}, now);
   await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." }, now);
-  const t = await openTaskOf(id);
-  const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
-  await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);
-  void t;
-  await act(id, "APPROVE", {}, now);
-  await act(id, "APPROVE", {}, now);
+  for (let i = 0; i < 4; i++) {
+    const t = await openTaskOf(id);
+    if (!t) return;
+    if (t.stage === "SECOND_CREDIT_REVIEW") {
+      const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
+      await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);
+    } else if (t.stage === "UNIT_HEAD_REVIEW" || t.stage === "DIVISIONAL_HEAD_REVIEW") await act(id, "APPROVE", {}, now);
+    else return;
+  }
 }
 
 export async function approveRetailTemplates() {

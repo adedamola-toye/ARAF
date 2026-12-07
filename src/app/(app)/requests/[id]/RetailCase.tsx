@@ -22,8 +22,8 @@ import { ACTION_LABELS, STAGE_LABELS, stageLabel, type Stage, type TaskAction } 
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, structureRules, PROFILE_LABELS, STRUCTURE_LABELS, INSURANCE_LABELS, DSR_DENOMINATOR_LABELS, ANNUAL_DENOMINATORS, FULFILMENT_LABELS, roleLabel, type CustomerProfile, type StructureCode, type FulfilmentKind } from "@/server/domain/products";
 import { retailDataSchema } from "@/server/domain/retail-data";
-import { PROPOSAL_FIELDS, approvedRetailAssessment, preliminaryOk } from "@/server/domain/retail";
-import { amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
+import { PROPOSAL_FIELDS, approvedRetailAssessment, creditReviewPending, preliminaryOk, unitHeadApprovalBeforeCredit } from "@/server/domain/retail";
+import { amountCeiling, amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
 import { retailTemplate } from "@/server/domain/retail-offer";
 import { facilityPosition, paymentPosition, beneficiaryRevalidation, type FacilityRow } from "@/server/domain/retail-ops";
 import { checkPhotos } from "@/server/domain/doc-matrix";
@@ -439,6 +439,10 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   const termsOut = terms?.outputs as AffordabilityOutput | undefined;
   const revised = terms?.kind === "REVISION";
   const proposals = await amountProposals(db, app.id);
+  // Bank process flow (Dec 2026): the Unit Head may approve before the CX reviewer; the CX reviewer can send it back.
+  const ceiling = await amountCeiling(db, app);
+  const uhFirst = stage === "UNIT_HEAD_REVIEW" && (await creditReviewPending(db, app.id));
+  const uhBack = stage === "FIRST_CREDIT_REVIEW" ? await unitHeadApprovalBeforeCredit(db, app.id) : null;
   switch (stage) {
     case "BUSINESS_ENDORSEMENT":
     case "CX_CREDIT_REVIEW":
@@ -553,7 +557,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
                 annualInflow: k2s(inputs?.annualInflowKobo ?? b.data.annualInflowKobo),
                 fromAnnual: !!rules?.dsr.denominator && ANNUAL_DENOMINATORS.includes(rules.dsr.denominator),
                 recognitionPercent: rules?.dsr.inflowRecognitionPercent,
-                principal: k2s(inputs?.principalKobo ?? b.data.requestedAmountKobo),
+                principal: k2s(inputs?.principalKobo ?? ceiling),
                 tenor: String(inputs?.tenorMonths ?? b.data.tenorMonths ?? ""),
                 statementFrom: finalInputs?.statementFrom || prelimInputs?.statementFrom || docFrom,
                 statementTo: finalInputs?.statementTo || prelimInputs?.statementTo || docTo,
@@ -589,6 +593,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
             );
           else body.push(<TaskButton key="ap" hidden={hidden} action="APPROVE" label="Approve CX credit review" doneHref={doneHref} disabled />);
         } else body.push(<TaskButton key="ap" hidden={hidden} action="APPROVE" label="Approve credit appraisal" doneHref={doneHref} disabled={!approveReady} verify={verifyFor("APPROVE", app.approval_policy === "RETAIL_CX_V1" ? "Approve CX credit review" : "Approve credit appraisal")} />);
+        if (uhBack) secondary.push(["RETURN_TO_UH", `Return to the Unit Head (${uhBack.actor_name})`, false]);
         secondary.push(["RETURN", "Return to initiator for correction", false], ["REJECT", "Decline", true]);
       } else {
         body.push(<TaskButton key="rs" hidden={hidden} action="RESUBMIT" label={`Resubmit to ${stageLabel((openCorrection?.from_stage as Stage) ?? "SECOND_CREDIT_REVIEW", app.approval_policy)}`} doneHref={doneHref} />);
@@ -612,9 +617,22 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
             </div>,
           );
       }
-      if (termsOut) body.push(<AssessmentSummary key="a" out={termsOut} title={revised ? "Approved terms (lower amount accepted by the RM)" : "Approved assessment snapshot"} meta={`Configuration v${terms.rules.configVersion}${b.final?.assessor_name && !revised ? ` · ${b.final.assessor_name}` : ""}`} />);
-      else body.push(<Blocked key="a">No final assessment on record.</Blocked>);
-      if (termsOut) body.push(<ProposeAmountForm key="propose" hidden={hidden} doneHref={doneHref} currentKobo={Number((terms.inputs as AffordabilityInput).principalKobo)} />);
+      if (uhFirst) {
+        body.push(
+          <div key="uhf" className="summary-box small">
+            <p className="eyebrow">Before the CX review</p>
+            You decide before the CX reviewer records the credit assessment. Amount for review <strong>{formatKobo(ceiling)}</strong>
+            {ceiling < Number(app.requested_amount_kobo ?? 0) ? ` (requested ${formatKobo(app.requested_amount_kobo)}; your lower amount was accepted by the RM)` : ""}.
+            {prelimOut ? <> The RM&apos;s preliminary assessment: {prelimOut.result === "PASS" ? "passes" : prelimOut.result.toLowerCase()}, monthly {prelimOut.proposedMonthlyDisplay}.</> : null}
+            <br />You can suggest a lower amount, never a higher one. Return sends the request to the RM.
+          </div>,
+        );
+        body.push(<ProposeAmountForm key="propose" hidden={hidden} doneHref={doneHref} currentKobo={ceiling} beforeCredit />);
+      } else {
+        if (termsOut) body.push(<AssessmentSummary key="a" out={termsOut} title={revised ? "Approved terms (lower amount accepted by the RM)" : "Approved assessment snapshot"} meta={`Configuration v${terms.rules.configVersion}${b.final?.assessor_name && !revised ? ` · ${b.final.assessor_name}` : ""}`} />);
+        else body.push(<Blocked key="a">No final assessment on record.</Blocked>);
+        if (termsOut) body.push(<ProposeAmountForm key="propose" hidden={hidden} doneHref={doneHref} currentKobo={Number((terms.inputs as AffordabilityInput).principalKobo)} />);
+      }
       {
         // The saved financial intelligence report and the analyst's confirmation, for every approver.
         const fa = await currentAnalysis(db, app.id);
@@ -640,9 +658,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       if (stage === "SECOND_CREDIT_REVIEW" && route !== 1) body.push(<TaskButton key="p" hidden={hidden} action="PROCEED" label="Proceed (independent credit review)" doneHref={doneHref} verify={verifyFor("PROCEED", "Proceed (concur)")} />);
       else {
         const uh = stage === "UNIT_HEAD_REVIEW";
-        body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label={uh ? "Approve for Disbursement" : "Approve (credit)"} doneHref={doneHref} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : uh ? "Approve for Disbursement" : "Concur and approve")} />);
+        const label = uhFirst ? "Approve and send to CX review" : uh ? "Approve for Disbursement" : "Approve (credit)";
+        body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label={label} doneHref={doneHref} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : label === "Approve (credit)" ? "Concur and approve" : label)} />);
       }
-      if (stage !== "SECOND_CREDIT_REVIEW" || route === 1) secondary.push(["RETURN", "Return to the first credit reviewer", false]);
+      if (uhFirst) secondary.push(["RETURN", "Return to the RM", false]);
+      else if (stage !== "SECOND_CREDIT_REVIEW" || route === 1) secondary.push(["RETURN", "Return to the first credit reviewer", false]);
       secondary.push(["REJECT", "Decline", true]);
       break;
     }

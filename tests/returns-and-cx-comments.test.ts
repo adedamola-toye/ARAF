@@ -39,6 +39,7 @@ describe("one-time return prompt", () => {
     await config("RETAIL_CX_V1");
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
     const holder = await openTaskOf(id);
     expect(holder.stage).toBe("INITIATOR_CORRECTION");
@@ -75,6 +76,7 @@ describe("returned requests go back to the reviewer who returned them", () => {
     await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
     for (let i = 0; i < 3; i++) {
       const id = await vfCase("TL");
+      await act(id, "APPROVE", {}); // Unit Head first
       const returner = (await openTaskOf(id)).email!;
       await act(id, "RETURN", { reason: "Add the latest bank statement page." });
       await act(id, "RESUBMIT");
@@ -91,13 +93,14 @@ describe("CX review comment on approval", () => {
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", MGMT);
+    await act(id, "APPROVE", {}); // Unit Head first
     expect((await openTaskOf(id)).assignee_role).toBe("CX_CREDIT_REVIEWER");
     await recordFinal(id);
     await expect(act(id, "APPROVE", {})).rejects.toThrow(/CX review comment/);
     await expect(act(id, "APPROVE", { reason: "ok" })).rejects.toThrow(/CX review comment/);
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
     await act(id, "APPROVE", { reason: CX_NOTE });
-    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     const d = (await db.query("SELECT reason, actor_role FROM decisions WHERE application_id = $1 AND action = 'APPROVE' AND stage = 'FIRST_CREDIT_REVIEW'", [id])).rows[0];
     expect(d).toMatchObject({ reason: CX_NOTE, actor_role: "CX_CREDIT_REVIEWER" });
   });

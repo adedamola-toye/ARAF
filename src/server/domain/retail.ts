@@ -29,7 +29,7 @@ import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
-import { acceptedRevisionAfter, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
+import { acceptedRevisionAfter, amountCeiling, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -39,7 +39,7 @@ import { beneficiaryFor, beneficiaryProblems, type BeneficiarySnapshot } from ".
 import { listLocations, snapshotOf, type LocationRow } from "./locations";
 import { isRetailInitiatorRole, regionScopeValues, ROLE_LABELS, type Role } from "./roles";
 import { routeForAmount } from "./routing";
-import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
+import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { creditBandForApp, definitionForApp, pinWorkflow } from "./approval-workflows";
 import { pinRouting } from "./rm-routing";
 import { routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
@@ -428,6 +428,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   // --- facility
   if (data.requestedAmountKobo === null || data.requestedAmountKobo <= 0) e.requestedAmountKobo = "Enter the requested amount.";
   else if (overPlatformMax(data.requestedAmountKobo)) e.requestedAmountKobo = PLATFORM_MAX_MESSAGE;
+  else if (atOrOverRetailMax(data.requestedAmountKobo)) e.requestedAmountKobo = BELOW_MAX_MESSAGE;
   else if (rules?.maxAmountKobo != null && data.requestedAmountKobo > rules.maxAmountKobo) e.requestedAmountKobo = `The maximum for this product is ${formatKobo(rules.maxAmountKobo)}.`;
   else if (rules?.minAmountKobo != null && data.requestedAmountKobo < rules.minAmountKobo) e.requestedAmountKobo = `The minimum for this product is ${formatKobo(rules.minAmountKobo)}.`;
   else if (cfg?.config.approvalPolicy !== "RETAIL_CX_V1") {
@@ -907,8 +908,48 @@ export async function preliminaryOk(tx: Db, app: AppRow): Promise<{ ok: boolean;
   return { ok: false, message: `The preliminary assessment did not pass (${a.result.toLowerCase()}).` };
 }
 
+/** True while no (valid) credit review approval exists: the Unit Head is deciding before the CX reviewer. */
+export async function creditReviewPending(q: Db, appId: string): Promise<boolean> {
+  const r = await q.query("SELECT 1 FROM decisions WHERE application_id = $1 AND stage = 'FIRST_CREDIT_REVIEW' AND action = 'APPROVE' AND invalidated_at IS NULL LIMIT 1", [appId]);
+  return !r.rowCount;
+}
+
+/** The Unit Head's approval that the CX reviewer can send back (Unit Head approved before the CX review). */
+export async function unitHeadApprovalBeforeCredit(q: Db, appId: string): Promise<{ id: string; actor_id: string; actor_name: string } | null> {
+  if (!(await creditReviewPending(q, appId))) return null;
+  return (
+    (
+      await q.query<{ id: string; actor_id: string; actor_name: string }>(
+        `SELECT d.id, d.actor_id, s.full_name AS actor_name FROM decisions d JOIN staff s ON s.id = d.actor_id
+          WHERE d.application_id = $1 AND d.stage = 'UNIT_HEAD_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1`,
+        [appId],
+      )
+    ).rows[0] ?? null
+  );
+}
+
+/**
+ * CX reviewer: the request has issues the Unit Head must clear. It goes back to the same Unit Head; once they
+ * approve again it comes straight back to this CX reviewer (bank process flow, Dec 2026).
+ */
+async function returnToUnitHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, reason: string): Promise<string> {
+  if (task.stage !== "FIRST_CREDIT_REVIEW") throw invalid("Only the CX reviewer can return a request to the Unit Head.");
+  const uh = await unitHeadApprovalBeforeCredit(tx, app.id);
+  if (!uh) throw gate("No Unit Head approved this request before your review, so there is no Unit Head to return it to. Return it to the initiator instead.");
+  await recordDecision(tx, ctx, app, task, "RETURN_TO_UH", reason);
+  await tx.query("UPDATE decisions SET invalidated_at = $2, invalidated_reason = $3 WHERE id = $1", [uh.id, ctx.now, "Returned to the Unit Head by the CX reviewer"]);
+  await completeTask(tx, ctx, task, "RETURN_TO_UH");
+  await audit(tx, ctx, { action: "RETURNED_TO_UNIT_HEAD", actorRole: task.assignee_role, applicationId: app.id, stage: task.stage, reason, details: { unitHeadId: uh.actor_id } });
+  const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW", { preferred: uh.actor_id });
+  await moveTo(tx, ctx, app, "UNIT_HEAD_REVIEW", chosen, `Returned by the CX reviewer: ${reason}`);
+  return `Returned to ${chosen.staffId === uh.actor_id ? uh.actor_name : "the Unit Head"}. Once they clear it, it comes straight back to you.`;
+}
+
 export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string | null> {
   const a = input.action;
+  if (a === "RETURN_TO_UH") return returnToUnitHead(tx, ctx, app, task, reason ?? "");
+  // Unit Head before the CX reviewer: there is no credit reviewer to return to yet, so a return goes to the RM.
+  if (task.stage === "UNIT_HEAD_REVIEW" && a === "RETURN" && (await creditReviewPending(tx, app.id))) return returnToInitiator(tx, ctx, app, task, reason!);
   if (a === "PROPOSE_AMOUNT") return proposeLowerAmount(tx, ctx, app, task, input.proposedAmountKobo, reason ?? "");
   if (a === "ACCEPT_AMOUNT" || a === "DECLINE_AMOUNT") return decideAmountProposal(tx, ctx, app, task, a === "ACCEPT_AMOUNT", reason);
   switch (task.stage) {
@@ -1100,6 +1141,10 @@ export async function recordFinalAssessment(ctx: Ctx, appId: string, f: FinalAss
     if (f.principalKobo !== null && data.requestedAmountKobo !== null && f.principalKobo > data.requestedAmountKobo) {
       throw invalid("Check the assessment inputs.", { principalKobo: `The principal cannot exceed the requested amount (${formatKobo(data.requestedAmountKobo)}). Return the request to change the amount.` });
     }
+    // A lower amount the Unit Head proposed before this review, accepted by the RM, caps the principal.
+    const ceiling = await amountCeiling(tx, app);
+    if (f.principalKobo !== null && f.principalKobo > ceiling)
+      throw invalid("Check the assessment inputs.", { principalKobo: `The Unit Head's proposed amount of ${formatKobo(ceiling)} was accepted by the RM. The principal cannot be higher.` });
     if (f.principalKobo && app.route) {
       try {
         if ((await creditBandForApp(tx, app, f.principalKobo)).route !== app.route) throw invalid("Check the assessment inputs.", { principalKobo: "This principal falls in a different credit route. Return the request to the initiator to amend the amount." });

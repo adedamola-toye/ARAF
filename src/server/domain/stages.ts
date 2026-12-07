@@ -134,7 +134,8 @@ export type TaskAction =
   | "COMPLETE_FULFILMENT"
   | "PROPOSE_AMOUNT"
   | "ACCEPT_AMOUNT"
-  | "DECLINE_AMOUNT";
+  | "DECLINE_AMOUNT"
+  | "RETURN_TO_UH";
 
 export const ACTION_LABELS: Record<TaskAction, string> = {
   ENDORSE: "Endorse",
@@ -158,10 +159,11 @@ export const ACTION_LABELS: Record<TaskAction, string> = {
   PROPOSE_AMOUNT: "Propose a lower amount",
   ACCEPT_AMOUNT: "Accept the proposed amount",
   DECLINE_AMOUNT: "Decline the proposed amount",
+  RETURN_TO_UH: "Return to the Unit Head",
 };
 
 /** Actions requiring a reason. */
-export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "PROPOSE_AMOUNT", "DECLINE_AMOUNT"];
+export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "PROPOSE_AMOUNT", "DECLINE_AMOUNT", "RETURN_TO_UH"];
 /** Credit approval stages at which the holder may propose a lower amount (retail). */
 export const AMOUNT_PROPOSAL_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 /** Business review decisions also require supporting comments. */
@@ -182,6 +184,9 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
         return ["ENDORSE", "RETURN", "REJECT"];
       case "HEAD_OF_UNIT_APPROVAL":
         return ["APPROVE", "RETURN", "REJECT"];
+      case "FIRST_CREDIT_REVIEW":
+        // RETURN_TO_UH only where the Unit Head approved before the CX reviewer (checked by the handler).
+        return ["APPROVE", "REJECT", "RETURN", "RETURN_TO_UH"];
       case "DISBURSEMENT_BOOKING":
         return ["BOOK_FACILITY", "REJECT"];
       case "DISBURSEMENT_CHECK":

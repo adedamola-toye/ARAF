@@ -161,7 +161,7 @@ export async function idempotent(
 /** Explicit meaning of a decision: business endorsement and credit approval are never conflated. */
 export function decisionKind(stage: string, action: string): string {
   if (action === "REJECT") return "DECLINE";
-  if (["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"].includes(action)) return "CORRECTION";
+  if (["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "RETURN_TO_UH"].includes(action)) return "CORRECTION";
   if ((BUSINESS_REVIEW_STAGES as readonly string[]).includes(stage)) return "BUSINESS_REVIEW";
   if (["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "CREDIT_CORRECTION"].includes(stage)) return "CREDIT";
   if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT"].includes(stage)) return "INITIATOR";
