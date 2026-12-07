@@ -220,6 +220,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 {roles.includes("RM") || roles.includes("TEAM_LEAD") ? "My performance" : "Performance targets"}
               </NavLink>
             )}
+            {(showReports || showPerformance || showOutstanding) && (
+              <NavLink href="/portfolio" icon={<Wallet {...ic} />}>
+                Portfolio
+              </NavLink>
+            )}
             {showReports && (
               <NavLink href="/reports/performance" icon={<BarChart3 {...ic} />}>
                 Performance reports
