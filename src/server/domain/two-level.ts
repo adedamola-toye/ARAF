@@ -21,6 +21,7 @@ import { isValidDateString, lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
 import { caseLink, simpleEmail } from "../notify/templates";
 import { completedReceipt } from "../notify/completed-receipt";
+import { config } from "../config";
 import { PLATFORM_NAME } from "../brand";
 import { notify } from "./notifications";
 import { chooseAssignee, type AppRow } from "./assignment";
@@ -252,6 +253,7 @@ export async function sendCompletedReceipt(tx: Tx, ctx: Ctx, app: AppRow) {
     disbursedAt: l1?.approved_at ?? null,
     completedAt: ctx.now,
     link: caseLink(app.id),
+    logoUrl: `${config.appUrl}/email/alternative-bank-logo.png`,
   });
   for (const p of people) {
     await notify(tx, ctx.now, { recipientId: p.id, kind: "COMPLETED_RECEIPT", title: `Completed: ${app.ref}`, body: `${customer} (${app.ref}): completed. The asset has been delivered.`, applicationId: app.id, link: `/requests/${app.id}`, dedupeKey: `completed:${app.id}` });

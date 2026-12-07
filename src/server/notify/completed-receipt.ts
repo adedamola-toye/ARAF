@@ -16,6 +16,8 @@ export interface ReceiptData {
   transactionRef: string | null;
   disbursedAt: Date | null;
   completedAt: Date;
+  /** Absolute URL of the bank logo (served from /email/alternative-bank-logo.png). */
+  logoUrl?: string | null;
   /** Staff copies only: a link to the request in ARAF. */
   link?: string | null;
 }
@@ -52,8 +54,12 @@ export function completedReceipt(d: ReceiptData) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f6;padding:32px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif;">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;overflow:hidden;">
-  <tr><td style="padding:28px 32px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#8a8c94;">${esc(PLATFORM_NAME)}</td></tr>
-  <tr><td style="padding:22px 32px 6px;">
+  <tr><td style="padding:24px 32px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+    <td valign="middle">${d.logoUrl ? `<img src="${esc(d.logoUrl)}" width="112" height="56" alt="The Alternative Bank" style="display:block;width:112px;height:56px;border:0;">` : `<span style="font-size:15px;font-weight:700;color:#1c1d20;">The Alternative Bank</span>`}</td>
+    <td valign="middle" align="right" style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#8a8c94;">Receipt</td>
+  </tr></table></td></tr>
+  <tr><td style="padding:16px 32px 0;"><div style="height:1px;background:#eeeef0;"></div></td></tr>
+  <tr><td style="padding:24px 32px 6px;">
     <div style="width:44px;height:44px;border-radius:22px;background:#e7f6ec;color:#1f8a4c;font-size:24px;line-height:44px;text-align:center;font-weight:700;">&#10003;</div>
   </td></tr>
   <tr><td style="padding:10px 32px 0;font-size:26px;font-weight:700;color:#1c1d20;letter-spacing:-.01em;">Completed</td></tr>
