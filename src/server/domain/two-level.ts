@@ -20,6 +20,7 @@ import { formatKobo } from "../money";
 import { isValidDateString, lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
 import { caseLink, simpleEmail } from "../notify/templates";
+import { completedReceipt } from "../notify/completed-receipt";
 import { PLATFORM_NAME } from "../brand";
 import { notify } from "./notifications";
 import { chooseAssignee, type AppRow } from "./assignment";
@@ -225,6 +226,41 @@ export async function submitPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task
     : "Submitted. No Pre-disbursement Officer assignment rule covers this request yet; it is waiting in the exception queue and the Super Admin has been alerted. It cannot skip the PDO review.";
 }
 
+/**
+ * "Completed" receipt: when the Pre-disbursement Officer uploads and sends the asset delivery form, everyone who
+ * worked on the request (the RM and every officer who held a task on it) gets a short receipt by email and in-app.
+ */
+export async function sendCompletedReceipt(tx: Tx, ctx: Ctx, app: AppRow) {
+  const people = (
+    await tx.query<{ id: string; email: string }>(
+      `SELECT s.id, s.email FROM staff s
+        WHERE s.status = 'ACTIVE'
+          AND (s.id = $2 OR s.id IN (SELECT assignee_id FROM tasks WHERE application_id = $1 AND assignee_id IS NOT NULL)
+               OR s.id IN (SELECT actor_id FROM decisions WHERE application_id = $1 AND actor_id IS NOT NULL))
+        ORDER BY s.email`,
+      [app.id, app.initiator_id],
+    )
+  ).rows;
+  const l1 = (await tx.query<{ amount_kobo: string; transaction_ref: string | null; approved_at: Date | null }>("SELECT amount_kobo, transaction_ref, approved_at FROM disbursement_legs WHERE application_id = $1 AND level = 1 AND status = 'APPROVED'", [app.id])).rows[0];
+  const customer = app.customer_name ?? "Customer";
+  const receipt = completedReceipt({
+    ref: app.ref,
+    customer,
+    product: app.product_label,
+    amountKobo: l1 ? Number(l1.amount_kobo) : null,
+    transactionRef: l1?.transaction_ref ?? null,
+    disbursedAt: l1?.approved_at ?? null,
+    completedAt: ctx.now,
+    link: caseLink(app.id),
+  });
+  for (const p of people) {
+    await notify(tx, ctx.now, { recipientId: p.id, kind: "COMPLETED_RECEIPT", title: `Completed: ${app.ref}`, body: `${customer} (${app.ref}): completed. The asset has been delivered.`, applicationId: app.id, link: `/requests/${app.id}`, dedupeKey: `completed:${app.id}` });
+  }
+  if (people.length)
+    await enqueueEmail(tx, ctx.now, { kind: "COMPLETED_RECEIPT", dedupeKey: `completed:${app.id}`, applicationId: app.id, to: people.map((p) => p.email), subject: receipt.subject, text: receipt.text, html: receipt.html });
+  await audit(tx, ctx, { action: "COMPLETED_RECEIPT_SENT", applicationId: app.id, details: { recipients: people.length } });
+}
+
 /** Pre-disbursement Officer: verify and forward to Disbursement Officer 1, or return to the RM with what to correct. */
 export async function pdoDecide(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string> {
   let sub = (await tx.query<{ id: string }>("SELECT id FROM post_disbursement_submissions WHERE application_id = $1 AND outcome IS NULL ORDER BY submitted_at DESC LIMIT 1 FOR UPDATE", [app.id])).rows[0];
@@ -253,6 +289,7 @@ export async function pdoDecide(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, in
   await recordDecision(tx, ctx, app, task, "VERIFY_DOCUMENTS", reason);
   await completeTask(tx, ctx, task, "VERIFY_DOCUMENTS");
   await audit(tx, ctx, { action: "PDO_VERIFIED", applicationId: app.id, stage: task.stage, reason, details: { submissionId: sub.id } });
+  await sendCompletedReceipt(tx, ctx, app);
   const chosen = await chooseAssignee(tx, app, "FINAL_BOOKING_INITIATION", { preferred: app.do1_id });
   app.do1_id = chosen.staffId ?? app.do1_id;
   await moveTo(tx, ctx, app, "FINAL_BOOKING_INITIATION", chosen, "Post-disbursement documents verified by the Pre-disbursement Officer.");

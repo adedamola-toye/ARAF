@@ -238,15 +238,26 @@ export async function approveRetailTemplates() {
   await db.query("UPDATE offer_templates SET production_approved = true, approved_at = now() WHERE product_code IS NOT NULL");
 }
 
+/** Upload every required document on the request's closing checklist that is not on file yet. */
+async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
+  const current = (await db.query("SELECT workflow, product_code, customer_profile FROM applications WHERE id = $1", [id])).rows[0];
+  const items = await checklistItems(db, checklistKey(current));
+  const have = new Set(
+    (await db.query<{ category: string }>("SELECT DISTINCT category FROM documents WHERE application_id = $1 AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL", [id])).rows.map((r) => r.category),
+  );
+  for (const item of items) {
+    if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
+  }
+}
+
 /** Offer → pack → CO3 → DO1 → DO2 booking. */
 /** From offer preparation to Disbursement Officer 1 (pack, Credit Officer 3 review, forward). */
 export async function driveToDisbursementCheck(id: string, now = new Date()) {
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);
   await generateOffer(ctx, id);
-  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
-    await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
-  }
+  await uploadRequiredPack(ctx, id);
   await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);

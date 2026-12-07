@@ -91,6 +91,15 @@ describe("two-level disbursement", () => {
     await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/transaction receipt/);
     await upload(id, "pdo@altbank.ng", "TRANSACTION_RECEIPT");
     await act(id, "VERIFY_DOCUMENTS", { reason: "Signed form and receipt match the facility." });
+    // Everyone who worked on the request gets one "Completed" receipt: customer-safe, with no staff names.
+    const receipt = (await db.query("SELECT to_addresses, subject, body_html, body_text FROM notification_outbox WHERE application_id = $1 AND kind = 'COMPLETED_RECEIPT'", [id])).rows;
+    expect(receipt).toHaveLength(1);
+    expect(receipt[0].to_addresses).toEqual(expect.arrayContaining(["rm.bola@altbank.ng", "do1.kano@altbank.ng", "do2.kaduna@altbank.ng", "pdo@altbank.ng"]));
+    expect(receipt[0].subject).toMatch(/^Completed · /);
+    expect(receipt[0].body_html).toContain("Completed");
+    expect(receipt[0].body_html).toContain("FT26341ABCD");
+    for (const name of ["Musa Disburse-North", "Hauwa Approve-North", "Pre-disbursement Officer"]) expect(`${receipt[0].body_html}${receipt[0].body_text}`).not.toContain(name);
+    expect((await db.query("SELECT count(*)::int AS n FROM notifications WHERE application_id = $1 AND kind = 'COMPLETED_RECEIPT'", [id])).rows[0].n).toBeGreaterThanOrEqual(4);
     const subs = (await db.query("SELECT outcome, submitted_by = (SELECT id FROM staff WHERE email = 'pdo@altbank.ng') AS by_pdo FROM post_disbursement_submissions WHERE application_id = $1", [id])).rows;
     expect(subs).toEqual([{ outcome: "VERIFIED", by_pdo: true }]);
 

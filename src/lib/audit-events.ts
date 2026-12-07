@@ -26,6 +26,7 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   DISBURSEMENT_ZONE_STATES_SET: ["States in a disbursement zone changed", "Configuration"],
   DISBURSEMENT_ZONE_RETIRED: ["Disbursement zone retired", "Configuration"],
   DISBURSEMENT_OFFICER_ZONE_SET: ["Disbursement Officer's zone changed", "Configuration"],
+  COMPLETED_RECEIPT_SENT: ["\"Completed\" receipt sent to everyone on the request", "Application"],
   STAGE_CHANGED: ["Moved to the next stage", "Application"],
   ROUTE_RECALCULATED: ["Credit route recalculated", "Application"],
   DUPLICATE_CUSTOMER_WARNING: ["Possible duplicate customer flagged", "Application"],
