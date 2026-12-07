@@ -109,6 +109,6 @@ export async function setTwoLevelEnabled(ctx: Ctx, p: { enabled: boolean; reason
   await asSuperAdmin(ctx, p.reason);
   return withTx(async (tx) => {
     await tx.query("UPDATE disbursement_settings SET two_level_enabled = $1, updated_by = $2, updated_at = $3 WHERE id = 1", [p.enabled, ctx.actor!.staffId, ctx.now]);
-    await audit(tx, ctx, { actorRole: "SUPER_ADMIN", action: "TWO_LEVEL_DISBURSEMENT_SWITCHED", reason: p.reason.trim(), details: { enabled: p.enabled, note: "Applies to requests reaching Disbursement Officer 1 from now on" } });
+    await audit(tx, ctx, { actorRole: "SUPER_ADMIN", action: "TWO_LEVEL_DISBURSEMENT_SWITCHED", reason: p.reason.trim(), details: { enabled: p.enabled, note: "Applies to requests whose signed pack is submitted from now on" } });
   });
 }

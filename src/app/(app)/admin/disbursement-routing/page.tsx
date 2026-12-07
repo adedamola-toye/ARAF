@@ -82,7 +82,7 @@ export default async function DisbursementRoutingPage() {
           Two-level disbursement is <strong>{o.settings?.two_level_enabled ? "on" : "off"}</strong> for retail requests (WakeelBoost keeps its own process). Disbursement cut-off: {o.settings?.cutoff ?? "—"}.
         </p>
         <p className="small muted">
-          The switch applies to requests reaching Disbursement Officer 1 from now on; requests already in two-level finish it.
+          The switch applies to requests whose signed pack is submitted from now on (and to packs still with Credit Officer 3); requests already past Disbursement Officer 1 finish on the flow they started.
           {o.waiting > 0 ? ` ${o.waiting} disbursement task${o.waiting === 1 ? " is" : "s are"} waiting with nobody assigned.` : ""}
         </p>
         <ReasonButton kind="twoLevel" on={!o.settings?.two_level_enabled} label={o.settings?.two_level_enabled ? "Switch off" : "Switch on"} />
