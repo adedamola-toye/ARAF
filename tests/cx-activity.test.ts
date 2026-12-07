@@ -47,6 +47,7 @@ describe("CX reviewer activity", () => {
     await cxConfig();
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase();
+    await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
 
@@ -68,6 +69,7 @@ describe("CX reviewer activity", () => {
     await cxConfig();
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase();
+    if ((await openTaskOf(id)).stage === "UNIT_HEAD_REVIEW") await act(id, "APPROVE", {});
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
 
     expect((await cxReviewerActivity(db, { action: "RECOMMEND" })).rows).toHaveLength(0);

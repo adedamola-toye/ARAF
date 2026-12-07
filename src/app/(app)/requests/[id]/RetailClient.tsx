@@ -211,12 +211,16 @@ export function FinalAssessmentForm({
   );
 }
 
-export function BookFacilityForm({ hidden, principal, defaultDue, doneHref }: { hidden: Hidden; principal: string; defaultDue: string; doneHref: string }) {
+export function BookFacilityForm({ hidden, principal, defaultDue, doneHref, finalBooking = false }: { hidden: Hidden; principal: string; defaultDue: string; doneHref: string; finalBooking?: boolean }) {
   const [amount, setAmount] = useState(principal);
   return (
     <ActionForm action={taskActionAction} doneHref={doneHref}>
-      <Hiddens h={{ ...hidden, action: "BOOK_FACILITY", principal: amount }} />
-      <p className="small muted" style={{ margin: 0 }}>Booking records the facility in core banking. It does not mark any payment as made: payment is confirmed and reconciled separately by the Disbursement team.</p>
+      <Hiddens h={{ ...hidden, action: finalBooking ? "INITIATE_BOOKING" : "BOOK_FACILITY", principal: amount }} />
+      <p className="small muted" style={{ margin: 0 }}>
+        {finalBooking
+          ? "Initiate the final booking in Core Banking, then record its instructions here. Disbursement Officer 2 approves it with the booking confirmation; this is not a second disbursement."
+          : "Booking records the facility in core banking. It does not mark any payment as made: payment is confirmed and reconciled separately by the Disbursement team."}
+      </p>
       <div className="field">
         <label htmlFor="bk-ref">Core banking facility reference</label>
         <input id="bk-ref" name="bookingRef" required />
@@ -248,8 +252,75 @@ export function BookFacilityForm({ hidden, principal, defaultDue, doneHref }: { 
           </div>
         </div>
       </fieldset>
+      {finalBooking && (
+        <div className="field">
+          <label htmlFor="bk-remarks">Remarks (optional)</label>
+          <textarea id="bk-remarks" name="remarks" rows={2} />
+        </div>
+      )}
       <div>
-        <SubmitButton>Book facility</SubmitButton>
+        <SubmitButton>{finalBooking ? "Initiate final booking" : "Book facility"}</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export interface StepField {
+  name: string;
+  label: string;
+  type?: "text" | "date" | "textarea" | "amount";
+  required?: boolean;
+  defaultValue?: string;
+  hint?: string;
+  minLength?: number;
+}
+
+/**
+ * One two-level disbursement step: fields recorded from the bank's systems, optional checklist that must be
+ * ticked, and a single submit. The server checks everything again.
+ */
+export function DisbursementStepForm({ hidden, action, submitLabel, fields, checklist = [], disabled, disabledReason, doneHref, intro }: { hidden: Hidden; action: string; submitLabel: string; fields: StepField[]; checklist?: string[]; disabled?: boolean; disabledReason?: string; doneHref: string; intro?: string }) {
+  const [ticks, setTicks] = useState<boolean[]>(checklist.map(() => false));
+  const [amounts, setAmounts] = useState<Record<string, string>>(Object.fromEntries(fields.filter((f) => f.type === "amount").map((f) => [f.name, f.defaultValue ?? ""])));
+  const ready = !disabled && ticks.every(Boolean);
+  return (
+    <ActionForm action={taskActionAction} doneHref={doneHref}>
+      <Hiddens h={{ ...hidden, action, ...amounts }} />
+      {intro && <p className="small muted" style={{ margin: 0 }}>{intro}</p>}
+      {fields.length > 0 && (
+        <div className="grid-2">
+          {fields.map((f) => (
+            <div key={f.name} className="field" style={f.type === "textarea" ? { gridColumn: "1 / -1" } : undefined}>
+              <label htmlFor={`ds-${f.name}`}>
+                {f.label}
+                {f.required && <span className="req" aria-hidden="true"> *</span>}
+              </label>
+              {f.type === "textarea" ? (
+                <textarea id={`ds-${f.name}`} name={f.name} rows={3} required={f.required} minLength={f.minLength} defaultValue={f.defaultValue} />
+              ) : f.type === "amount" ? (
+                <AmountInput id={`ds-${f.name}`} value={amounts[f.name] ?? ""} onChange={(v) => setAmounts((a) => ({ ...a, [f.name]: v }))} />
+              ) : (
+                <input id={`ds-${f.name}`} name={f.name} type={f.type === "date" ? "date" : "text"} required={f.required} defaultValue={f.defaultValue} />
+              )}
+              {f.hint && <span className="small muted">{f.hint}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {checklist.length > 0 && (
+        <fieldset className="subfield">
+          <legend>Verification checklist</legend>
+          {checklist.map((c, i) => (
+            <label key={c} className="toggle">
+              <input type="checkbox" checked={ticks[i]} onChange={(e) => setTicks((t) => t.map((x, j) => (j === i ? e.target.checked : x)))} />
+              {c}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {disabled && disabledReason && <p className="blocked" style={{ margin: 0 }}>{disabledReason}</p>}
+      <div>
+        <SubmitButton disabled={!ready}>{submitLabel}</SubmitButton>
       </div>
     </ActionForm>
   );
@@ -506,7 +577,7 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
  * Credit approver: propose a lower amount with a reason. The request goes to the RM to confirm with the customer,
  * then comes back to you. Never higher than the current approved amount.
  */
-export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: Hidden; doneHref: string; currentKobo: number }) {
+export function ProposeAmountForm({ hidden, doneHref, currentKobo, beforeCredit = false }: { hidden: Hidden; doneHref: string; currentKobo: number; beforeCredit?: boolean }) {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState("");
   if (!open)
@@ -523,7 +594,9 @@ export function ProposeAmountForm({ hidden, doneHref, currentKobo }: { hidden: H
           <Hiddens h={{ ...hidden, action: "PROPOSE_AMOUNT" }} />
           <input type="hidden" name="proposedAmount" value={amount} />
           <p className="small muted" style={{ marginTop: 0 }}>
-            Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.
+            {beforeCredit
+              ? <>Amount for review {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. The new amount must be lower, never higher. The RM confirms with the customer before the request comes back to you, and the CX reviewer cannot assess more than it.</>
+              : <>Current approved amount {(currentKobo / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}. ARAF recalculates the repayment and DSR at the new amount; the RM confirms with the customer before the request comes back to you.</>}
           </p>
           <div className="field">
             <label htmlFor="pa-amount">Proposed amount</label>

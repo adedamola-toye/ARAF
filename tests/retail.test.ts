@@ -378,10 +378,11 @@ describe("Vendor Financing", () => {
     const ctx = await ctxFor("rm.bola@altbank.ng");
     await expect(createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/available only to/);
     await expect(createRetailDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", productCode: "VENDOR_FINANCING", profile: "SALARY_EARNER", applicantType: "INDIVIDUAL" })).rejects.toThrow(/not available/);
-    const atLimit = await vfCase({ amountKobo: N(50_000_000), withAfs: true, submit: false, incomeBasisKobo: N(50_000_000), proposedMonthlyKobo: N(4_000_000) });
-    expect((await retailReadiness(db, atLimit, new Date())).fieldErrors.requestedAmountKobo).toBeUndefined();
-    const over = await vfCase({ amountKobo: N(50_000_000) + 1, withAfs: true, submit: false });
-    expect((await retailReadiness(db, over, new Date())).fieldErrors.requestedAmountKobo).toMatch(/₦50,000,000.00/);
+    // Bank process flow (Dec 2026): retail products stay below ₦50m; only WakeelBoost may be requested at ₦50m.
+    const below = await vfCase({ amountKobo: N(50_000_000) - 100, withAfs: true, submit: false, incomeBasisKobo: N(50_000_000), proposedMonthlyKobo: N(4_000_000) });
+    expect((await retailReadiness(db, below, new Date())).fieldErrors.requestedAmountKobo).toBeUndefined();
+    const atLimit = await vfCase({ amountKobo: N(50_000_000), withAfs: true, submit: false });
+    expect((await retailReadiness(db, atLimit, new Date())).fieldErrors.requestedAmountKobo).toMatch(/Only WakeelBoost/);
     const tenor = await vfCase({ tenorMonths: 13, submit: false });
     expect((await retailReadiness(db, tenor, new Date())).fieldErrors.tenorMonths).toMatch(/12 months/);
     const twelve = await vfCase({ tenorMonths: 12, submit: false });

@@ -16,6 +16,8 @@ export const ROLES = [
   "DIVISIONAL_HEAD",
   "DISBURSEMENT_OFFICER_1",
   "DISBURSEMENT_OFFICER_2",
+  // Two-level disbursement (Dec 2026): verifies the post-disbursement documents before final booking.
+  "PRE_DISBURSEMENT_OFFICER",
   "SUPER_ADMIN",
   "REPORTING_ADMIN",
   "LEGAL_REVIEWER",
@@ -87,6 +89,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   DIVISIONAL_HEAD: "Divisional Head",
   DISBURSEMENT_OFFICER_1: "Disbursement Officer 1",
   DISBURSEMENT_OFFICER_2: "Disbursement Officer 2",
+  PRE_DISBURSEMENT_OFFICER: "Pre-disbursement Officer (PDO)",
   SUPER_ADMIN: "Super Admin",
   REPORTING_ADMIN: "Reporting Admin",
   LEGAL_REVIEWER: "Legal (closure recipient)",

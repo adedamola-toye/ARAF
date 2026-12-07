@@ -1355,3 +1355,11 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .shell .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
 .shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }
+.dr-reason { gap: 6px; align-items: flex-start; flex-wrap: wrap; }
+.ins-modal { max-width: 480px; }
+.ins-modal-title { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+.ins-modal-amount { display: grid; gap: 2px; padding: 14px 16px; margin: 0 0 14px; border-radius: 12px; background: var(--surface-2); }
+.ins-modal-amount strong { font-size: 28px; letter-spacing: -0.02em; }
+.back-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line, #e8e8eb); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.back-btn:hover { background: var(--surface-2); }
+.back-btn .icon { width: 18px; height: 18px; }

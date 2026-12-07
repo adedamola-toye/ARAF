@@ -3,6 +3,7 @@
  * The configuration applied by `configureForTesting` is SYNTHETIC: it fills parameters the bank has not
  * supplied so the full lifecycle can be exercised. It must never be used as real policy.
  */
+import { invoiceMethod, recordCrms, recordInvoiceConfirmation } from "../domain/pdo-desk";
 import { approvedRetailAssessment } from "@/server/domain/retail";
 import { randomUUID } from "node:crypto";
 import { db } from "../db";
@@ -218,14 +219,19 @@ export async function recordFinal(id: string, o: { incomeBasisKobo?: number; ann
 
 /** Credit appraisal and approvals through to offer preparation. */
 export async function driveCredit(id: string, now = new Date()) {
+  // CX route (bank process flow, Dec 2026): the Unit Head approves before the CX reviewer.
+  if ((await openTaskOf(id))?.stage === "UNIT_HEAD_REVIEW") await act(id, "APPROVE", {}, now);
   await recordFinal(id, {}, now);
   await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." }, now);
-  const t = await openTaskOf(id);
-  const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
-  await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);
-  void t;
-  await act(id, "APPROVE", {}, now);
-  await act(id, "APPROVE", {}, now);
+  for (let i = 0; i < 4; i++) {
+    const t = await openTaskOf(id);
+    if (!t) return;
+    if (t.stage === "SECOND_CREDIT_REVIEW") {
+      const app = (await db.query("SELECT route FROM applications WHERE id = $1", [id])).rows[0];
+      await act(id, app.route === 1 ? "APPROVE" : "PROCEED", {}, now);
+    } else if (t.stage === "UNIT_HEAD_REVIEW" || t.stage === "DIVISIONAL_HEAD_REVIEW") await act(id, "APPROVE", {}, now);
+    else return;
+  }
 }
 
 export async function approveRetailTemplates() {
@@ -233,6 +239,40 @@ export async function approveRetailTemplates() {
 }
 
 /** Offer → pack → CO3 → DO1 → DO2 booking. */
+/** From offer preparation to Disbursement Officer 1 (pack, Credit Officer 3 review, forward). */
+export async function driveToDisbursementCheck(id: string, now = new Date()) {
+  const t = await openTaskOf(id);
+  const ctx = await ctxFor(t.email!, now);
+  await generateOffer(ctx, id);
+  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
+    await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
+  }
+  await confirmClosing(ctx, id);
+  await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
+  const co3 = await openTaskOf(id);
+  if (co3.stage === "CO3_PACK_REVIEW") {
+    await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+    await act(id, "FORWARD", {}, now);
+  }
+  // Two-level requests go to the Pre-disbursement Officer instead of Credit Officer 3: insurance evidence, invoice
+  // confirmation and CRMS, then DO1.
+  const pre = await openTaskOf(id);
+  if (pre?.stage === "PRE_DISBURSEMENT_REVIEW" && pre.email) await drivePreDisbursement(id, now);
+}
+
+/** Pre-disbursement Officer: confirm the invoice as the band requires, log CRMS, send to Disbursement Officer 1. */
+export async function drivePreDisbursement(id: string, now = new Date()) {
+  const t = await openTaskOf(id);
+  const ctx = await ctxFor(t.email!, now);
+  const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
+  const how = await invoiceMethod(db, app);
+  await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  if (how.method !== "NOT_REQUIRED") await recordInvoiceConfirmation(ctx, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed (synthetic).", emailed: true });
+  await uploadDocument(ctx, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged (synthetic)") });
+  await recordCrms(ctx, id);
+  await act(id, "CLEAR_PACK", {}, now);
+}
+
 export async function driveToBooking(id: string, now = new Date(), bookingRef = `FAC${Date.now()}${Math.floor(Math.random() * 1e4)}`) {
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);

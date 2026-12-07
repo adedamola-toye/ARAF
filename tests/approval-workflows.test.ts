@@ -4,7 +4,7 @@ import { resetDb } from "./helpers";
 import { ctxFor } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, driveBusinessReview, syntheticConfig } from "@/server/demo/retail-scenario";
 import { activeWorkflow, publishWorkflow, workflowHistory } from "@/server/domain/approval-workflows";
-import { DEFAULT_CREDIT_BANDS, defaultDefinition, normalizeDefinition, planRoute, validateDefinition, type RouteStage, type WorkflowDefinition } from "@/lib/approval-workflow";
+import { DEFAULT_CREDIT_BANDS, defaultDefinition, initialDefinition, normalizeDefinition, planRoute, validateDefinition, type RouteStage, type WorkflowDefinition } from "@/lib/approval-workflow";
 import { act, openTaskOf } from "@/server/demo/scenario";
 import { approvedRetailAssessment } from "@/server/domain/retail";
 import { nextSaleStatus, saleRoute } from "@/server/altphones/route";
@@ -21,7 +21,7 @@ const app = async (id: string) => (await db.query("SELECT * FROM applications WH
 
 /** Version 2 for Vendor Financing: no Head of Retail Sales on the standard route; route 2 split at ₦10m. */
 function v2(): WorkflowDefinition {
-  const d = defaultDefinition("RETAIL");
+  const d = initialDefinition("RETAIL");
   d.routes.standard = d.routes.standard!.filter((s) => s.stage !== "HRS_REVIEW");
   d.creditBands = [
     DEFAULT_CREDIT_BANDS[0],
@@ -54,13 +54,13 @@ describe("Test D/E: direct publication by a Super Admin, with audit", () => {
     const w = await activeWorkflow(db, "VENDOR_FINANCING");
     expect(w).toMatchObject({ version: 2, reason: REASON, published_role: "SUPER_ADMIN" });
     expect(w.published_by).toBe((await db.query("SELECT id FROM staff WHERE email = $1", [ADMIN])).rows[0].id);
-    expect(w.previous_definition).toEqual(defaultDefinition("RETAIL"));
+    expect(w.previous_definition).toEqual(initialDefinition("RETAIL"));
     expect(w.changes.map((c) => c.kind).sort()).toEqual(["REMOVED", "THRESHOLD", "THRESHOLD"]);
     const ev = (await db.query("SELECT * FROM audit_events WHERE action = 'APPROVAL_WORKFLOW_PUBLISHED'")).rows;
     expect(ev).toHaveLength(1);
     expect(ev[0]).toMatchObject({ actor_role: "SUPER_ADMIN", reason: REASON, outcome: "SUCCESS" });
     expect(ev[0].details).toMatchObject({ product: "VENDOR_FINANCING", version: 2, previousVersion: 1, outcome: "PUBLISHED" });
-    expect(ev[0].details.previousDefinition).toEqual(defaultDefinition("RETAIL"));
+    expect(ev[0].details.previousDefinition).toEqual(initialDefinition("RETAIL"));
     expect(ev[0].details.newDefinition).toEqual(v2());
     // Versions are append-only.
     await expect(db.query("UPDATE approval_workflows SET reason = 'x' WHERE version = 2")).rejects.toThrow(/cannot be changed/);
@@ -69,7 +69,7 @@ describe("Test D/E: direct publication by a Super Admin, with audit", () => {
     const v1 = (await workflowHistory(db, "VENDOR_FINANCING")).find((h) => h.version === 1)!;
     const back = await publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: null, restoreFromId: v1.id, reason: "Restoring the original routing after the pilot ended.", expectedVersion: 2 });
     expect(back.version).toBe(3);
-    expect((await activeWorkflow(db, "VENDOR_FINANCING")).definition).toEqual(defaultDefinition("RETAIL"));
+    expect((await activeWorkflow(db, "VENDOR_FINANCING")).definition).toEqual(initialDefinition("RETAIL"));
   });
 });
 
@@ -117,7 +117,7 @@ describe("Test G: governance", () => {
   ];
   for (const [name, mutate, msg] of bad) {
     it(`refuses ${name}`, async () => {
-      const d = defaultDefinition("RETAIL");
+      const d = initialDefinition("RETAIL");
       mutate(d);
       await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: d, reason: REASON, expectedVersion: 1 })).rejects.toThrow(msg);
       expect((await activeWorkflow(db, "VENDOR_FINANCING")).version).toBe(1);
@@ -127,9 +127,9 @@ describe("Test G: governance", () => {
   it("needs a Super Admin, a meaningful reason, the latest version and an actual change; Altphones approvals cannot be changed", async () => {
     await expect(publishWorkflow(await ctxFor("rm.bola@altbank.ng"), { productCode: "VENDOR_FINANCING", definition: v2(), reason: REASON, expectedVersion: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: v2(), reason: "because", expectedVersion: 1 })).rejects.toThrow(/at least 20 characters/);
-    await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: defaultDefinition("RETAIL"), reason: REASON, expectedVersion: 1 })).rejects.toThrow(/no changes/);
+    await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: initialDefinition("RETAIL"), reason: REASON, expectedVersion: 1 })).rejects.toThrow(/no changes/);
     await publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: v2(), reason: REASON, expectedVersion: 1 });
-    await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: defaultDefinition("RETAIL"), reason: REASON, expectedVersion: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "VENDOR_FINANCING", definition: initialDefinition("RETAIL"), reason: REASON, expectedVersion: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
     const alt = { ...defaultDefinition("ALTPHONES"), creditBands: DEFAULT_CREDIT_BANDS };
     await expect(publishWorkflow(await ctxFor(ADMIN), { productCode: "ALTPHONES", definition: alt, reason: REASON, expectedVersion: 1 })).rejects.toThrow(/no changes|cannot be published/);
     const refused = await db.query("SELECT outcome FROM audit_events WHERE action = 'APPROVAL_WORKFLOW_PUBLISH_REFUSED'");
@@ -151,7 +151,7 @@ describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admi
   });
 
   it("Team Lead review, credit review and the Unit Head can all be removed, and stages can run in any order", async () => {
-    const d = defaultDefinition("RETAIL");
+    const d = initialDefinition("RETAIL");
     d.routes.standard = only("DIVISIONAL_HEAD_REVIEW", "HRS_REVIEW");
     await publish(d);
     const id = await vfCase();
@@ -168,7 +168,7 @@ describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admi
   });
 
   it("an empty route goes straight to offer preparation", async () => {
-    const d = defaultDefinition("RETAIL");
+    const d = initialDefinition("RETAIL");
     d.routes.standard = [];
     const r = await publish(d);
     expect(r.warnings.join(" ")).toMatch(/no approval stages/);
@@ -178,7 +178,7 @@ describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admi
 
   it("nobody approves their own request: a Team Lead's request skips Team Lead review", async () => {
     await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.approvalPolicy = "RETAIL_CX_V1")));
-    const d = defaultDefinition("RETAIL");
+    const d = initialDefinition("RETAIL");
     d.routes.cx = only("TEAM_LEAD_REVIEW", "FIRST_CREDIT_REVIEW", "DIVISIONAL_HEAD_REVIEW");
     await publish(d);
     const id = await createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(15_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
@@ -188,7 +188,7 @@ describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admi
   });
 
   it("a role above its credit authority is allowed: published with the warning recorded", async () => {
-    const d = defaultDefinition("RETAIL");
+    const d = initialDefinition("RETAIL");
     d.creditBands![1].firstReviewRoles = ["CREDIT_OFFICER_1"];
     const r = await publish(d);
     expect(r.warnings.join(" ")).toMatch(/authority only up to/);

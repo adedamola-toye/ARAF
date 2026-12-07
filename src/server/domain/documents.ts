@@ -50,7 +50,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "LIEN_ON_FINANCED_GOODS", label: "Lien documentation on financed goods", multiple: true },
   { code: "INVOICE_CONFIRMATION_RESPONSE", label: "Invoice confirmation response (issuer's reply)", multiple: true },
   { code: "INSURANCE_SIGNED", label: "Noor Takaful certificate (The Alternative Bank as first-loss payee)", multiple: false },
-  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance (Credit Officer 3)", multiple: false },
+  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance (Credit Officer 3 or Pre-disbursement Officer)", multiple: false },
   { code: "SUPPORTING", label: "Other supporting document", multiple: true },
   // Retail Asset Factory
   { code: "EMPLOYMENT_CONFIRMATION", label: "Employment and salary confirmation", multiple: false },
@@ -76,6 +76,11 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "PAYMENT_EVIDENCE", label: "Payment / disbursement evidence", multiple: true },
   { code: "FULFILMENT_EVIDENCE", label: "Evidence of delivery / acquisition", multiple: true },
   { code: "REPAYMENT_EVIDENCE", label: "Repayment evidence", multiple: true },
+  // Two-level disbursement (Dec 2026)
+  { code: "INITIAL_DISBURSEMENT_EVIDENCE", label: "Initial disbursement confirmation (Core Banking)", multiple: true },
+  { code: "ASSET_DELIVERY_FORM", label: "Asset delivery form", multiple: false },
+  { code: "TRANSACTION_RECEIPT", label: "Transaction receipt", multiple: false },
+  { code: "FINAL_BOOKING_EVIDENCE", label: "Final booking confirmation (Core Banking)", multiple: true },
 ];
 
 /** Photo categories (angles) captured with every business photograph. Visual content is confirmed by a reviewer, not automatically. */
@@ -152,6 +157,13 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   DISBURSEMENT_BOOKING: ["SUPPORTING"],
   PAYMENT_RECONCILIATION: ["PAYMENT_EVIDENCE", "SUPPORTING"],
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
+  INITIAL_DISBURSEMENT_APPROVAL: ["INITIAL_DISBURSEMENT_EVIDENCE", "SUPPORTING"],
+  POST_DISBURSEMENT_DOCS: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
+  // The RM provides the asset delivery form and transaction receipt; the Pre-disbursement Officer uploads them.
+  PDO_REVIEW: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
+  PRE_DISBURSEMENT_REVIEW: ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"],
+  FINAL_BOOKING_INITIATION: ["SUPPORTING"],
+  FINAL_BOOKING_APPROVAL: ["FINAL_BOOKING_EVIDENCE", "SUPPORTING"],
 };
 function PACK_LIST() {
   return [...PACK_CORE, ...CLOSING_EXTRAS, ...VENDOR_FINANCING_EXTRAS];

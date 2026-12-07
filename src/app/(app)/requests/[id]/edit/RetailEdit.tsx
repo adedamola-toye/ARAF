@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { UploadPanel } from "@/components/UploadPanel";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
+import { insuranceSettings } from "@/server/domain/insurance";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
@@ -116,10 +117,12 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const credit = await retailCreditStatus(db, app.id, now);
   const lowScores = await currentLowScores(db, app.id, now);
   const openExc = await openCreditException(db, app.id);
+  const ins = await insuranceSettings(db);
   return (
     <>
       {header}
       <RetailDraftForm
+        insuranceBp={ins?.enabled ? ins.total_bp : null}
         applicationId={app.id}
         taskId={myTask?.id ?? ""}
         ref_={app.ref}

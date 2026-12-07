@@ -56,6 +56,7 @@ export async function dispatchForApplication(appId: string, now = new Date()): P
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const app = (await tx.query<Record<string, any>>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
     if (!app || !CLOSING_STAGES.includes(app.stage)) return "NONE";
+    if (await pdoConfirmsInvoice(tx, appId)) return "NONE"; // the Pre-disbursement Officer calls the vendor instead
     const inv = (
       await tx.query<{ id: string; version_no: number; category: string; filename: string }>(
         `SELECT id, version_no, category, filename FROM documents WHERE application_id = $1 AND category = ANY($2) AND superseded_at IS NULL AND scan_status = 'CLEAN'
@@ -266,7 +267,25 @@ export async function reassignConfirmation(ctx: Ctx, id: string, officerId: stri
 }
 
 /** Disbursement readiness: the latest invoice (when the request has one) must be confirmed. */
+/**
+ * Two-level retail requests: the Pre-disbursement Officer's call to the vendor replaces the Invoice Confirmation
+ * Officer. That covers requests already on the two-level flow and, while it is switched on, retail requests that have
+ * not yet reached it (their pack goes to the PDO).
+ */
+export async function pdoConfirmsInvoice(q: Db, appId: string): Promise<boolean> {
+  const a = (await q.query<{ workflow: string; disbursement_flow: string | null; disbursed: boolean }>(
+    "SELECT workflow, disbursement_flow, EXISTS (SELECT 1 FROM disbursements d WHERE d.application_id = applications.id) AS disbursed FROM applications WHERE id = $1",
+    [appId],
+  )).rows[0];
+  if (!a || a.workflow !== "RETAIL") return false;
+  if (a.disbursement_flow === "TWO_LEVEL") return true;
+  if (a.disbursed) return false;
+  const on = (await q.query<{ on: boolean }>("SELECT two_level_enabled AS on FROM disbursement_settings WHERE id = 1")).rows[0];
+  return on?.on ?? true;
+}
+
 export async function invoiceConfirmationBlocker(q: Db, appId: string): Promise<string | null> {
+  if (await pdoConfirmsInvoice(q, appId)) return null;
   const inv = (await q.query<{ id: string }>("SELECT id FROM documents WHERE application_id = $1 AND category = ANY($2) AND superseded_at IS NULL AND scan_status <> 'REJECTED' ORDER BY uploaded_at DESC LIMIT 1", [appId, INVOICE_CATEGORIES])).rows[0];
   if (!inv) return null;
   const c = (await q.query<{ status: string }>("SELECT status FROM invoice_confirmations WHERE invoice_document_id = $1", [inv.id])).rows[0];

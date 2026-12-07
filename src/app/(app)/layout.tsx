@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { BackButton } from "@/components/BackButton";
 import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen, Briefcase } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
@@ -131,10 +133,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {roles.length > 1 && <span className="small muted switch-hint">Switch in your profile menu</span>}
           </div>
         )}
-        <NavGroup title="Workspace" base={["/overview", "/queue", "/notifications"]}>
+        <NavGroup title="Workspace" base={["/overview", "/desk", "/queue", "/notifications"]}>
           {!(roles.length === 1 && roles[0] === "STAFF_APPLICANT") && (
             <NavLink href="/overview" icon={<LayoutGrid {...ic} />}>
               Overview
+            </NavLink>
+          )}
+          {(isCad || roles.includes("PRE_DISBURSEMENT_OFFICER")) && (
+            <NavLink href="/desk" icon={<Wallet {...ic} />}>
+              My desk
             </NavLink>
           )}
           <NavLink href="/queue" count={queueCount} icon={<Inbox {...ic} />}>
@@ -218,6 +225,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {showPerformance && (
               <NavLink href="/performance" icon={<Target {...ic} />}>
                 {roles.includes("RM") || roles.includes("TEAM_LEAD") ? "My performance" : "Performance targets"}
+              </NavLink>
+            )}
+            {(showReports || showPerformance || showOutstanding) && (
+              <NavLink href="/portfolio" icon={<Wallet {...ic} />}>
+                Portfolio
               </NavLink>
             )}
             {showReports && (
@@ -518,6 +530,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/insurance" icon={<ShieldAlert {...ic} />}>
               Insurance settings
             </NavLink>
+            <NavLink href="/admin/disbursement-routing" icon={<Route {...ic} />}>
+              Disbursement routing
+            </NavLink>
             <NavLink href="/admin/schedules" icon={<CalendarClock {...ic} />}>
               Scheduled emails
             </NavLink>
@@ -538,6 +553,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="topbar-left">
           <MobileNavToggle />
           <NavCollapseButton />
+          <Suspense fallback={null}>
+            <BackButton />
+          </Suspense>
           <span className="mobile-only">
             <Wordmark href="/overview" />
           </span>

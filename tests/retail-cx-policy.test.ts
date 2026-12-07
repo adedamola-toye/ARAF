@@ -40,25 +40,25 @@ beforeEach(async () => {
 });
 
 describe("RETAIL_CX_V1 approval chain", () => {
-  it("RM-originated: Team Lead certification → CX credit review → Unit Head → Divisional Head → offer", async () => {
+  it("RM-originated: Team Lead certification → Unit Head → CX credit review → Divisional Head → offer", async () => {
     await cxConfig();
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     expect((await app(id)).approval_policy).toBe("RETAIL_CX_V1");
     expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
     const cx = await openTaskOf(id);
     expect(cx).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
     expect(stageLabel(cx.stage, "RETAIL_CX_V1")).toBe("CX credit review");
     await recordFinal(id);
     await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
-    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
-    await act(id, "APPROVE", {});
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "APPROVE", {});
     expect((await openTaskOf(id)).stage).toBe("OFFER_PREPARATION");
     const seen = (await stages(id)).map((s) => s.stage);
-    expect(seen).toEqual(["TEAM_LEAD_REVIEW", "FIRST_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "OFFER_PREPARATION"]);
+    expect(seen).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW", "FIRST_CREDIT_REVIEW", "DIVISIONAL_HEAD_REVIEW", "OFFER_PREPARATION"]);
     expect(seen).not.toContain("HRS_REVIEW");
     expect(seen).not.toContain("SECOND_CREDIT_REVIEW");
     expect((await app(id)).route).toBeNull(); // not routed by amount
@@ -69,6 +69,8 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
     expect((await app(id)).initiator_role).toBe("TEAM_LEAD");
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
     expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
     expect((await stages(id)).map((s) => s.stage)).not.toContain("TEAM_LEAD_REVIEW");
     expect(await rules(id)).toEqual([{ rule: "TL_ORIGINATOR_CERTIFICATION", stage: "TEAM_LEAD_REVIEW" }]);
@@ -93,6 +95,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await cxConfig();
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    await act(id, "APPROVE", {}); // Unit Head
     const t = await openTaskOf(id);
     expect(t).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: null });
     const admin = await ctxFor("superadmin@altbank.ng");
@@ -104,12 +107,12 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await cxConfig();
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
     expect((await openTaskOf(id)).stage).toBe("INITIATOR_CORRECTION");
     const id2 = await vfCase("RM");
     await act(id2, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
-    await recordFinal(id2);
-    await act(id2, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
+    expect((await openTaskOf(id2)).stage).toBe("UNIT_HEAD_REVIEW");
     await act(id2, "REJECT", { reason: "Concentration risk in this sector." });
     expect((await app(id2)).status).toBe("REJECTED");
   });
@@ -118,6 +121,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await cxConfig();
     const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
     expect((await openTaskOf(id)).stage).toBe("INITIATOR_CORRECTION");
@@ -151,11 +155,15 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await cxConfig();
     const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head
     await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
     const motors = await vendorAccount("Synthetic Motors Ltd");
     await saveRetailDraft(await ctxFor("tl.lagos@altbank.ng"), id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
     const res = await act(id, "RESUBMIT");
     expect(res.message).toMatch(/Material change detected/);
+    // A material change restarts the route: the Unit Head approves again, then the same CX reviewer.
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
     const back = await openTaskOf(id);
     expect(back.stage).toBe("FIRST_CREDIT_REVIEW");
     expect(back.email).toBe("cx.one@altbank.ng");
@@ -169,5 +177,57 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await act(id, "RECOMMEND", { reason: "Analysis verified; recommended.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     expect((await openTaskOf(id)).stage).toBe("HRS_REVIEW");
     await expect(vfCase("TL")).rejects.toMatchObject({ code: "GATE" });
+  });
+
+  it("the CX reviewer can return the request to the Unit Head; once cleared it comes straight back to the same CX reviewer", async () => {
+    await cxConfig();
+    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("RM");
+    await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    const uh = (await openTaskOf(id)).email;
+    await act(id, "APPROVE", {});
+    expect((await openTaskOf(id)).email).toBe("cx.one@altbank.ng");
+    await expect(act(id, "RETURN_TO_UH", {})).rejects.toBeTruthy(); // a reason is required
+    await act(id, "RETURN_TO_UH", { reason: "The business address does not match the visit report." });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "UNIT_HEAD_REVIEW", email: uh });
+    const inv = (await db.query("SELECT invalidated_reason FROM decisions WHERE application_id = $1 AND stage = 'UNIT_HEAD_REVIEW' AND action = 'APPROVE'", [id])).rows;
+    expect(inv[0].invalidated_reason).toMatch(/Returned to the Unit Head/);
+    await act(id, "APPROVE", {});
+    expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
+  });
+
+  it("before the CX review, a Unit Head return goes to the RM", async () => {
+    await cxConfig();
+    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("RM");
+    await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    await act(id, "RETURN", { reason: "Attach the signed call memo." });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "INITIATOR_CORRECTION", email: "rm.bola@altbank.ng" });
+    await act(id, "RESUBMIT");
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+  });
+
+  it("the Unit Head can suggest a lower amount before the CX review, never a higher one, and it caps the CX assessment", async () => {
+    await cxConfig();
+    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("RM");
+    await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    await expect(act(id, "PROPOSE_AMOUNT", { reason: "Pending facility elsewhere (CRMS).", proposedAmountKobo: N(2_500_000) })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(act(id, "PROPOSE_AMOUNT", { reason: "Pending facility elsewhere (CRMS).", proposedAmountKobo: N(2_000_000) })).rejects.toMatchObject({ code: "VALIDATION" });
+    await act(id, "PROPOSE_AMOUNT", { reason: "Pending facility elsewhere (CRMS).", proposedAmountKobo: N(1_500_000) });
+    expect((await openTaskOf(id)).stage).toBe("AMOUNT_CONFIRMATION");
+    await act(id, "ACCEPT_AMOUNT", {});
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
+    expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
+    await expect(recordFinal(id, { principalKobo: N(2_000_000) })).rejects.toMatchObject({ fields: { principalKobo: expect.stringMatching(/cannot be higher/) } });
+    await recordFinal(id, { principalKobo: N(1_500_000) });
+  });
+
+  it("only WakeelBoost may be requested at ₦50m; other products must be below it", async () => {
+    await cxConfig();
+    await expect(createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(50_000_000), tenorMonths: 12, incomeBasisKobo: N(500_000_000), proposedMonthlyKobo: N(1_000_000) })).rejects.toMatchObject({
+      fields: { requestedAmountKobo: expect.stringMatching(/Only WakeelBoost/) },
+    });
   });
 });
