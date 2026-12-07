@@ -796,6 +796,25 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 
 // ------------------------------------------------------------------ material change / resubmission
 
+/** Returns from the final credit stages re-enter the review chain (Team Lead then credit), never straight back to that stage. */
+const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
+
+/**
+ * A final credit-stage return is a re-review, not a fresh submission: clear the earlier business and credit
+ * decisions (and the business-approval marker) so the Team Lead and credit reviewer decide again on the reworked
+ * case, while keeping the assessment and route as they are.
+ */
+async function invalidateRetailRework(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
+  const r = await tx.query(
+    `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
+      WHERE application_id=$1 AND invalidated_at IS NULL AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')`,
+    [app.id, ctx.now, why],
+  );
+  app.business_approved_at = null;
+  await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
+  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount } });
+}
+
 async function invalidateRetailApprovals(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
   const r = await tx.query(
     `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
@@ -836,6 +855,24 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     app.second_reviewer_id = null;
     await routeFromSubmission(tx, ctx, app, "Reassessment after material change");
     return `Material change detected${changes.length ? ` (${changes.join(", ")})` : ""}: business and credit approvals and any offer were invalidated; the request restarts at ${stageLabel(app.stage, app.approval_policy).toLowerCase()}.`;
+  }
+  // A final credit reviewer returned it to the initiator: after the rework the case re-enters the review
+  // chain at the Team Lead (then credit), not straight back to the stage that returned it.
+  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
+    await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
+    app.active_correction_id = corr.parent_id;
+    await invalidateRetailRework(tx, ctx, app, "Returned after final credit approval: re-review from the Team Lead");
+    const route = await retailRoute(tx, app, ctx.now);
+    if (route.stages.includes("TEAM_LEAD_REVIEW")) {
+      const chosen = await chooseAssignee(tx, app, "TEAM_LEAD_REVIEW", { preferred: app.team_lead_id });
+      app.team_lead_id = chosen.staffId;
+      await moveTo(tx, ctx, app, "TEAM_LEAD_REVIEW", chosen, "Re-review after correction at final credit approval");
+      return `Resubmitted to ${stageLabel("TEAM_LEAD_REVIEW", app.approval_policy).toLowerCase()}.`;
+    }
+    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id });
+    app.first_reviewer_id = chosen.staffId;
+    await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Re-review after correction at final credit approval");
+    return "Resubmitted to credit review.";
   }
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;

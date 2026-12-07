@@ -76,6 +76,9 @@ export interface ActionResult {
 
 const uuidRe = /^[0-9a-f-]{36}$/i;
 
+/** A return from a final credit stage goes to the initiator and resumes through the review chain, not back to that stage. */
+const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
+
 export async function lockApp(tx: Tx, appId: string): Promise<AppRow> {
   if (!uuidRe.test(appId)) throw notFound("Request not found.");
   const r = await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId]);
@@ -736,7 +739,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
     case "SECOND_CREDIT_REVIEW":
     case "UNIT_HEAD_REVIEW":
     case "DIVISIONAL_HEAD_REVIEW": {
-      if (a === "RETURN") return creditCorrection(tx, ctx, app, task, reason!);
+      if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
       const assessment = await latestAssessment(tx, app.id);
       await recordDecision(tx, ctx, app, task, a, reason, assessment?.id ?? null);
       await completeTask(tx, ctx, task, a);
@@ -1173,6 +1176,14 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
     app.first_reviewer_id = chosen.staffId;
     await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Fresh credit review: material change");
     return `Material change detected: fresh credit review required (Route ${route.route}).`;
+  }
+  // A final credit reviewer returned it to the initiator: after the rework the case re-enters the credit
+  // chain instead of jumping straight back to the stage that returned it.
+  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
+    await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
+    app.active_correction_id = corr.parent_id;
+    await invalidateCreditApprovals(tx, ctx, app, "Returned after final credit approval: fresh credit review required");
+    return `Resubmitted for fresh credit review. ${await routeToCredit(tx, ctx, app)}`;
   }
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;

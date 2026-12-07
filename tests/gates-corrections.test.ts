@@ -142,7 +142,7 @@ describe("rejection and correction routing", () => {
     expect(v.rows.map((r) => r.version_no)).toEqual([1, 2]);
   });
 
-  it("later credit correction returns to the first reviewer, who can ask the initiator for documents; returns to the originating stage", async () => {
+  it("a Unit Head return goes to the initiator; the resubmission starts a fresh credit review", async () => {
     const id = await atFirstReview();
     const firstReviewer = (await openTaskOf(id)).email;
     await approveFirstReview(id);
@@ -150,32 +150,24 @@ describe("rejection and correction routing", () => {
     expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Rent receipt illegible" });
     let t = await openTaskOf(id);
-    expect(t.stage).toBe("CREDIT_CORRECTION");
-    expect(t.email).toBe(firstReviewer);
-    await act(id, "REQUEST_INITIATOR", { reason: "Please re-upload rent receipt" });
-    t = await openTaskOf(id);
     expect(t.stage).toBe("INITIATOR_CORRECTION");
+    expect(t.email).toBe("rm.ade@altbank.ng");
     const rm = await ctxFor("rm.ade@altbank.ng");
     await uploadDocument(rm, { applicationId: id, category: "RENT_RECEIPT", filename: "rent-v2.pdf", data: makePdf("rent v2") });
     await act(id, "RESUBMIT");
     t = await openTaskOf(id);
-    expect(t.stage).toBe("CREDIT_CORRECTION");
+    expect(t.stage).toBe("FIRST_CREDIT_REVIEW");
     expect(t.email).toBe(firstReviewer);
-    await act(id, "RESUBMIT");
-    t = await openTaskOf(id);
-    expect(t.stage).toBe("UNIT_HEAD_REVIEW");
-    expect(t.email).toBe("unit.head@altbank.ng");
-    // Approvals still valid (non-material)
+    // The earlier credit approvals are invalidated so the rework is reviewed again.
     const inv = await db.query("SELECT count(*)::int AS n FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL", [id]);
-    expect(inv.rows[0].n).toBe(0);
+    expect(inv.rows[0].n).toBeGreaterThan(0);
   });
 
   it("material change requires fresh credit review, recalculates the route and invalidates prior approvals", async () => {
     const id = await atFirstReview(NAIRA(4_000_000));
     await approveFirstReview(id);
     await act(id, "APPROVE");
-    await act(id, "RETURN", { reason: "Amount must be revised" }); // Unit Head
-    await act(id, "REQUEST_INITIATOR", { reason: "Revise amount and items" });
+    await act(id, "RETURN", { reason: "Amount must be revised" }); // Unit Head -> initiator
     const rm = await ctxFor("rm.ade@altbank.ng");
     await saveDraft(rm, id, { data: { requestedAmountKobo: NAIRA(15_000_000), items: [{ description: "Fridges", quantity: 10, unitCostKobo: NAIRA(1_500_000) }] } });
     await act(id, "RESUBMIT");
@@ -196,12 +188,12 @@ describe("rejection and correction routing", () => {
     await expect(act(id, "APPROVE", { invoiceLogged: true, invoiceDialogConfirmed: true })).rejects.toThrow(/APR calculation/);
   });
 
-  it("reassessment during credit correction sends the case back through first review", async () => {
+  it("a final credit return sends the reworked case to first credit review again", async () => {
     const id = await atFirstReview();
     await approveFirstReview(id);
     await act(id, "APPROVE");
     await act(id, "RETURN", { reason: "Recheck DSR" });
-    await prepareFirstReview(id); // new reports + new assessment
+    expect((await openTaskOf(id)).stage).toBe("INITIATOR_CORRECTION");
     await act(id, "RESUBMIT");
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
   });

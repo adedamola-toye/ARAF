@@ -128,6 +128,25 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect((await app(id)).first_reviewer_id).toBe(cx);
   });
 
+  it("a Divisional Head return goes to the initiator; the rework resumes at the Team Lead and then credit", async () => {
+    await cxConfig();
+    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const id = await vfCase("RM");
+    await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    await recordFinal(id);
+    await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
+    await act(id, "APPROVE"); // Unit Head
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
+    await act(id, "RETURN", { reason: "Correct the customer's address." });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "INITIATOR_CORRECTION", email: "rm.bola@altbank.ng" });
+    await act(id, "RESUBMIT");
+    const back = await openTaskOf(id);
+    expect(back).toMatchObject({ stage: "TEAM_LEAD_REVIEW", email: "tl.lagos@altbank.ng" });
+    // The earlier business and credit approvals are invalidated for the re-review.
+    const inv = await db.query("SELECT count(*)::int AS n FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL", [id]);
+    expect(inv.rows[0].n).toBeGreaterThan(0);
+  });
+
   it("a material correction keeps the CX reviewer for the fresh credit review", async () => {
     await cxConfig();
     const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
