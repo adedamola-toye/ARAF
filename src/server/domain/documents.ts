@@ -66,6 +66,11 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "PAYMENT_EVIDENCE", label: "Payment / disbursement evidence", multiple: true },
   { code: "FULFILMENT_EVIDENCE", label: "Evidence of delivery / acquisition", multiple: true },
   { code: "REPAYMENT_EVIDENCE", label: "Repayment evidence", multiple: true },
+  // Two-level disbursement (Dec 2026)
+  { code: "INITIAL_DISBURSEMENT_EVIDENCE", label: "Initial disbursement confirmation (Core Banking)", multiple: true },
+  { code: "ASSET_DELIVERY_FORM", label: "Asset confirmation / delivery form", multiple: false },
+  { code: "TRANSACTION_RECEIPT", label: "Transaction receipt", multiple: false },
+  { code: "FINAL_BOOKING_EVIDENCE", label: "Final booking confirmation (Core Banking)", multiple: true },
 ];
 
 /** Photo categories (angles) captured with every business photograph. Visual content is confirmed by a reviewer, not automatically. */
@@ -122,6 +127,11 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   DISBURSEMENT_BOOKING: ["SUPPORTING"],
   PAYMENT_RECONCILIATION: ["PAYMENT_EVIDENCE", "SUPPORTING"],
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
+  INITIAL_DISBURSEMENT_APPROVAL: ["INITIAL_DISBURSEMENT_EVIDENCE", "SUPPORTING"],
+  POST_DISBURSEMENT_DOCS: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
+  PDO_REVIEW: ["SUPPORTING"],
+  FINAL_BOOKING_INITIATION: ["SUPPORTING"],
+  FINAL_BOOKING_APPROVAL: ["FINAL_BOOKING_EVIDENCE", "SUPPORTING"],
 };
 function PACK_LIST() {
   return ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"];

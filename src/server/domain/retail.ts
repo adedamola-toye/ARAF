@@ -30,6 +30,7 @@ import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
 import { acceptedRevisionAfter, amountCeiling, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
+import { checkInitiation, decideFinalBooking, decideLevelOne, initiateFinalBooking, pdoDecide, startLevelOne, submitPostDisbursement } from "./two-level";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -1084,8 +1085,11 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
         const blockers = await disbursementBlockers(tx, app);
         if (blockers.length) throw gate(`Not ready for disbursement. ${blockers.join(" ")}`);
       }
+      // Two-level flow: Okay is "Initiate initial disbursement"; the Core Banking details are checked before any change.
+      const init = app.disbursement_flow === "TWO_LEVEL" ? await checkInitiation(tx, app, input) : null;
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
+      if (init) return startLevelOne(tx, ctx, app, init);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_BOOKING", { preferred: app.do2_id });
       app.do2_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_BOOKING", chosen);
@@ -1096,6 +1100,17 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       return bookFacility(tx, ctx, app, task, input);
     case "PAYMENT_RECONCILIATION":
       return reconcilePayment(tx, ctx, app, task, input);
+    // Two-level disbursement (Dec 2026)
+    case "INITIAL_DISBURSEMENT_APPROVAL":
+      return decideLevelOne(tx, ctx, app, task, input, reason);
+    case "POST_DISBURSEMENT_DOCS":
+      return submitPostDisbursement(tx, ctx, app, task, input, reason);
+    case "PDO_REVIEW":
+      return pdoDecide(tx, ctx, app, task, input, reason);
+    case "FINAL_BOOKING_INITIATION":
+      return initiateFinalBooking(tx, ctx, app, task, input, reason);
+    case "FINAL_BOOKING_APPROVAL":
+      return decideFinalBooking(tx, ctx, app, task, input, reason);
     case "FULFILMENT":
       return completeFulfilment(tx, ctx, app, task);
     default:

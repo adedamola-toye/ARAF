@@ -64,6 +64,7 @@ import { enterRetailStage, retailDispatch, retailResubmit, retailRoute, ROUTING_
 import { nextStage, routeFor, type ApprovalStage, type ResolvedRoute } from "@/lib/approval-workflow";
 import { definitionForApp } from "./approval-workflows";
 import { recordRequestLedger } from "./wallet";
+import { adoptTwoLevel } from "./two-level";
 
 export interface ActionResult {
   applicationId: string;
@@ -575,6 +576,11 @@ export interface TaskActionInput {
   verification?: VerificationInput | null;
   /** Retail credit approver: the lower amount proposed (PROPOSE_AMOUNT). */
   proposedAmountKobo?: number | null;
+  /**
+   * Two-level disbursement (retail): what the Disbursement Officer did in the bank's systems. ARAF never executes
+   * the transaction; it records the Core Banking references and evidence.
+   */
+  disbursement?: { dealNumber?: string; initiationRef?: string; ledgerAccount?: string; amountKobo?: number; transactionRef?: string; valueDate?: string; remarks?: string } | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {
@@ -793,6 +799,8 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       if (!evidence.length) throw gate("Upload separate evidence of insurance before forwarding the pack.");
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
+      // Retail requests reaching Disbursement Officer 1 from now on follow the two-level disbursement.
+      await adoptTwoLevel(tx, app);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CHECK", { preferred: app.do1_id });
       app.do1_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_CHECK", chosen);
@@ -1398,6 +1406,13 @@ export async function completeProcess(tx: Tx, ctx: Ctx, app: AppRow, task: TaskR
   await tx.query("UPDATE closure_events SET outbox_id = $2 WHERE id = $1", [ce.rows[0].id, out.id]);
   await audit(tx, ctx, { action: "CLOSURE_PACK_QUEUED", applicationId: app.id, stage: task.stage, details: { mode, documents: docs.length, groups: ["LEGAL", "SHARIAH"], outboxId: out.id } });
   if (app.workflow === "RETAIL") {
+    // Two-level flow: the asset delivery form was verified by the PDO; with no open fulfilment task, it is complete.
+    if (app.disbursement_flow === "TWO_LEVEL" && !(await tx.query("SELECT 1 FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rowCount) {
+      await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
+      await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
+      await moveTo(tx, ctx, app, "COMPLETED", null);
+      return "Process completed. Closure pack queued to Legal and Shariah Compliance. The facility stays active until it is fully repaid.";
+    }
     const chosen = await chooseAssignee(tx, app, "FULFILMENT");
     await moveTo(tx, ctx, app, "FULFILMENT", chosen);
     return "Process completed. Closure pack queued to Legal and Shariah Compliance; fulfilment tasks are with the initiator.";

@@ -488,6 +488,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/insurance" icon={<ShieldAlert {...ic} />}>
               Insurance settings
             </NavLink>
+            <NavLink href="/admin/disbursement-routing" icon={<Route {...ic} />}>
+              Disbursement routing
+            </NavLink>
             <NavLink href="/admin/schedules" icon={<CalendarClock {...ic} />}>
               Scheduled emails
             </NavLink>

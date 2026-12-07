@@ -1,5 +1,5 @@
 /**
- * Disbursement cutoff (Dec 2026): 4:00 pm Lagos time, configurable by the Super Admin. A facility that becomes
+ * Disbursement cutoff (Dec 2026): 3:00 pm Lagos time (bank process flow; was 4:00 pm), configurable by the Super Admin. A facility that becomes
  * ready for disbursement after the cutoff, or on a weekend, is for the next business day. ARAF shows this on the
  * disbursement queue and the request; it never moves money (core banking stays with authorised staff).
  * Public holidays are not known to ARAF and are not skipped.
@@ -12,7 +12,7 @@ import { forbidden, invalid } from "../errors";
 import { holdsRole } from "./access";
 import { fromLagos, lagosParts } from "../time";
 
-export const DEFAULT_CUTOFF = "16:00";
+export const DEFAULT_CUTOFF = "15:00";
 
 export async function cutoffTime(q: Db): Promise<string> {
   const r = (await q.query<{ t: string }>("SELECT to_char(cutoff_time, 'HH24:MI') AS t FROM disbursement_settings WHERE id = 1")).rows[0];

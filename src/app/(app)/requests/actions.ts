@@ -151,8 +151,19 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
       contractStepsConfirmed: fd.get("contractStepsConfirmed") === "on" || fd.get("contractStepsConfirmed") === "true",
       verification: parseVerification(fd.get("verification")),
       proposedAmountKobo: action === "PROPOSE_AMOUNT" ? (parseNairaToKobo(str(fd, "proposedAmount")) ?? -1) : null,
+      disbursement: ["OKAY", "APPROVE_DISBURSEMENT", "INITIATE_BOOKING", "APPROVE_BOOKING", "SUBMIT_POST_DISBURSEMENT"].includes(action)
+        ? {
+            dealNumber: str(fd, "dealNumber") || undefined,
+            initiationRef: str(fd, "initiationRef") || undefined,
+            ledgerAccount: str(fd, "ledgerAccount") || undefined,
+            amountKobo: str(fd, "disbursedAmount") ? (parseNairaToKobo(str(fd, "disbursedAmount")) ?? -1) : undefined,
+            transactionRef: str(fd, "transactionRef") || undefined,
+            valueDate: str(fd, "valueDate") || undefined,
+            remarks: str(fd, "remarks") || undefined,
+          }
+        : null,
       facilityBooking:
-        action === "BOOK_FACILITY"
+        action === "BOOK_FACILITY" || action === "INITIATE_BOOKING"
           ? {
               bookingRef: str(fd, "bookingRef"),
               principalKobo: parseNairaToKobo(str(fd, "principal")) ?? -1,

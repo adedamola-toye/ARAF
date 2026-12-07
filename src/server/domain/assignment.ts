@@ -113,6 +113,10 @@ export interface AppRow {
   business_approved_at?: Date | null;
   /** Approval workflow version recorded at submission (null: submitted before configurable workflows). */
   workflow_version_id?: string | null;
+  /** Two-level disbursement (Dec 2026, retail): set when the request reaches Disbursement Officer 1. */
+  disbursement_flow?: "TWO_LEVEL" | null;
+  /** Pre-disbursement Officer holding the post-disbursement review. */
+  pdo_id?: string | null;
 }
 
 export interface EligibleStaff {
@@ -319,6 +323,17 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id] };
     case "DISBURSEMENT_BOOKING":
       return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id] };
+    // Two-level disbursement: maker-checker by person; the PDO never books what they verified.
+    case "INITIAL_DISBURSEMENT_APPROVAL":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id] };
+    case "POST_DISBURSEMENT_DOCS":
+      return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (post-disbursement documents for the request they raised)" };
+    case "PDO_REVIEW":
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.do1_id, app.do2_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
+    case "FINAL_BOOKING_INITIATION":
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
+    case "FINAL_BOOKING_APPROVAL":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null, app.do1_id] };
     case "FULFILMENT":
       return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (fulfilment is confirmed on the request they raised)" };
     default:
@@ -421,7 +436,7 @@ export async function chooseAssignee(
 ): Promise<Chosen> {
   const spec = await assignmentSpec(tx, app, stage);
   const fallbackRole = (spec.roles[0] ?? app.initiator_role) as Role;
-  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT", "AMOUNT_CONFIRMATION"].includes(stage)) {
+  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT", "AMOUNT_CONFIRMATION", "POST_DISBURSEMENT_DOCS"].includes(stage)) {
     const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
     const me = pool.find((p) => p.staff_id === app.initiator_id);
     return me
@@ -431,16 +446,106 @@ export async function chooseAssignee(
   let pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
   // Someone named for the request's exact team is preferred over a state-wide Team Lead.
   if (spec.team && pool.some((p) => p.specific)) pool = pool.filter((p) => p.specific);
-  if (opts.preferred) {
+  if (opts.preferred && !(app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) && stage !== "PDO_REVIEW") {
     const p = pool.find((x) => x.staff_id === opts.preferred);
     if (p) return { staffId: p.staff_id, role: p.role, method: opts.random ? "RETAINED" : "ROUTED", pool };
     if (opts.requirePreferred) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   }
+  // Two-level disbursement (Dec 2026): Disbursement Officers from the opposite zone, then the central team.
+  if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
+  if (stage === "PDO_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   const rolesWithStaff = [...new Set(pool.map((p) => p.role))];
   const role = securePick(rolesWithStaff);
   const person = securePick(pool.filter((p) => p.role === role));
   return { staffId: person.staff_id, role, method: opts.random ? "RANDOM" : "ROUTED", pool };
+}
+
+/** Disbursement Officer stages routed across zones on the two-level flow. */
+export const DO_STAGES = ["DISBURSEMENT_CHECK", "INITIAL_DISBURSEMENT_APPROVAL", "FINAL_BOOKING_INITIATION", "FINAL_BOOKING_APPROVAL"] as const;
+
+/** Open tasks per person, for "fewest open requests" routing. */
+async function openLoad(tx: Tx, ids: string[]): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const r = await tx.query<{ id: string; n: string }>("SELECT assignee_id AS id, count(*)::text AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = ANY($1::uuid[]) GROUP BY assignee_id", [ids]);
+  return new Map(r.rows.map((x) => [x.id, Number(x.n)]));
+}
+const leastLoaded = async (tx: Tx, pool: EligibleStaff[]) => {
+  const load = await openLoad(tx, pool.map((p) => p.staff_id));
+  return [...pool].sort((a, b) => (load.get(a.staff_id) ?? 0) - (load.get(b.staff_id) ?? 0) || a.full_name.localeCompare(b.full_name))[0];
+};
+
+/** The zone a request comes from: the state it was originated in, else the initiator's own state. */
+export async function originZone(tx: Tx, app: AppRow): Promise<"NORTH" | "SOUTH" | null> {
+  const z = zoneForRegion(app.region ?? null);
+  if (z) return z;
+  const s = (await tx.query<{ region: string | null }>("SELECT region FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
+  return zoneForRegion(s?.region ?? null);
+}
+
+/**
+ * Anti-collusion routing for Disbursement Officers (two-level flow): a request goes to an officer in the opposite
+ * zone (South to North, North to South), the one with the fewest open requests; the previous officer is kept if
+ * still in that zone. If none is available it goes to the central ("middle") disbursement team. Never to an officer
+ * in the zone it came from. If nobody is available it waits in the exception queue (the Super Admin is alerted).
+ */
+async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null): Promise<Chosen> {
+  const from = await originZone(tx, app);
+  const ids = pool.map((p) => p.staff_id);
+  const info = ids.length
+    ? (await tx.query<{ id: string; region: string | null; central: boolean }>(
+        "SELECT s.id, s.region, EXISTS (SELECT 1 FROM disbursement_central_officers c WHERE c.staff_id = s.id) AS central FROM staff s WHERE s.id = ANY($1::uuid[])",
+        [ids],
+      )).rows
+    : [];
+  const by = new Map(info.map((r) => [r.id, r]));
+  const opposite = from === "NORTH" ? "SOUTH" : from === "SOUTH" ? "NORTH" : null;
+  const zoneOf = (id: string) => zoneForRegion(by.get(id)?.region ?? null);
+  const across = opposite ? pool.filter((p) => !by.get(p.staff_id)?.central && zoneOf(p.staff_id) === opposite) : [];
+  const central = pool.filter((p) => by.get(p.staff_id)?.central && (!from || zoneOf(p.staff_id) !== from));
+  for (const [group, note] of [
+    [across, `Opposite zone (${opposite === "NORTH" ? "North" : "South"}) to where the request came from`],
+    [central, "Central disbursement team (no officer available in the opposite zone)"],
+  ] as const) {
+    if (!group.length) continue;
+    const keep = preferred ? group.find((p) => p.staff_id === preferred) : null;
+    const pick = keep ?? (await leastLoaded(tx, group));
+    return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: note };
+  }
+  return {
+    staffId: null,
+    role,
+    method: "NO_ELIGIBLE",
+    pool: [],
+    scopeNote: from ? `No Disbursement Officer in the opposite zone or the central team is available (request from the ${from === "NORTH" ? "North" : "South"}).` : "The request's zone is unknown and no central Disbursement Officer is available.",
+  };
+}
+
+/**
+ * Pre-disbursement Officer by the Super Admin's rules, most specific first: originating officer, team, business
+ * unit, product, then central. The least-loaded eligible PDO within the first rule kind that matches. No rule
+ * means no PDO: the request waits in the exception queue (never bypasses PDO verification).
+ */
+async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role): Promise<Chosen> {
+  const team = (await tx.query<{ team: string | null; bu: string | null }>("SELECT a.team, coalesce(a.business_unit, s.business_unit) AS bu FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1", [app.id])).rows[0];
+  const rules = (await tx.query<{ kind: string; value: string | null; staff_id: string }>("SELECT kind, value, staff_id FROM pdo_routing_rules WHERE active")).rows;
+  const norm = (x: string | null | undefined) => (x ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const tests: [string, (v: string | null) => boolean][] = [
+    ["ORIGINATOR", (v) => v === app.initiator_id],
+    ["TEAM", (v) => !!team?.team && norm(v) === norm(team.team)],
+    ["BUSINESS_UNIT", (v) => !!team?.bu && norm(v) === norm(team.bu)],
+    ["PRODUCT", (v) => !!app.product_code && v === app.product_code],
+    ["CENTRAL", () => true],
+  ];
+  for (const [kind, ok] of tests) {
+    const named = new Set(rules.filter((r) => r.kind === kind && ok(r.value)).map((r) => r.staff_id));
+    const group = pool.filter((p) => named.has(p.staff_id));
+    if (!group.length) continue;
+    const keep = app.pdo_id ? group.find((p) => p.staff_id === app.pdo_id) : null;
+    const pick = keep ?? (await leastLoaded(tx, group));
+    return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: `PDO assignment rule: ${kind.toLowerCase().replace("_", " ")}` };
+  }
+  return { staffId: null, role, method: "NO_ELIGIBLE", pool: [], scopeNote: "No Pre-disbursement Officer assignment rule covers this request. A Super Admin must configure PDO routing." };
 }
 
 /** Create the next open task (one open task per case is enforced by a unique index). */

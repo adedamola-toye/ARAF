@@ -1349,3 +1349,4 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .shell .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .shell .metric .v { font-size: clamp(16px, 1.25vw, var(--fs-figure-md)); }
 .shell .metric .v.v-text { font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: 0; }
+.dr-reason { gap: 6px; align-items: flex-start; flex-wrap: wrap; }

@@ -237,6 +237,21 @@ export async function approveRetailTemplates() {
 }
 
 /** Offer → pack → CO3 → DO1 → DO2 booking. */
+/** From offer preparation to Disbursement Officer 1 (pack, Credit Officer 3 review, forward). */
+export async function driveToDisbursementCheck(id: string, now = new Date()) {
+  const t = await openTaskOf(id);
+  const ctx = await ctxFor(t.email!, now);
+  await generateOffer(ctx, id);
+  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
+    await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
+  }
+  await confirmClosing(ctx, id);
+  await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
+  const co3 = await openTaskOf(id);
+  await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  await act(id, "FORWARD", {}, now);
+}
+
 export async function driveToBooking(id: string, now = new Date(), bookingRef = `FAC${Date.now()}${Math.floor(Math.random() * 1e4)}`) {
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);

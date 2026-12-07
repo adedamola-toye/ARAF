@@ -24,6 +24,7 @@ import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, st
 import { retailDataSchema } from "@/server/domain/retail-data";
 import { PROPOSAL_FIELDS, approvedRetailAssessment, creditReviewPending, preliminaryOk, unitHeadApprovalBeforeCredit } from "@/server/domain/retail";
 import { amountCeiling, amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
+import { twoLevelView } from "@/server/domain/two-level";
 import { retailTemplate } from "@/server/domain/retail-offer";
 import { facilityPosition, paymentPosition, beneficiaryRevalidation, type FacilityRow } from "@/server/domain/retail-ops";
 import { checkPhotos } from "@/server/domain/doc-matrix";
@@ -40,7 +41,7 @@ import { savedRecommendation } from "@/server/domain/credit-recommendation";
 import { verifiedDefaults } from "./FinancialIntelligence";
 import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
-import { AmountDecisionForm, ContractSubmit, BookFacilityForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
+import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | string | null | undefined) => (k === null || k === undefined || k === "" ? "" : koboToNairaString(Number(k)).replace(/\.00$/, ""));
@@ -714,8 +715,148 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       body.push(<p key="n" className="small muted" style={{ margin: 0 }}>“Logged CRMS” is an officer attestation backed by the uploaded evidence (no CRMS integration is connected).</p>);
       body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload CRMS evidence" categories={[{ code: "CRMS_EVIDENCE", label: CATEGORY_LABEL.CRMS_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
       if (benProblems.length) body.push(<Blocked key="b">Return the request to the initiator to update the beneficiary; this triggers re-approval.</Blocked>);
-      else body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
+      else if (app.disbursement_flow === "TWO_LEVEL") {
+        const tl = await twoLevelView(db, app.id);
+        const back = tl.legs.filter((l) => l.level === 1 && l.status === "RETURNED").at(-1);
+        if (back) body.push(<div key="l1back" className="alert alert-warn"><span><strong>Returned by {back.returned_by_name}</strong>: {back.returned_reason}</span></div>);
+        body.push(
+          <DisbursementStepForm
+            key="l1"
+            hidden={{ ...hidden, crmsLogged: "true" }}
+            action="OKAY"
+            submitLabel="Initiate initial disbursement"
+            doneHref={doneHref}
+            intro={`Level 1 of 2. Initiate the disbursement of ${terms ? formatKobo((terms.inputs as AffordabilityInput).principalKobo) : "the approved amount"} in Core Banking, then record it here. Disbursement Officer 2 approves it; nothing is recorded as disbursed until then.`}
+            checklist={["I logged the CRMS code (evidence uploaded above)", "The amount, customer account and ledger account match the approved terms and the executed offer"]}
+            fields={[
+              { name: "dealNumber", label: "Core Banking deal number", required: true },
+              { name: "ledgerAccount", label: "Disbursement ledger account", required: true },
+              { name: "initiationRef", label: "Initiation reference (if any)" },
+              { name: "remarks", label: "Remarks for Disbursement Officer 2", type: "textarea" },
+            ]}
+          />,
+        );
+      } else body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
       secondary.push(["SEND_FOR_CORRECTION", "Send pack for correction (Credit Officer 3)", false], ["RETURN", "Return to initiator (beneficiary revalidation)", false], ["REJECT", "Decline", true]);
+      break;
+    }
+    case "INITIAL_DISBURSEMENT_APPROVAL":
+    case "POST_DISBURSEMENT_DOCS":
+    case "PDO_REVIEW":
+    case "FINAL_BOOKING_INITIATION":
+    case "FINAL_BOOKING_APPROVAL": {
+      const tl = await twoLevelView(db, app.id);
+      const l1 = tl.legs.filter((l) => l.level === 1 && l.status !== "RETURNED").at(-1);
+      const l2 = tl.legs.filter((l) => l.level === 2 && l.status !== "RETURNED").at(-1);
+      const lastSub = tl.submissions.at(-1);
+      const returnsOf = (lvl: 1 | 2) => tl.legs.filter((l) => l.level === lvl && l.status === "RETURNED");
+      if (l1)
+        body.push(
+          <div key="l1" className="summary-box small">
+            <p className="eyebrow">Level 1 · initial disbursement {l1.status === "APPROVED" ? "completed" : "initiated, awaiting approval"}</p>
+            {formatKobo(l1.amount_kobo)} · deal <span className="mono">{l1.deal_number}</span> · ledger <span className="mono">{l1.ledger_account}</span>
+            {l1.initiation_ref ? <> · initiation <span className="mono">{l1.initiation_ref}</span></> : null}
+            <br />Initiated by {l1.initiated_by_name}, {formatLagos(l1.initiated_at)}{l1.initiator_remarks ? `: “${l1.initiator_remarks}”` : ""}
+            {l1.status === "APPROVED" && <><br />Approved by {l1.approved_by_name}, {formatLagos(l1.approved_at!)} · transaction <span className="mono">{l1.transaction_ref}</span> · value date {l1.value_date}</>}
+          </div>,
+        );
+      for (const r of [...returnsOf(1), ...returnsOf(2)].filter((r) => (stage === "FINAL_BOOKING_INITIATION" ? r.level === 2 : stage === "INITIAL_DISBURSEMENT_APPROVAL" ? false : false)))
+        body.push(<div key={`ret-${r.id}`} className="alert alert-warn"><span><strong>Returned by {r.returned_by_name}</strong>: {r.returned_reason}</span></div>);
+      if (stage === "INITIAL_DISBURSEMENT_APPROVAL") {
+        const mine = l1?.initiated_by === task.assignee_id;
+        body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload the Core Banking confirmation" categories={[{ code: "INITIAL_DISBURSEMENT_EVIDENCE", label: CATEGORY_LABEL.INITIAL_DISBURSEMENT_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
+        body.push(
+          <DisbursementStepForm
+            key="a1"
+            hidden={hidden}
+            action="APPROVE_DISBURSEMENT"
+            submitLabel="Approve initial disbursement"
+            doneHref={doneHref}
+            disabled={mine || !has("INITIAL_DISBURSEMENT_EVIDENCE")}
+            disabledReason={mine ? "You initiated this disbursement; a different Disbursement Officer 2 must approve it." : "Upload the Core Banking confirmation first."}
+            intro="Approve the transaction in Core Banking yourself, then record its confirmation. ARAF records the disbursement only now."
+            checklist={["I independently verified the amount, customer account, ledger account and deal number", "The transaction is approved in Core Banking"]}
+            fields={[
+              { name: "transactionRef", label: "Core Banking transaction reference", required: true },
+              { name: "valueDate", label: "Value date", type: "date", required: true, defaultValue: lagosDate(now) },
+              { name: "remarks", label: "Remarks", type: "textarea" },
+            ]}
+          />,
+        );
+        secondary.push(["RETURN", "Return to Disbursement Officer 1 for rework", false]);
+      }
+      if (stage === "POST_DISBURSEMENT_DOCS") {
+        const back = lastSub?.outcome === "RETURNED" ? lastSub : null;
+        if (back) body.push(<div key="pback" className="alert alert-warn"><span><strong>Returned by {back.reviewed_by_name}</strong> ({formatLagos(back.reviewed_at!)}): {back.review_reason}</span></div>);
+        body.push(<ul key="pcl" className="checklist"><Check ok={has("ASSET_DELIVERY_FORM")}>Asset confirmation / delivery form</Check><Check ok={has("TRANSACTION_RECEIPT")}>Transaction receipt</Check></ul>);
+        body.push(<UploadPanel key="pu" compact applicationId={app.id} title="Upload the post-disbursement documents" categories={["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+        body.push(
+          <DisbursementStepForm
+            key="ps"
+            hidden={hidden}
+            action="SUBMIT_POST_DISBURSEMENT"
+            submitLabel="Submit post-disbursement documents"
+            doneHref={doneHref}
+            disabled={!has("ASSET_DELIVERY_FORM") || !has("TRANSACTION_RECEIPT")}
+            disabledReason="Upload both documents before submitting."
+            fields={[{ name: "reason", label: back ? "Response to rework / comments" : "Remarks (optional)", type: "textarea", required: !!back, minLength: back ? 10 : undefined }]}
+          />,
+        );
+      }
+      if (stage === "PDO_REVIEW") {
+        if (lastSub)
+          body.push(
+            <div key="sub" className="summary-box small">
+              <p className="eyebrow">Submitted by {lastSub.submitted_by_name} · {formatLagos(lastSub.submitted_at)}{tl.submissions.length > 1 ? ` · rework cycle ${tl.submissions.length - 1}` : ""}</p>
+              {lastSub.documents.map((d) => <span key={d.id}>{CATEGORY_LABEL[d.category] ?? d.category}: <Link href={`/requests/${app.id}?tab=documents&doc=${d.id}`}>{d.filename}</Link> (v{d.version})<br /></span>)}
+              {lastSub.remarks ? <>RM response: “{lastSub.remarks}”</> : null}
+            </div>,
+          );
+        body.push(
+          <DisbursementStepForm
+            key="pv"
+            hidden={hidden}
+            action="VERIFY_DOCUMENTS"
+            submitLabel="Verify and forward"
+            doneHref={doneHref}
+            checklist={["The delivery form is signed by the customer and matches the asset financed", "The transaction receipt matches the initial disbursement (amount, beneficiary, date)", "Nothing is missing for the final booking"]}
+            fields={[{ name: "reason", label: "Verification remarks (optional)", type: "textarea" }]}
+          />,
+        );
+        secondary.push(["RETURN", "Return to the RM for rework", false]);
+      }
+      if (stage === "FINAL_BOOKING_INITIATION") {
+        const principal = terms ? k2s((terms.inputs as AffordabilityInput).principalKobo) : "";
+        body.push(<BookFacilityForm key="fb" hidden={hidden} principal={principal} defaultDue={addDaysToDateString(lagosDate(now), 30)} doneHref={doneHref} finalBooking />);
+        secondary.push(["RETURN", "Return to the Pre-disbursement Officer", false]);
+      }
+      if (stage === "FINAL_BOOKING_APPROVAL" && l2) {
+        const bk = l2.booking as Record<string, string | number>;
+        const mine = l2.initiated_by === task.assignee_id;
+        body.push(
+          <div key="l2" className="summary-box small">
+            <p className="eyebrow">Level 2 · final booking initiated by {l2.initiated_by_name}, {formatLagos(l2.initiated_at)}</p>
+            Facility <span className="mono">{String(bk.bookingRef)}</span> · {formatKobo(Number(bk.principalKobo))} · first repayment {String(bk.firstDueDate)} · {String(bk.repaymentMethod).toLowerCase()}
+            <br />{String(bk.branchName)} ({String(bk.branchCode)}) · DAO {String(bk.daoCode)} · ledger {String(bk.disbursementLedgerAccount)} ({String(bk.ledgerAccountNumber)})
+            {l2.initiator_remarks ? <><br />“{l2.initiator_remarks}”</> : null}
+          </div>,
+        );
+        body.push(<UploadPanel key="u2" compact applicationId={app.id} title="Upload the Core Banking booking confirmation" categories={[{ code: "FINAL_BOOKING_EVIDENCE", label: CATEGORY_LABEL.FINAL_BOOKING_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
+        body.push(
+          <DisbursementStepForm
+            key="a2"
+            hidden={hidden}
+            action="APPROVE_BOOKING"
+            submitLabel="Approve final booking"
+            doneHref={doneHref}
+            disabled={mine || !has("FINAL_BOOKING_EVIDENCE")}
+            disabledReason={mine ? "You initiated this booking; a different Disbursement Officer 2 must approve it." : "Upload the Core Banking booking confirmation first."}
+            checklist={["I independently verified the booking against the approved terms, the initial disbursement and the PDO's verification", "The booking is approved in Core Banking"]}
+            fields={[{ name: "reason", label: "Remarks", type: "textarea" }]}
+          />,
+        );
+        secondary.push(["RETURN", "Return to Disbursement Officer 1 for rework", false]);
+      }
       break;
     }
     case "DISBURSEMENT_BOOKING": {

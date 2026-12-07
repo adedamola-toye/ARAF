@@ -32,6 +32,12 @@ export const STAGES = [
   "EXPIRED",
   // A credit approver proposed a lower amount; the RM confirms with the customer (Dec 2026).
   "AMOUNT_CONFIRMATION",
+  // Two-level disbursement (Dec 2026, retail): Level 1 approval, then Level 2 documentation and final booking.
+  "INITIAL_DISBURSEMENT_APPROVAL",
+  "POST_DISBURSEMENT_DOCS",
+  "PDO_REVIEW",
+  "FINAL_BOOKING_INITIATION",
+  "FINAL_BOOKING_APPROVAL",
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -65,6 +71,11 @@ export const STAGE_LABELS: Record<Stage, string> = {
   WITHDRAWN: "Withdrawn",
   EXPIRED: "Expired",
   AMOUNT_CONFIRMATION: "Amount confirmation by RM",
+  INITIAL_DISBURSEMENT_APPROVAL: "Initial disbursement approval (DO2)",
+  POST_DISBURSEMENT_DOCS: "Post-disbursement documents (RM)",
+  PDO_REVIEW: "Pre-disbursement Officer review",
+  FINAL_BOOKING_INITIATION: "Final booking initiation (DO1)",
+  FINAL_BOOKING_APPROVAL: "Final booking approval (DO2)",
 };
 
 export const REQUIRED_ACTION: Record<Stage, string> = {
@@ -97,6 +108,11 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   WITHDRAWN: "—",
   EXPIRED: "—",
   AMOUNT_CONFIRMATION: "A lower amount was proposed: accept it with the customer or decline it",
+  INITIAL_DISBURSEMENT_APPROVAL: "Verify the initiated disbursement, record the transaction confirmation and approve, or return",
+  POST_DISBURSEMENT_DOCS: "Upload the asset confirmation/delivery form and transaction receipt, then submit",
+  PDO_REVIEW: "Verify the post-disbursement documents and forward, or return for rework",
+  FINAL_BOOKING_INITIATION: "Initiate the final booking and record the booking instructions",
+  FINAL_BOOKING_APPROVAL: "Verify the final booking, record the evidence and approve, or return",
 };
 
 export const TERMINAL_STAGES: readonly Stage[] = ["CLOSED", "REJECTED", "COMPLETED", "WITHDRAWN", "EXPIRED"];
@@ -135,7 +151,12 @@ export type TaskAction =
   | "PROPOSE_AMOUNT"
   | "ACCEPT_AMOUNT"
   | "DECLINE_AMOUNT"
-  | "RETURN_TO_UH";
+  | "RETURN_TO_UH"
+  | "APPROVE_DISBURSEMENT"
+  | "SUBMIT_POST_DISBURSEMENT"
+  | "VERIFY_DOCUMENTS"
+  | "INITIATE_BOOKING"
+  | "APPROVE_BOOKING";
 
 export const ACTION_LABELS: Record<TaskAction, string> = {
   ENDORSE: "Endorse",
@@ -160,6 +181,11 @@ export const ACTION_LABELS: Record<TaskAction, string> = {
   ACCEPT_AMOUNT: "Accept the proposed amount",
   DECLINE_AMOUNT: "Decline the proposed amount",
   RETURN_TO_UH: "Return to the Unit Head",
+  APPROVE_DISBURSEMENT: "Approve initial disbursement",
+  SUBMIT_POST_DISBURSEMENT: "Submit post-disbursement documents",
+  VERIFY_DOCUMENTS: "Verify and forward",
+  INITIATE_BOOKING: "Initiate final booking",
+  APPROVE_BOOKING: "Approve final booking",
 };
 
 /** Actions requiring a reason. */
@@ -189,6 +215,16 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
         return ["APPROVE", "REJECT", "RETURN", "RETURN_TO_UH"];
       case "DISBURSEMENT_BOOKING":
         return ["BOOK_FACILITY", "REJECT"];
+      case "INITIAL_DISBURSEMENT_APPROVAL":
+        return ["APPROVE_DISBURSEMENT", "RETURN"];
+      case "POST_DISBURSEMENT_DOCS":
+        return ["SUBMIT_POST_DISBURSEMENT"];
+      case "PDO_REVIEW":
+        return ["VERIFY_DOCUMENTS", "RETURN"];
+      case "FINAL_BOOKING_INITIATION":
+        return ["INITIATE_BOOKING", "RETURN"];
+      case "FINAL_BOOKING_APPROVAL":
+        return ["APPROVE_BOOKING", "RETURN"];
       case "DISBURSEMENT_CHECK":
         return ["OKAY", "SEND_FOR_CORRECTION", "RETURN", "REJECT"];
       case "PAYMENT_RECONCILIATION":
