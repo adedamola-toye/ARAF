@@ -229,7 +229,7 @@ export async function getCase(ctx: Ctx, appId: string) {
       [appId],
     )
   ).rows;
-  const corrections = (await db.query("SELECT c.*, s.full_name AS requested_by_name FROM corrections c JOIN staff s ON s.id = c.requested_by WHERE application_id = $1 ORDER BY seq", [appId])).rows;
+  const corrections = (await db.query("SELECT c.*, coalesce(s.full_name, 'ARAF Intelligence') AS requested_by_name FROM corrections c LEFT JOIN staff s ON s.id = c.requested_by WHERE application_id = $1 ORDER BY seq", [appId])).rows;
   const assessment = await latestAssessment(db, appId);
   const assessments = (await db.query("SELECT a.*, s.full_name AS assessor_name FROM credit_assessments a JOIN staff s ON s.id = a.assessor_id WHERE application_id = $1 ORDER BY created_at DESC", [appId])).rows;
   const documents = await listDocuments(db, appId);

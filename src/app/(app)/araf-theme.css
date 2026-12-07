@@ -1003,3 +1003,50 @@
 .shell .dk-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 .shell .dk-empty { background: var(--surface); border-radius: 20px; padding: 22px; color: var(--muted); font-size: 14px; }
 .shell .dk-inline { display: inline-flex; margin: 0; }
+
+/* ARAF Intelligence review report (request page, ARAF Intelligence tab) */
+.shell .ir { margin-bottom: var(--space-6, 28px); container-type: inline-size; }
+.shell .ir-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.shell .ir .card { border-radius: 18px; margin: 0; }
+.shell .ir-vhead { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; }
+.shell .ir-vhead > div { min-width: 0; }
+.shell .ir-ring { width: 128px; height: 128px; }
+.shell .ir-ring-track { stroke: var(--line); }
+.shell .ir-ring-num { font: 800 28px Manrope, Inter, sans-serif; fill: var(--ink); }
+.shell .ir-ring-sub { font-size: 11px; fill: var(--muted); }
+.shell .ir-d-go { stroke: var(--success); background: var(--success); }
+.shell .ir-d-warn { stroke: var(--warn); background: var(--warn); }
+.shell .ir-d-fix { stroke: var(--danger); background: var(--danger); }
+.shell .ir-d-na { stroke: var(--line-strong); background: var(--line-strong); }
+.shell .ir-badge { display: inline-flex; white-space: nowrap; font: 800 13px Manrope, Inter, sans-serif; padding: 6px 12px; border-radius: 999px; }
+.shell .ir-go .ir-badge { background: var(--success-bg); color: var(--success); }
+.shell .ir-justify .ir-badge { background: var(--warn-bg); color: var(--warn); }
+.shell .ir-fix .ir-badge { background: var(--danger-bg); color: var(--danger); }
+.shell .ir-verdict h2 { font: 700 clamp(24px, 3vw, 34px)/1.08 Manrope, Inter, sans-serif; letter-spacing: -0.02em; margin: 10px 0 6px; }
+.shell .ir-verdict p { margin: 0; }
+.shell .ir-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5em, 1fr)); gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.shell .ir-meta b { display: block; font: 700 16px Manrope, Inter, sans-serif; color: var(--ink); white-space: nowrap; }
+.shell .ir-todo h3 { font-size: 18px; margin: 0 0 12px; }
+.shell .ir-item { border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 10px; background: var(--nav-bg, var(--surface)); }
+.shell .ir-item > b, .shell .ir-ex > b { display: block; font-weight: 600; }
+.shell .ir-item > span, .shell .ir-ex > span { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+.shell .ir-wait { font-style: italic; }
+.shell .ir-answer { margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--line-strong); background: var(--surface); border-radius: 0 10px 10px 0; font-size: 14px; }
+.shell .ir-answer cite { display: block; font-style: normal; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.shell .ir-ex { border-radius: 14px; padding: 12px 14px; background: var(--warn-bg); margin-bottom: 10px; }
+.shell .ir-actions { margin-top: 6px; }
+.shell .ir-sec { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 24px 0 10px; }
+.shell .ir-sec h3 { margin: 0; font-size: 18px; }
+.shell .ir-checks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.shell .ir-check { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.shell .ir-check h4 { margin: 0; font-size: 15px; }
+.shell .ir-check p { margin: 2px 0 0; }
+.shell .ir-dot { width: 10px; height: 10px; border-radius: 5px; margin-top: 6px; }
+.shell .ir-read { text-align: right; font: 700 15px Manrope, Inter, sans-serif; white-space: nowrap; }
+.shell .ir-read small { display: block; font: 500 12px Inter, sans-serif; color: var(--muted); }
+.shell .ir-t-fix { color: var(--danger); }
+.shell .ir-t-warn { color: var(--warn); }
+.shell .ir-foot { margin-top: 14px; }
+/* Laid out by the space the report gets (the request page has a side panel), not the screen width. */
+@container (min-width: 880px) { .shell .ir-top { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } .shell .ir-checks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 420px) { .shell .ir-vhead { grid-template-columns: minmax(0, 1fr); } .shell .ir-ring { width: 108px; height: 108px; } .shell .ir-read { white-space: normal; } }

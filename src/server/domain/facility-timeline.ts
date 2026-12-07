@@ -85,7 +85,7 @@ export async function facilityState(q: Db, appId: string, now: Date): Promise<Fa
   if (open && !open.assignee) delay.push({ reason: "The current task has nobody assigned.", tone: "danger" });
   const correction = (
     await q.query<{ reason: string; name: string; from_stage: string }>(
-      "SELECT c.reason, s.full_name AS name, c.from_stage FROM corrections c JOIN staff s ON s.id = c.requested_by WHERE c.application_id = $1 AND c.resolved_at IS NULL ORDER BY c.created_at DESC LIMIT 1",
+      "SELECT c.reason, coalesce(s.full_name, 'ARAF Intelligence') AS name, c.from_stage FROM corrections c LEFT JOIN staff s ON s.id = c.requested_by WHERE c.application_id = $1 AND c.resolved_at IS NULL ORDER BY c.created_at DESC LIMIT 1",
       [appId],
     )
   ).rows[0];

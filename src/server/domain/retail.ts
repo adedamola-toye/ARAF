@@ -793,8 +793,9 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   const wf = await pinWorkflow(tx, app, ctx.now);
   await audit(tx, ctx, { action: "REQUEST_SUBMITTED", actorRole: app.initiator_role, applicationId: app.id, customerId: app.customer_id, stage: "DRAFT", details: { versionId: app.current_version_id, product: app.product_code, configVersion: cfg.version, channel: app.initiator_role, approvalPolicy: app.approval_policy, workflowVersion: wf.version, workflowVersionId: wf.id } });
   const message = await routeFromSubmission(tx, ctx, app);
+  const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "SUBMITTED");
   await persistApp(tx, app, ctx.now);
-  return { applicationId: app.id, stage: app.stage, message };
+  return { applicationId: app.id, stage: app.stage, message: intel ? `${message} ${intel.message}` : message };
 }
 
 // ------------------------------------------------------------------ material change / resubmission

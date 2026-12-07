@@ -10,6 +10,8 @@ export async function resetDb() {
   // Most tests exercise the earlier (single-level) disbursement path, which requests already past the offer pack
   // keep. The two-level flow (on by default in the application) has its own tests, which switch it on.
   await db.query("UPDATE disbursement_settings SET two_level_enabled = false WHERE id = 1");
+  // The ARAF Intelligence auto-review (on in the application) has its own tests, which switch it on.
+  await db.query("UPDATE feature_switches SET enabled = false WHERE key = 'ARAF_AUTO_REVIEW'");
   return r;
 }
 export const key = () => randomUUID();

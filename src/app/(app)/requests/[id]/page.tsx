@@ -44,6 +44,8 @@ import { FacilityTimeline } from "./FacilityTimeline";
 import { ReadingNote, ReadingPanel } from "./DocumentReading";
 import { documentReadingView, type DocumentReadingView } from "@/server/domain/document-reader";
 import { RecordsCard } from "./RecordsCard";
+import { IntelligenceReview } from "./IntelligenceReview";
+import { reviewView } from "@/server/domain/intelligence-review";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
@@ -137,6 +139,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const rawTab = sp.tab ? TAB_ALIASES[sp.tab] ?? sp.tab : "overview";
   const tab = (TABS.find(([k]) => k === rawTab)?.[0] ?? "overview") as (typeof TABS)[number][0];
   const fi = await loadFi(c, session.staffId, roles);
+  const intel = c.app.workflow === "RETAIL" ? await reviewView(db, c.app.id, session.staffId) : null;
   const previewDoc = sp.doc ? c.documents.find((d) => d.id === sp.doc) ?? null : null;
   const link = (docId: string, mode: "view" | "download") => signDocumentLink(docId, session.staffId, session.sessionId, mode);
   const tabHref = (t: string, extra: SP = {}) => {
@@ -290,7 +293,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
           {tab === "documents" && <Documents c={c} reading={await documentReadingView(db, c.app.id)} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
-          {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
+          {tab === "intelligence" && (
+            <>
+              {intel && <IntelligenceReview v={intel} appId={app.id} />}
+              <FinancialIntelligenceTab c={c} s={fi} link={link} />
+            </>
+          )}
           {tab === "activity" && (
             <>
               <History c={c} link={link} />

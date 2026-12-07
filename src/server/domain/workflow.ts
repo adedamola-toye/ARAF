@@ -624,6 +624,7 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         if (app.workflow === "RETAIL") {
           await requireExceptionAck(tx, app, task);
           await requireExceptionConcurrence(tx, app, task, input.action);
+          await (await import("./intelligence-review")).requireIntelligenceAnswers(tx, app, input.action);
         }
         // A CAD hold blocks moving the request forward at disbursement (returns and corrections stay available).
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
@@ -1094,6 +1095,7 @@ export async function concurAsDivisionalHead(tx: Tx, ctx: Ctx, app: AppRow, task
   if (app.workflow === "RETAIL") {
     await requireExceptionAck(tx, app, task);
     await requireExceptionConcurrence(tx, app, task, "APPROVE");
+    await (await import("./intelligence-review")).requireIntelligenceAnswers(tx, app, "APPROVE");
   }
   const actor = ctx.actor!;
   ctx.actor = { ...actor, activeRole: task.assignee_role };
@@ -1127,7 +1129,11 @@ export async function invalidateCreditApprovals(tx: Tx, ctx: Ctx, app: AppRow, w
 }
 
 async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
-  if (app.workflow === "RETAIL") return retailResubmit(tx, ctx, app, task);
+  if (app.workflow === "RETAIL") {
+    const message = await retailResubmit(tx, ctx, app, task);
+    const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "RESUBMITTED");
+    return intel ? `${message} ${intel.message}` : message;
+  }
   // Follow the initiator's current state/team: a move during the correction must not re-route to the old state.
   await refreshInitiatorScope(tx, app);
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
