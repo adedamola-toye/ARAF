@@ -131,8 +131,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {roles.length > 1 && <span className="small muted switch-hint">Switch in your profile menu</span>}
           </div>
         )}
-        <div className="nav-section">
-          <span className="nav-title">Workspace</span>
+        <NavGroup title="Workspace" base={["/overview", "/queue", "/notifications"]}>
           {!(roles.length === 1 && roles[0] === "STAFF_APPLICANT") && (
             <NavLink href="/overview" icon={<LayoutGrid {...ic} />}>
               Overview
@@ -144,10 +143,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/notifications" count={unread} icon={<Bell {...ic} />}>
             Notifications
           </NavLink>
-        </div>
+        </NavGroup>
         {(isInitiatorWs || roles.some((r) => APPROVER_NAV_ROLES.includes(r)) || roles.includes("RM")) && (
-          <div className="nav-section">
-            <span className="nav-title">Applications</span>
+          <NavGroup title="Applications" base={["/requests", "/offers", "/booked", "/wallet"]}>
             {isInitiatorWs && (
               <>
                 <NavLink href="/requests/new" icon={<FilePlus2 {...ic} />}>
@@ -174,11 +172,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Requested Today
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {(icOfficer || isApprover || isDh || isCad || teamEditor || (showTracker && !altWs) || roles.includes("VENDOR_MANAGER")) && (
-          <div className="nav-section">
-            <span className="nav-title">Operations</span>
+          <NavGroup title="Operations" base={["/bouquets", "/team", "/disbursements", "/invoice-confirmation", "/exceptions", "/repayments", "/vendors"]}>
             {isDh && (
               <NavLink href="/bouquets" icon={<Landmark {...ic} />}>
                 Concurrence
@@ -214,11 +211,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Vendor register
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {!altWs && (showOutstanding || showReports || showCxActivity || creditExceptionsView || showPerformance || godsEye || retailScope || (roles.includes("PRODUCT_CONFIG_APPROVER") && !isAdmin) || (canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN"))) && (
-          <div className="nav-section">
-            <span className="nav-title">Performance and governance</span>
+          <NavGroup title="Performance and governance" base={["/performance", "/reports", "/dashboard", "/executive", "/admin/products"]}>
             {showPerformance && (
               <NavLink href="/performance" icon={<Target {...ic} />}>
                 {roles.includes("RM") || roles.includes("TEAM_LEAD") ? "My performance" : "Performance targets"}
@@ -271,7 +267,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Product configuration
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {pwaView && (
           <div className="nav-section">
