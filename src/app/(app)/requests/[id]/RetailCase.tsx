@@ -744,7 +744,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "PRE_DISBURSEMENT_REVIEW": {
       const steps = await preSteps(db, app as never);
       body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
-      body.push(<UploadPanel key="cu" compact applicationId={app.id} title="Upload the CRMS evidence" categories={["CRMS_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      body.push(<UploadPanel key="cu" compact applicationId={app.id} title="Upload the insurance and CRMS evidence" categories={["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
       body.push(<p key="desk" className="small" style={{ margin: 0 }}>Record the invoice confirmation and CRMS, then send to Disbursement Officer 1, from <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
       secondary.push(["RETURN", "Return to the RM for correction", false]);
       break;

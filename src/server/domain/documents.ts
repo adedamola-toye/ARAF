@@ -40,7 +40,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "DOMICILIATION_UNDERTAKING", label: "Business-proceeds domiciliation undertaking", multiple: false },
   { code: "INVOICE_CONFIRMATION_RESPONSE", label: "Invoice confirmation response (issuer's reply)", multiple: true },
   { code: "INSURANCE_SIGNED", label: "Customer-signed insurance document", multiple: false },
-  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance (Credit Officer 3)", multiple: false },
+  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance (Credit Officer 3 or Pre-disbursement Officer)", multiple: false },
   { code: "SUPPORTING", label: "Other supporting document", multiple: true },
   // Retail Asset Factory
   { code: "EMPLOYMENT_CONFIRMATION", label: "Employment and salary confirmation", multiple: false },
@@ -131,7 +131,7 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   POST_DISBURSEMENT_DOCS: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
   // The RM provides the asset delivery form and transaction receipt; the Pre-disbursement Officer uploads them.
   PDO_REVIEW: ["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT", "SUPPORTING"],
-  PRE_DISBURSEMENT_REVIEW: ["CRMS_EVIDENCE", "SUPPORTING"],
+  PRE_DISBURSEMENT_REVIEW: ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"],
   FINAL_BOOKING_INITIATION: ["SUPPORTING"],
   FINAL_BOOKING_APPROVAL: ["FINAL_BOOKING_EVIDENCE", "SUPPORTING"],
 };

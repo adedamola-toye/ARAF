@@ -15,6 +15,8 @@ import { uploadDocument } from "@/server/domain/documents";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { portfolio, portfolioScope } from "@/server/portfolio";
 import { do1Desk, do2Desk, pdoDesk, slaChip } from "@/server/desk";
+import { invoiceConfirmationBlocker, pdoConfirmsInvoice } from "@/server/domain/invoice-confirmation";
+import { processingDay } from "@/server/domain/cutoff";
 import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
 import { addPdoRule, endPdoRule, routingOverview, setCentralOfficer, setTwoLevelEnabled } from "@/server/domain/disbursement-routing";
 
@@ -277,5 +279,27 @@ describe("two-level disbursement", () => {
     expect(slaChip(at(10), now).tone).toBe("green");
     expect(slaChip(at(50), now)).toEqual({ timer: "50m · due soon", tone: "amber" });
     expect(slaChip(at(78), now)).toEqual({ timer: "1h 18m · over SLA", tone: "red" });
+  });
+  it("the PDO replaces Credit Officer 3's pack review and the Invoice Confirmation Officer", async () => {
+    const id = await atDo1();
+    const stages = (await db.query("SELECT stage FROM tasks WHERE application_id = $1 ORDER BY seq", [id])).rows.map((r) => r.stage);
+    expect(stages).not.toContain("CO3_PACK_REVIEW");
+    expect(stages.slice(stages.indexOf("OFFER_PREPARATION"))).toEqual(["OFFER_PREPARATION", "PRE_DISBURSEMENT_REVIEW", "DISBURSEMENT_CHECK"]);
+    expect(await pdoConfirmsInvoice(db, id)).toBe(true);
+    expect(await invoiceConfirmationBlocker(db, id)).toBeNull();
+    // The PDO holds the separate evidence of insurance Credit Officer 3 used to.
+    const ins = (await db.query("SELECT uploaded_role FROM documents WHERE application_id = $1 AND category = 'INSURANCE_EVIDENCE' AND superseded_at IS NULL", [id])).rows;
+    expect(ins).toEqual([{ uploaded_role: "PRE_DISBURSEMENT_OFFICER" }]);
+  });
+
+  it("declared public holidays are skipped for the cut-off and the RM's due time", () => {
+    const lagos = (iso: string) => new Date(iso + "+01:00");
+    const holidays = ["2026-12-25", "2026-12-28"]; // declared by the Super Admin as they come; not a fixed calendar
+    // Thursday 24 Dec after 5 pm: Friday 25 is a holiday, then the weekend, then Monday 28 is a holiday too.
+    expect(docsDueAt(lagos("2026-12-24T18:00:00"), holidays).toISOString()).toBe(lagos("2026-12-29T09:00:00").toISOString());
+    // Disbursed on a holiday morning: due 9:00 am the next business day, not 2 hours later.
+    expect(docsDueAt(lagos("2026-12-25T10:00:00"), holidays).toISOString()).toBe(lagos("2026-12-29T09:00:00").toISOString());
+    expect(processingDay(lagos("2026-12-24T16:00:00"), "15:00", holidays)).toEqual({ date: "2026-12-29", afterCutoff: true });
+    expect(processingDay(lagos("2026-12-24T16:00:00"), "15:00")).toEqual({ date: "2026-12-25", afterCutoff: true });
   });
 });

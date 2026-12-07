@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { BackButton } from "@/components/BackButton";
 import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
@@ -516,6 +518,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="topbar-left">
           <MobileNavToggle />
           <NavCollapseButton />
+          <Suspense fallback={null}>
+            <BackButton />
+          </Suspense>
           <span className="mobile-only">
             <Wordmark href="/overview" />
           </span>

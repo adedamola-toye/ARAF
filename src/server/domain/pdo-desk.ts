@@ -9,7 +9,8 @@
  *     form and transaction receipt; the PDO uploads and verifies them before the final booking. The RM's documents are
  *     due 2 hours after disbursement, or by 9:00 am the next business day when disbursed at or after 5:00 pm (Lagos).
  *
- * Officers never see how work was routed to them; routing stays with the Super Admin.
+ * The PDO replaces Credit Officer 3's pack review (and its separate evidence of insurance) and the Invoice Confirmation
+ * Officer's check for these requests. Officers never see how work was routed to them; routing stays with the Super Admin.
  */
 import type { Db, Tx } from "../db";
 import { withTx } from "../db";
@@ -23,7 +24,7 @@ import { caseLink, simpleEmail } from "../notify/templates";
 import { PLATFORM_NAME } from "../brand";
 import { notify } from "./notifications";
 import { chooseAssignee, type AppRow } from "./assignment";
-import { processingDay } from "./cutoff";
+import { bankHolidays, isBusinessDay, processingDay } from "./cutoff";
 import { approvedRetailAssessment } from "./retail";
 import { currentCleanDocuments } from "./documents";
 import { completeTask, createCorrection, lockApp, moveTo, recordDecision, type TaskRow } from "./workflow";
@@ -33,7 +34,7 @@ export const CALL_AND_EMAIL_FROM_KOBO = 20_000_000 * 100; // N20m
 
 export type InvoiceMethod = "CALL" | "CALL_AND_EMAIL" | "NOT_REQUIRED";
 export interface PreStep {
-  key: "PACK" | "INVOICE" | "CRMS";
+  key: "PACK" | "INSURANCE" | "INVOICE" | "CRMS";
   label: string;
   done: boolean;
   note: string;
@@ -80,8 +81,11 @@ export async function preSteps(q: Db, app: AppRow): Promise<PreStep[]> {
   const inv = checks.find((c) => c.item === "INVOICE_CONFIRMED");
   const crms = checks.find((c) => c.item === "CRMS_LOGGED");
   const how = await invoiceMethod(q, app);
+  const insurance = (await currentCleanDocuments(q, app.id)).some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "PRE_DISBURSEMENT_OFFICER");
   return [
-    { key: "PACK", label: "Signed offer pack", done: true, note: "Reviewed and forwarded by Credit Officer 3" },
+    { key: "PACK", label: "Signed offer pack", done: true, note: app.pack_co3_id ? "Reviewed and forwarded by Credit Officer 3" : "Submitted complete by the RM: review it before sending on" },
+    // Credit Officer 3 used to hold separate evidence of insurance; the PDO now does (older requests already have it).
+    { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!app.pack_co3_id, note: insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
     {
       key: "INVOICE",
       label: "Invoice confirmed with the vendor",
@@ -136,7 +140,7 @@ export async function crmsRecordedByPdo(q: Db, appId: string): Promise<boolean> 
   return (await liveChecks(q, appId)).some((c) => c.item === "CRMS_LOGGED");
 }
 
-/** Credit Officer 3 forwarded a two-level request: it goes to the PDO first. */
+/** The RM submitted the signed pack (or Credit Officer 3 forwarded an older one): it goes to the PDO. */
 export async function enterPreDisbursement(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
   const chosen = await chooseAssignee(tx, app, "PRE_DISBURSEMENT_REVIEW");
   if (chosen.staffId) {
@@ -144,7 +148,7 @@ export async function enterPreDisbursement(tx: Tx, ctx: Ctx, app: AppRow): Promi
     await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
   }
   await moveTo(tx, ctx, app, "PRE_DISBURSEMENT_REVIEW", chosen);
-  return "Pack forwarded to the Pre-disbursement Officer.";
+  return "Pack sent to the Pre-disbursement Officer.";
 }
 
 /** PDO decision on the pre-disbursement step: send to DO1 (all steps done) or return the pack to the RM. */
@@ -176,12 +180,14 @@ export async function decidePreDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task:
 
 // ------------------------------------------------------------------ after the initial disbursement
 
-/** RM documents due: 2 hours after disbursement, or 9:00 am the next business day at or after 5:00 pm (Lagos). */
-export function docsDueAt(disbursedAt: Date): Date {
+/**
+ * RM documents due: 2 hours after disbursement on a business day before 5:00 pm; otherwise (5:00 pm or later, a weekend
+ * or a declared public holiday) by 9:00 am on the next business day (Lagos).
+ */
+export function docsDueAt(disbursedAt: Date, holidays: readonly string[] = []): Date {
   const p = lagosParts(disbursedAt);
-  const weekend = p.weekday === 0 || p.weekday === 6;
-  if (!weekend && p.hour < 17) return new Date(disbursedAt.getTime() + 2 * 3_600_000);
-  const day = processingDay(disbursedAt, "17:00").date;
+  if (isBusinessDay(p.year, p.month, p.day, holidays) && p.hour < 17) return new Date(disbursedAt.getTime() + 2 * 3_600_000);
+  const day = processingDay(disbursedAt, "17:00", holidays).date;
   const [y, m, d] = day.split("-").map(Number);
   return fromLagos(y, m, d, 9, 0);
 }
@@ -194,7 +200,7 @@ export const dueLabel = (due: Date, now: Date) => {
 
 /** DO2 approved the initial disbursement: straight to the PDO; the RM is asked for the documents with a due time. */
 export async function enterPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, summary: string[]): Promise<{ assigned: boolean; due: Date }> {
-  const due = docsDueAt(ctx.now);
+  const due = docsDueAt(ctx.now, await bankHolidays(tx));
   await tx.query("UPDATE applications SET post_docs_due_at = $2 WHERE id = $1", [app.id, due]);
   const chosen = await chooseAssignee(tx, app, "PDO_REVIEW");
   if (chosen.staffId) {
@@ -234,7 +240,7 @@ export async function remindRmForDocuments(ctx: Ctx, appId: string): Promise<str
     const docs = await currentCleanDocuments(tx, appId);
     const missing = (["ASSET_DELIVERY_FORM", "TRANSACTION_RECEIPT"] as const).filter((c) => !docs.some((d) => d.category === c));
     if (!missing.length) throw conflict("Both documents are already on the request.");
-    const due = app.post_docs_due_at ? new Date(app.post_docs_due_at) : docsDueAt(ctx.now);
+    const due = app.post_docs_due_at ? new Date(app.post_docs_due_at) : docsDueAt(ctx.now, await bankHolidays(tx));
     const late = due.getTime() < ctx.now.getTime();
     await askRm(tx, ctx, app, due, [`Reminder for ${app.customer_name ?? "the customer"} (${app.ref}).`, late ? "These documents are overdue." : ""].filter(Boolean), `post-disb-remind:${appId}:${ctx.now.getTime()}`);
     await audit(tx, ctx, { action: "RM_DOCUMENTS_REMINDED", applicationId: appId, stage: "PDO_REVIEW", details: { missing, due: due.toISOString(), overdue: late } });

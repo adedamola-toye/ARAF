@@ -55,12 +55,12 @@ export interface LegRow {
 }
 
 /** Is the two-level flow switched on (Super Admin setting; on by default)? */
-export async function twoLevelEnabled(tx: Tx): Promise<boolean> {
+export async function twoLevelEnabled(tx: import("../db").Db): Promise<boolean> {
   const r = (await tx.query<{ on: boolean }>("SELECT two_level_enabled AS on FROM disbursement_settings WHERE id = 1")).rows[0];
   return r?.on ?? true;
 }
 
-/** Mark a retail request for the two-level flow as it reaches Disbursement Officer 1 for the first time. */
+/** Mark a retail request for the two-level flow when its signed pack is submitted (or, for older requests, when it first reaches Disbursement Officer 1). */
 export async function adoptTwoLevel(tx: Tx, app: AppRow): Promise<void> {
   if (app.workflow !== "RETAIL" || app.disbursement_flow) return;
   if (!(await twoLevelEnabled(tx))) return;

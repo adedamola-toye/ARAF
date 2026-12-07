@@ -249,9 +249,12 @@ export async function driveToDisbursementCheck(id: string, now = new Date()) {
   await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
-  await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
-  await act(id, "FORWARD", {}, now);
-  // Two-level requests go to the Pre-disbursement Officer first: invoice confirmation and CRMS, then DO1.
+  if (co3.stage === "CO3_PACK_REVIEW") {
+    await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+    await act(id, "FORWARD", {}, now);
+  }
+  // Two-level requests go to the Pre-disbursement Officer instead of Credit Officer 3: insurance evidence, invoice
+  // confirmation and CRMS, then DO1.
   const pre = await openTaskOf(id);
   if (pre?.stage === "PRE_DISBURSEMENT_REVIEW" && pre.email) await drivePreDisbursement(id, now);
 }
@@ -262,6 +265,7 @@ export async function drivePreDisbursement(id: string, now = new Date()) {
   const ctx = await ctxFor(t.email!, now);
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
   const how = await invoiceMethod(db, app);
+  await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   if (how.method !== "NOT_REQUIRED") await recordInvoiceConfirmation(ctx, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed (synthetic).", emailed: true });
   await uploadDocument(ctx, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged (synthetic)") });
   await recordCrms(ctx, id);

@@ -6,7 +6,7 @@
  */
 import type { Db } from "./db";
 import { lagosDate, lagosParts } from "./time";
-import { cutoffTime } from "./domain/cutoff";
+import { bankHolidays, cutoffTime, isBusinessDay } from "./domain/cutoff";
 import { approvedAmount, dueLabel, invoiceMethod, preSteps, type PreStep } from "./domain/pdo-desk";
 import type { AppRow } from "./domain/assignment";
 
@@ -94,8 +94,8 @@ export async function cutoffStatus(q: Db, now: Date): Promise<{ label: string; p
   const p = lagosParts(now);
   const left = h * 60 + m - (p.hour * 60 + p.minute);
   const at = `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
-  const weekend = p.weekday === 0 || p.weekday === 6;
-  if (weekend || left <= 0) return { label: `Cut-off ${at} · passed, new work runs next business day`, passed: true };
+  const closed = !isBusinessDay(p.year, p.month, p.day, await bankHolidays(q));
+  if (closed || left <= 0) return { label: `Cut-off ${at} · passed, new work runs next business day`, passed: true };
   return { label: `Cut-off ${at} · ${ageLabel(left)} left`, passed: false };
 }
 

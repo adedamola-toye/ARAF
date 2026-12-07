@@ -30,8 +30,8 @@ import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
 import { acceptedRevisionAfter, amountCeiling, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
-import { checkInitiation, decideFinalBooking, decideLevelOne, initiateFinalBooking, pdoDecide, startLevelOne, submitPostDisbursement } from "./two-level";
-import { crmsRecordedByPdo, decidePreDisbursement } from "./pdo-desk";
+import { checkInitiation, decideFinalBooking, decideLevelOne, initiateFinalBooking, pdoDecide, startLevelOne, submitPostDisbursement, adoptTwoLevel } from "./two-level";
+import { crmsRecordedByPdo, decidePreDisbursement, enterPreDisbursement } from "./pdo-desk";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -1062,6 +1062,12 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       if (app.active_correction_id) {
         await resolveCorrection(tx, ctx, app.active_correction_id, "RESUBMITTED");
         app.active_correction_id = null;
+      }
+      // Two-level disbursement: the Pre-disbursement Officer reviews the pack (no Credit Officer 3 step).
+      await adoptTwoLevel(tx, app);
+      if (app.disbursement_flow === "TWO_LEVEL") {
+        await enterPreDisbursement(tx, ctx, app);
+        return "Offer and contract pack submitted to the Pre-disbursement Officer.";
       }
       let co3: string | null = app.pack_co3_id;
       if (!co3) for (const id of [app.first_reviewer_id, app.second_reviewer_id]) if (id && (await holdsRole(tx, id, "CREDIT_OFFICER_3"))) co3 = id;
