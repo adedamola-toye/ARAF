@@ -22,7 +22,7 @@ export const WB_GROUPS = {
   offer: ["OFFER_PREPARATION", "CO3_PACK_REVIEW"],
   disbursement: ["DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING", "DISBURSEMENT_CONFIRMATION", "DISBURSEMENT_CLOSURE", "COMPLETION", "VENDOR_CONFIRMATION"],
   closed: ["CLOSED", "REJECTED", "COMPLETED", "WITHDRAWN", "EXPIRED"],
-} as const satisfies Record<string, readonly Stage[]>;
+} as const satisfies Record<string, readonly string[]>;
 export type WbGroup = keyof typeof WB_GROUPS;
 
 export const WB_GROUP_LABELS: Record<WbGroup, string> = {
@@ -34,11 +34,11 @@ export const WB_GROUP_LABELS: Record<WbGroup, string> = {
   closed: "Closed or declined",
 };
 
-export const WB_TERMINAL_STAGES: readonly Stage[] = WB_GROUPS.closed;
+export const WB_TERMINAL_STAGES: readonly string[] = WB_GROUPS.closed;
 export const WB_TERMINAL_IN = "('CLOSED','REJECTED','COMPLETED','WITHDRAWN','EXPIRED')";
 
 /** Stages at which the closing document checklist is checked. */
-export const WB_CHECKLIST_STAGES: readonly Stage[] = [
+export const WB_CHECKLIST_STAGES: readonly string[] = [
   "OFFER_PREPARATION",
   "CO3_PACK_REVIEW",
   "DISBURSEMENT_CHECK",
@@ -313,7 +313,7 @@ export async function wbFacets(q: Db, staffId: string, access: WbAccess): Promis
 }
 
 export interface WbStageCount {
-  stage: Stage;
+  stage: string;
   label: string;
   count: number;
   amountKobo: string;
@@ -321,15 +321,28 @@ export interface WbStageCount {
 
 async function stageCounts(q: Db, where: string, params: unknown[]): Promise<WbStageCount[]> {
   const rows = (
-    await q.query<{ stage: Stage; n: number; amount: string }>(`SELECT a.stage, count(*)::int AS n, coalesce(sum(a.requested_amount_kobo),0)::text AS amount FROM applications a WHERE ${where} GROUP BY a.stage`, params)
+    await q.query<{ stage: string; n: number; amount: string }>(`SELECT a.stage, count(*)::int AS n, coalesce(sum(a.requested_amount_kobo),0)::text AS amount FROM applications a WHERE ${where} GROUP BY a.stage`, params)
   ).rows;
+  const labels = STAGE_LABELS as Record<string, string>;
   const by = new Map(rows.map((r) => [r.stage, r]));
-  return STAGES.filter((s) => by.has(s)).map((s) => ({ stage: s, label: STAGE_LABELS[s], count: by.get(s)!.n, amountKobo: by.get(s)!.amount }));
+  const ordered: WbStageCount[] = [];
+  for (const s of STAGES) {
+    const r = by.get(s);
+    if (!r) continue;
+    ordered.push({ stage: s, label: labels[s] ?? s, count: r.n, amountKobo: r.amount });
+    by.delete(s);
+  }
+  // Stages present in the data but not in this build's STAGES (for example a workflow stage added on another
+  // branch) are still reported rather than silently dropped.
+  for (const [s, r] of by) {
+    ordered.push({ stage: s, label: labels[s] ?? s.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()), count: r.n, amountKobo: r.amount });
+  }
+  return ordered;
 }
 
 export function groupTotals(byStage: WbStageCount[]): Record<WbGroup, number> {
   const out = Object.fromEntries(Object.keys(WB_GROUPS).map((k) => [k, 0])) as Record<WbGroup, number>;
-  for (const s of byStage) for (const [g, stages] of Object.entries(WB_GROUPS) as [WbGroup, readonly Stage[]][]) if (stages.includes(s.stage)) out[g] += s.count;
+  for (const s of byStage) for (const [g, stages] of Object.entries(WB_GROUPS) as [WbGroup, readonly string[]][]) if (stages.includes(s.stage)) out[g] += s.count;
   return out;
 }
 
