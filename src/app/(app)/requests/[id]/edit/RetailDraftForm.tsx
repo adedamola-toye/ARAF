@@ -101,7 +101,7 @@ interface InsurancePrompt {
   requestedKobo: number;
 }
 
-function Buttons({ isCorrection, setIntent, dirty, insurance }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null }) {
+function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
   const { pending } = useFormStatus();
   const dialog = useRef<HTMLDialogElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -146,7 +146,10 @@ function Buttons({ isCorrection, setIntent, dirty, insurance }: { isCorrection: 
                 className="btn btn-primary"
                 onClick={() => {
                   dialog.current?.close();
-                  flushSync(() => setIntent("submit"));
+                  flushSync(() => {
+                    setIntent("submit");
+                    onAdvised();
+                  });
                   button.current?.form?.requestSubmit();
                 }}
               >
@@ -182,6 +185,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const [bvn, setBvn] = useState("");
   const [tin, setTin] = useState("");
   const [intent, setIntentRaw] = useState("save");
+  const [insuranceAdvised, setInsuranceAdvised] = useState(false);
   const [attempted, setAttempted] = useState(props.isCorrection);
   const setIntent = (v: string) => {
     if (v === "submit") setAttempted(true);
@@ -336,6 +340,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         <input type="hidden" name="taskId" value={props.taskId} />
         <input type="hidden" name="idempotencyKey" value={key} />
         <input type="hidden" name="intent" value={intent} />
+        <input type="hidden" name="insuranceAdvised" value={insuranceAdvised ? "1" : ""} />
         <input type="hidden" name="payload" value={payload} />
         <FormMessages state={state.ok ? { ...state, message: intent === "save" ? "Draft saved." : state.message } : state} />
 
@@ -888,7 +893,7 @@ export function RetailDraftForm(props: RetailFormProps) {
             </div>
           )}
           {dirty && <p className="small muted">You have unsaved changes; saving refreshes the checklist.</p>}
-          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
+          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
         </section>
       </form>
     </div>

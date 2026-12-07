@@ -11,6 +11,8 @@ import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-c
 import { acknowledgeCreditException, proceedWithReason } from "@/server/domain/credit-exception";
 import { invalid } from "@/server/errors";
 import { parseNairaToKobo } from "@/server/money";
+import { insuranceFundingQuote, recordInsuranceFundingAdvice } from "@/server/domain/insurance";
+import { db } from "@/server/db";
 import type { ApplicantType } from "@/server/domain/application-data";
 import type { FulfilmentKind } from "@/server/domain/products";
 
@@ -115,10 +117,14 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
     const parsed = parseRetailPayload(str(fd, "payload"));
     const r = await saveRetailDraft(ctx, appId, { data: parsed.data, structure: parsed.structure, bvn: parsed.bvn, tin: parsed.tin, directors: parsed.directors, repaymentAccount: parsed.repaymentAccount });
     savedAt = r.savedAt;
+    let insurance: Awaited<ReturnType<typeof insuranceFundingQuote>> = null;
     if (intent === "submit") {
+      insurance = await insuranceFundingQuote(db, appId);
+      if (insurance && str(fd, "insuranceAdvised") !== "1") throw invalid("Confirm that you have told the customer to fund their AltBank account for insurance, then submit.");
       const taskId = str(fd, "taskId");
       if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey") });
       else await submitApplication(ctx, appId, str(fd, "idempotencyKey"));
+      if (insurance) await recordInsuranceFundingAdvice(ctx, appId, insurance);
     }
   } catch (e) {
     return toActionError(e);
