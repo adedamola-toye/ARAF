@@ -5,7 +5,7 @@ import { themePreference } from "../_lib/theme";
 import { BankMark, Footer, Wordmark } from "@/components/Brand";
 import { AppearanceOptions } from "@/components/Appearance";
 import { IdleWatcher } from "@/components/IdleWatcher";
-import { MobileNavToggle, NavLink, WorkspaceSelect } from "@/components/NavLink";
+import { MobileNavToggle, NavGroup, NavLink, WorkspaceSelect } from "@/components/NavLink";
 import { ROLE_LABELS, isInitiatorRole, type Role } from "@/server/domain/roles";
 import { config } from "@/server/config";
 import { db } from "@/server/db";
@@ -282,8 +282,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         )}
         {(alt.any || altMigration || altLocations || altPortfolio) && (
-          <div className="nav-section">
-            <span className="nav-title">Altphones</span>
+          <NavGroup title="Altphones" base="/altphones">
             {alt.originator && (altWs || !isInitiatorRole(ws)) && (
               <>
                 <NavLink href="/altphones" exact icon={<Smartphone {...ic} />}>
@@ -329,11 +328,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Altphones settings
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {wb.any && (
-          <div className="nav-section">
-            <span className="nav-title">WakeelBoost</span>
+          <NavGroup title="WakeelBoost" base="/wakeelboost">
             <NavLink href="/wakeelboost" exact icon={<Briefcase {...ic} />}>
               Overview
             </NavLink>
@@ -370,10 +368,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Settings
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
-        <div className="nav-section">
-          <span className="nav-title">CRM</span>
+        <NavGroup title="CRM" base="/crm">
           <NavLink href="/crm" exact icon={<Headset {...ic} />}>
             CRM Home
           </NavLink>
@@ -425,10 +422,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               CRM configuration
             </NavLink>
           )}
-        </div>
+        </NavGroup>
         {staffOk && (
-          <div className="nav-section">
-            <span className="nav-title">Staff Salary Advance</span>
+          <NavGroup title="Staff Salary Advance" base={["/staff-request", "/staff-financing", "/admin/salary-register"]}>
             <NavLink href="/staff-request" count={myOfferCount} icon={<BadgeCent {...ic} />}>
               My salary advance
             </NavLink>
@@ -442,11 +438,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Salary register
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {staffRetired && (staffQueueCount > 0 || roles.includes("SALARY_REGISTER_ADMIN") || isAdmin) && (
-          <div className="nav-section">
-            <span className="nav-title">Salary advance (retired)</span>
+          <NavGroup title="Salary advance (retired)" base={["/staff-financing", "/admin/salary-register"]}>
             {staffQueueCount > 0 && (
               <NavLink href="/staff-financing" count={staffQueueCount} icon={<ListChecks {...ic} />}>
                 Disbursements to finish
@@ -457,11 +452,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Repayments and records
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {isAdmin && (
-          <div className="nav-section">
-            <span className="nav-title">Administration</span>
+          <NavGroup title="Administration" base={["/admin", "/vendors"]}>
             <NavLink href="/admin" exact icon={<LayoutGrid {...ic} />}>
               Overview
             </NavLink>
@@ -540,7 +534,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/audit" icon={<History {...ic} />}>
               Audit trail
             </NavLink>
-          </div>
+          </NavGroup>
         )}
         <div className="nav-foot small muted">Internal use only</div>
       </nav>
