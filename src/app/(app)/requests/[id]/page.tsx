@@ -1086,8 +1086,8 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const generated = c.documents.filter((d) => d.category === "GENERATED_OFFER");
       const pdfs = c.documents.filter((d) => d.category === "GENERATED_OFFER_PDF");
       const signed = c.documents.filter((d) => d.category === "SIGNED_OFFER");
-      // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
-      // owner needs the Kafala bond; WakeelBoost does not).
+      // The pack follows the same checklist the server enforces for this product (WakeeLBoost needs the bank's
+      // document list; the lien on the financed goods is an ARAF vendor-financing requirement).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
       const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
       const ins = await insuranceInstruction(db, app.id);
@@ -1141,7 +1141,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const evidence = docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
       body.push(
         <ul key="cl" className="checklist">
-          <Check ok={has("INSURANCE_SIGNED")}>Customer-signed insurance document (from initiator)</Check>
+          <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee (from initiator)</Check>
           <Check ok={evidence}>Separate evidence of insurance (uploaded by you)</Check>
         </ul>,
       );

@@ -17,7 +17,7 @@ import { saveCorporateGsiTemplate } from "@/server/domain/document-settings";
 import { buildGsiPdf, GSI_DECLARATIONS } from "@/server/domain/closing-pdfs";
 import { completeConfirmation, dispatchForApplication, invoiceConfirmationBlocker, returnConfirmation } from "@/server/domain/invoice-confirmation";
 import { removeDocument, uploadDocument } from "@/server/domain/documents";
-import { checklistStatus, saveChecklist, STANDARD_CHECKLIST } from "@/server/domain/closing-checklist";
+import { VENDOR_FINANCING_CHECKLIST, checklistStatus, isConfirmation, saveChecklist, STANDARD_CHECKLIST } from "@/server/domain/closing-checklist";
 import { archiveOne, runFacilityArchives, updateHandover } from "@/server/domain/facility-archive";
 import { explainAccess } from "@/app/(app)/requests/new/catalogue";
 import { DomainError } from "@/server/errors";
@@ -37,6 +37,8 @@ beforeEach(async () => {
 afterEach(() => setCreditBureauForTests(undefined));
 
 const app = async (id: string) => (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
+const vendorDocs = () =>
+  VENDOR_FINANCING_CHECKLIST.filter((i) => i.required && !isConfirmation(i.code) && i.code !== "GENERATED_OFFER").map((i) => i.code);
 const vf = (o: Partial<Parameters<typeof createRetailCase>[0]> = {}) =>
   createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000), ...o });
 async function fails(p: Promise<unknown>, code?: string) {
@@ -338,19 +340,19 @@ describe("14–17. Invoice confirmation", () => {
 });
 
 describe("18–19. Closing checklist and disbursement readiness", () => {
-  it("Vendor Financing (business) needs the core pack plus undated cheques and the domiciliation undertaking; Remita is optional until the Super Admin requires it", async () => {
+  it("Vendor Financing (business) needs the core pack plus undated cheques, the domiciliation undertaking and lien documentation; Remita is optional until the Super Admin requires it", async () => {
     const id = await vf();
     await toOfferPreparation(id);
     const st = await checklistStatus(db, await app(id));
     expect(st.find((i) => i.code === "REMITA_MANDATE")?.required).toBe(false);
     const rm = await ctxFor(RM);
     for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
-    await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Missing: .*undated cheques.*domiciliation undertaking.*insurance/i);
+    await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Missing: .*undated cheques.*domicile business proceeds.*Takaful/i);
     const admin = await ctxFor("superadmin@altbank.ng");
     const { DEFAULT_CHECKLISTS } = await import("@/server/domain/closing-checklist");
     await saveChecklist(admin, "VENDOR_FINANCING:BUSINESS_OWNER", DEFAULT_CHECKLISTS["VENDOR_FINANCING:BUSINESS_OWNER"].map((i) => (i.code === "REMITA_MANDATE" ? { ...i, required: true } : i)), "Remita mandates are now mandatory for vendor financing.");
     void STANDARD_CHECKLIST;
-    for (const c of ["INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of vendorDocs()) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/Remita/);
     await uploadDocument(rm, { applicationId: id, category: "REMITA_MANDATE", filename: "remita.pdf", data: makePdf("remita") });
     await confirmClosing(rm, id);
@@ -385,7 +387,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     await toOfferPreparation(id);
     const rm = await ctxFor(RM);
     await uploadDocument(rm, { applicationId: id, category: "SUPPLIER_INVOICE", filename: "inv.pdf", data: makePdf("inv") });
-    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"]) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+    for (const c of vendorDocs()) await uploadDocument(rm, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     const co3 = await openTaskOf(id);

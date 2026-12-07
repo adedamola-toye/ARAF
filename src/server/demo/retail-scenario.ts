@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../db";
 import { ctxFor, makePdf, openTaskOf, act, confirmClosing } from "./scenario";
 import { uploadDocument } from "../domain/documents";
+import { checklistItems, checklistKey, isConfirmation } from "../domain/closing-checklist";
 import { proposeProductConfig, decideProductConfig, effectiveConfig, INITIAL_PRODUCT_CONFIGS, type ProductConfig } from "../domain/products";
 import { createRetailDraft, saveRetailDraft, saveProposal, recordFinalAssessment, PROPOSAL_FIELDS, type ProposalContent } from "../domain/retail";
 import { submitApplication, performTaskAction } from "../domain/workflow";
@@ -236,8 +237,14 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);
   await generateOffer(ctx, id);
-  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
-    await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
+  const current = (await db.query("SELECT workflow, product_code, customer_profile FROM applications WHERE id = $1", [id])).rows[0];
+  const items = await checklistItems(db, checklistKey(current));
+  const have = new Set(
+    (await db.query<{ category: string }>("SELECT DISTINCT category FROM documents WHERE application_id = $1 AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL", [id])).rows.map((r) => r.category),
+  );
+  for (const item of items) {
+    if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
   }
   await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
