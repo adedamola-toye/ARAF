@@ -165,6 +165,60 @@ export async function wakeelboostOpenCount(q: Db, staffId: string, access?: WbAc
   return Number(r.rows[0]?.n ?? 0);
 }
 
+/** Open tasks assigned to this person for WakeelBoost cases (sidebar badge). */
+export async function wakeelboostQueueCount(q: Db, staffId: string): Promise<number> {
+  const r = await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks t JOIN applications a ON a.id = t.application_id WHERE t.status = 'OPEN' AND t.assignee_id = $1 AND a.workflow = $2", [
+    staffId,
+    WB_WORKFLOW,
+  ]);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+export interface WbOpenTask {
+  task_id: string;
+  application_id: string;
+  ref: string;
+  customer_name: string | null;
+  requested_amount_kobo: string | null;
+  stage: Stage;
+  assignee_role: string;
+  assignee_name: string | null;
+  entered_at: Date;
+  required_action: string;
+  waiting_secs: number;
+  target_hours: number | null;
+}
+
+/** Open WakeelBoost tasks in a person's scope, oldest first. Used by the WB queue and oversight pages. */
+export async function wbOpenTasks(q: Db, staffId: string, access: WbAccess, opts: { mine?: boolean; stage?: string | null; limit?: number } = {}): Promise<WbOpenTask[]> {
+  const { where, params } = await scopeWhere(q, staffId, access);
+  const conditions = [where, "t.status = 'OPEN'"];
+  const args = [...params];
+  if (opts.mine) {
+    args.push(staffId);
+    conditions.push(`t.assignee_id = $${args.length}`);
+  }
+  if (opts.stage) {
+    args.push(opts.stage);
+    conditions.push(`t.stage = $${args.length}`);
+  }
+  const limit = Math.min(Math.max(opts.limit ?? 500, 1), 2000);
+  return (
+    await q.query<WbOpenTask>(
+      `SELECT t.id AS task_id, t.application_id, a.ref, a.customer_name, a.requested_amount_kobo::text AS requested_amount_kobo,
+              t.stage, t.assignee_role, s.full_name AS assignee_name, t.entered_at, t.required_action,
+              extract(epoch FROM (now() - t.entered_at))::float8 AS waiting_secs, st.target_hours
+         FROM tasks t JOIN applications a ON a.id = t.application_id
+         LEFT JOIN staff s ON s.id = t.assignee_id
+         LEFT JOIN service_targets st ON st.stage = t.stage
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY t.entered_at ASC
+        LIMIT ${limit}`,
+      args,
+    )
+  ).rows;
+}
+
 export interface WbCaseRow {
   id: string;
   ref: string;

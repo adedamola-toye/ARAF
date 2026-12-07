@@ -13,7 +13,7 @@ import { signOutAction, switchWorkspaceAction } from "./shell-actions";
 import { retailScope as retailScopeFor } from "@/server/retail-reports";
 import { viewsFor, staffActionCount } from "@/server/staff/views";
 import { altphonesAccess, reviewQueueCount } from "@/server/altphones/views";
-import { wakeelboostAccess, wakeelboostOpenCount } from "@/server/wakeelboost/views";
+import { wakeelboostAccess, wakeelboostOpenCount, wakeelboostQueueCount } from "@/server/wakeelboost/views";
 import { PWA_VIEW_ROLES } from "@/server/paywitharaf/roles";
 import { portfolioAccess } from "@/server/altphones/portfolio";
 import { migrationAccess } from "@/server/altphones/migration";
@@ -53,6 +53,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const alt = await altphonesAccess(db, session.staffId);
   const wb = await wakeelboostAccess(db, session.staffId);
   const wbOpen = wb.any ? await wakeelboostOpenCount(db, session.staffId, wb) : 0;
+  const wbQueue = wb.any ? await wakeelboostQueueCount(db, session.staffId) : 0;
   const altPortfolio = await portfolioAccess(db, session.staffId);
   const altMigration = (await migrationAccess(db, session.staffId)).view;
   const altLocations = (await locationAccess(db, session.staffId)).view;
@@ -336,8 +337,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/wakeelboost" exact icon={<Briefcase {...ic} />}>
               Overview
             </NavLink>
+            {wb.initiator && (
+              <NavLink href="/wakeelboost/new" icon={<FilePlus2 {...ic} />}>
+                New request
+              </NavLink>
+            )}
+            <NavLink href="/wakeelboost/queue" count={wbQueue} icon={<Inbox {...ic} />}>
+              My queue
+            </NavLink>
             <NavLink href="/wakeelboost/requests" count={wbOpen} icon={<ClipboardList {...ic} />}>
               All requests
+            </NavLink>
+            <NavLink href="/wakeelboost/processed" icon={<ListChecks {...ic} />}>
+              Processed
+            </NavLink>
+            <NavLink href="/wakeelboost/booked" icon={<BookCheck {...ic} />}>
+              Booked
             </NavLink>
             <NavLink href="/wakeelboost/documents" icon={<FileCheck2 {...ic} />}>
               Documents
@@ -345,6 +360,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/wakeelboost/reports" icon={<BarChart3 {...ic} />}>
               Reports
             </NavLink>
+            {wb.oversight && (
+              <NavLink href="/wakeelboost/oversight" icon={<Gauge {...ic} />}>
+                Oversight
+              </NavLink>
+            )}
             {wb.settings && (
               <NavLink href="/wakeelboost/settings" icon={<Settings2 {...ic} />}>
                 Settings

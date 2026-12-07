@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, FileText, GitBranch, Landmark, Lock, Percent, Settings2 } from "lucide-react";
+import { ArrowRight, FileText, FileWarning, GitBranch, Landmark, Lock, Percent, Settings2, ShieldCheck, Timer } from "lucide-react";
 import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { wakeelboostAccess } from "@/server/wakeelboost/views";
@@ -52,6 +52,27 @@ const ITEMS = [
     href: "/admin/templates",
     link: "Open offer templates",
     Icon: FileText,
+  },
+  {
+    title: "SeedFi credit policy",
+    text: "Seed Score bands shared by WakeelBoost and the other products, with the credit-check result the workflow uses.",
+    href: "/altphones/manage",
+    link: "Open credit policy",
+    Icon: ShieldCheck,
+  },
+  {
+    title: "Credit score exceptions",
+    text: "Requests submitted with a reason after a low SeedFi score.",
+    href: "/reports/credit-exceptions",
+    link: "Open credit exceptions",
+    Icon: FileWarning,
+  },
+  {
+    title: "Service targets",
+    text: "How long each stage may wait before it is reported as overdue.",
+    href: "/admin/service-targets",
+    link: "Open service targets",
+    Icon: Timer,
   },
 ];
 
