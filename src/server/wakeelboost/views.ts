@@ -52,7 +52,8 @@ export const WB_CHECKLIST_STAGES: readonly string[] = [
 
 const REVIEWER_ROLES = [
   "RBE",
-  "UNIT_HEAD",
+  // WakeelBoost merger (Dec 2026): the Unit Head for WakeelBoost is Payments and Collections, not Retail Sales.
+  "UNIT_HEAD_PAYMENTS_COLLECTIONS",
   "CREDIT_OFFICER_1",
   "CREDIT_OFFICER_2",
   "CREDIT_OFFICER_3",
@@ -87,7 +88,7 @@ export async function wakeelboostAccess(q: Db, staffId: string): Promise<WbAcces
   const held = new Set<string>(roles.map((r) => r.role));
   const admin = held.has("SUPER_ADMIN");
   const reporting = roles.filter((r) => r.role === "REPORTING_ADMIN");
-  const oversight = admin || held.has("DIVISIONAL_HEAD") || held.has("EXECUTIVE_VIEW") || reporting.length > 0;
+  const oversight = admin || held.has("DIVISIONAL_HEAD") || held.has("UNIT_HEAD_PAYMENTS_COLLECTIONS") || held.has("EXECUTIVE_VIEW") || reporting.length > 0;
   const regions = reporting.length && reporting.every((r) => !!r.region) ? [...new Set(reporting.map((r) => r.region!))] : null;
   const initiator = LEGACY_INITIATOR_ROLES.some((r) => held.has(r));
   const reviewer = REVIEWER_ROLES.some((r) => held.has(r));

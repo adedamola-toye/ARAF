@@ -16,6 +16,8 @@ export const STAGES = [
   "DISBURSEMENT_CHECK",
   "DISBURSEMENT_CORRECTION",
   "DISBURSEMENT_BOOKING",
+  "DISBURSEMENT_CONFIRMATION",
+  "DISBURSEMENT_CLOSURE",
   "COMPLETION",
   "VENDOR_CONFIRMATION",
   "CLOSED",
@@ -57,9 +59,11 @@ export const STAGE_LABELS: Record<Stage, string> = {
   OFFER_PREPARATION: "Offer pack preparation",
   CO3_PACK_REVIEW: "Credit Officer 3 pack review",
   DISBURSEMENT_CHECK: "Disbursement check (DO1)",
-  DISBURSEMENT_CORRECTION: "Disbursement correction (CO3)",
+  DISBURSEMENT_CORRECTION: "Disbursement correction (credit / disbursement reviewer)",
   DISBURSEMENT_BOOKING: "Disbursement booking (DO2)",
-  COMPLETION: "Complete process (CO3)",
+  DISBURSEMENT_CONFIRMATION: "Disbursement confirmation (DO1)",
+  DISBURSEMENT_CLOSURE: "Disbursement closure (DO2)",
+  COMPLETION: "Complete process (post-disbursement confirmation)",
   VENDOR_CONFIRMATION: "RM disbursement confirmation (vendor payment)",
   CLOSED: "Closed",
   REJECTED: "Rejected",
@@ -97,7 +101,9 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   DISBURSEMENT_CHECK: "Check documents, confirm Logged CRMS and select Okay",
   DISBURSEMENT_CORRECTION: "Resolve disbursement correction and resubmit to DO1",
   DISBURSEMENT_BOOKING: "Record disbursement and click Disbursed",
-  COMPLETION: "Complete Process",
+  DISBURSEMENT_CONFIRMATION: "Confirm the post-disbursement documents and continue",
+  DISBURSEMENT_CLOSURE: "Close the disbursement and complete the process",
+  COMPLETION: "Confirm the post-disbursement documents and queue the closure pack",
   VENDOR_CONFIRMATION: "Upload evidence of delivery or acquisition and confirm vendor payment",
   CLOSED: "—",
   REJECTED: "—",
@@ -233,6 +239,9 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
         return ["INITIATE_BOOKING", "RETURN"];
       case "FINAL_BOOKING_APPROVAL":
         return ["APPROVE_BOOKING", "RETURN"];
+      case "DISBURSEMENT_CONFIRMATION":
+      case "DISBURSEMENT_CLOSURE":
+        return ["APPROVE"];
       case "DISBURSEMENT_CHECK":
         return ["OKAY", "SEND_FOR_CORRECTION", "RETURN", "REJECT"];
       case "PAYMENT_RECONCILIATION":

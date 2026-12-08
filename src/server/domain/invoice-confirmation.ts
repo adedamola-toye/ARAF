@@ -105,7 +105,7 @@ export async function dispatchForApplication(appId: string, now = new Date()): P
       applicationId: appId,
       to: [officer.email],
       subject: `Invoice Confirmation — ${customer} — ${app.ref}`,
-      text: `Dear ${officer.full_name},\n\nThe following ${label.toLowerCase()} requires confirmation with the issuer before disbursement.\n\nCustomer: ${customer}\nFacility Reference: ${app.ref}\nProduct: ${app.product_label ?? "WakeelBoost"}\nDocument: ${inv.filename} (version ${inv.version_no})\n\nOpen the request in ARAF to view the invoice, upload the issuer's response and mark it Confirmation Completed, or return it with a reason.\n\n${link(id)}\n\nRegards,\nARAF — Retail Asset Factory\nThe Alternative Bank`,
+      text: `Dear ${officer.full_name},\n\nThe following ${label.toLowerCase()} requires confirmation with the issuer before disbursement.\n\nCustomer: ${customer}\nCustomer account: ${app.customer_account_number ?? app.repayment_account?.accountNumber ?? "not recorded"}\nFacility Reference: ${app.ref}\nProduct: ${app.product_label ?? "WakeelBoost"}\nDocument: ${inv.filename} (version ${inv.version_no})\n\nOpen the request in ARAF to view the invoice, upload the issuer's response and mark it Confirmation Completed, or return it with a reason.\n\n${link(id)}\n\nRegards,\nARAF — Retail Asset Factory\nThe Alternative Bank`,
     });
     await notify(tx, now, { recipientId: officer.id, kind: "INVOICE_CONFIRMATION_ASSIGNED", title: `Invoice confirmation — ${app.ref}`, body: `${label} for ${customer} is awaiting your confirmation.`, applicationId: appId, link: `/invoice-confirmation/${id}`, dedupeKey: `ic-assigned:${id}:${inv.id}` });
     await notify(tx, now, { recipientId: app.initiator_id, kind: "INVOICE_CONFIRMATION_SENT", title: `Invoice sent for confirmation — ${app.ref}`, body: `${label} (${inv.filename}) was sent to the Invoice Confirmation Officer.`, applicationId: appId, link: `/requests/${appId}`, dedupeKey: `ic-sent:${id}:${inv.id}` });
@@ -153,11 +153,13 @@ export interface IcRow {
   response_document_id: string | null;
   initiator_id: string;
   initiator_name: string | null;
+  customer_account_number: string | null;
+  repayment_account: { accountNumber?: string } | null;
   lock_version: number;
   created_at: Date;
 }
 
-const SELECT = `SELECT ic.*, a.ref, a.customer_name, a.product_label, a.initiator_id, d.filename AS invoice_filename, d.category AS invoice_category,
+const SELECT = `SELECT ic.*, a.ref, a.customer_name, a.product_label, a.customer_account_number, a.repayment_account, a.initiator_id, d.filename AS invoice_filename, d.category AS invoice_category,
     o.full_name AS officer_name, cb.full_name AS completed_by_name, i.full_name AS initiator_name
   FROM invoice_confirmations ic JOIN applications a ON a.id = ic.application_id JOIN documents d ON d.id = ic.invoice_document_id
   LEFT JOIN staff o ON o.id = ic.officer_id LEFT JOIN staff cb ON cb.id = ic.completed_by LEFT JOIN staff i ON i.id = a.initiator_id`;

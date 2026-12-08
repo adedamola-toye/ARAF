@@ -585,6 +585,8 @@ export interface TaskActionInput {
    * the transaction; it records the Core Banking references and evidence.
    */
   disbursement?: { dealNumber?: string; initiationRef?: string; ledgerAccount?: string; amountKobo?: number; transactionRef?: string; valueDate?: string; remarks?: string } | null;
+  /** Retail initiator: what was changed when resubmitting a returned request. */
+  reworkNote?: string | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {
@@ -630,6 +632,10 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
           const hold = await activeHold(tx, app.id);
           if (hold) throw gate(`On hold: ${hold.reason}. Release the hold first.`);
+        }
+        const reworkNote = (input.reworkNote ?? "").trim();
+        if (reworkNote && app.workflow === "RETAIL" && task.stage === "INITIATOR_CORRECTION" && app.active_correction_id) {
+          await tx.query("UPDATE corrections SET rework_note = $2, rework_note_at = $3 WHERE id = $1 AND resolved_at IS NULL", [app.active_correction_id, reworkNote.slice(0, 4000), ctx.now]);
         }
         const message = await dispatch(tx, ctx, app, task, input, reason);
         await persistApp(tx, app, ctx.now);

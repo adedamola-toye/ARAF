@@ -3,8 +3,9 @@
  *
  *   DRAFT → [OSS_REVIEW (Delight Officer route)] → TEAM_LEAD_REVIEW → HRS_REVIEW → [HEAD_OF_UNIT_APPROVAL]
  *     → FIRST_CREDIT_REVIEW → SECOND_CREDIT_REVIEW → UNIT_HEAD_REVIEW → DIVISIONAL_HEAD_REVIEW
- *     → OFFER_PREPARATION → CO3_PACK_REVIEW → DISBURSEMENT_CHECK → DISBURSEMENT_BOOKING (facility booked)
- *     → PAYMENT_RECONCILIATION (payment confirmed with evidence and reconciled) → COMPLETION → FULFILMENT → COMPLETED
+ *     → OFFER_PREPARATION (customer signs and returns; RM uploads the pack) → DISBURSEMENT_CHECK (DO1)
+ *     → DISBURSEMENT_BOOKING (DO2 books and records the disbursement) → FULFILMENT (RM post-disbursement docs)
+ *     → COMPLETION (credit reviewer confirms) → DISBURSEMENT_CONFIRMATION (DO1) → DISBURSEMENT_CLOSURE (DO2) → COMPLETED
  *
  * Business review routes are configured independently of credit appraisal. Every transition runs inside the
  * caller's transaction (see workflow.ts) with idempotency, row locks and lock_version.
@@ -53,6 +54,7 @@ import { supersedeIfCleared } from "./credit-exception";
 import {
   activeCorrection,
   completeTask,
+  createCorrection,
   ensureWorkingVersion,
   assertCanEdit,
   lockApp,
@@ -316,6 +318,47 @@ export async function saveRetailDraft(ctx: Ctx, appId: string, input: RetailDraf
 async function draftConfig(q: Db, app: Pick<AppRow, "product_code" | "product_config_id" | "submitted_at" | "stage">, now: Date): Promise<ProductConfigRow | null> {
   if (app.stage === "DRAFT" || !app.product_config_id) return app.product_code ? effectiveConfig(q, app.product_code, now) : null;
   return configById(q, app.product_config_id);
+}
+
+export interface OfferPackDetailsInput {
+  customerAccountNumber: string;
+  disbursementLedgerAccount: string;
+}
+
+/**
+ * The RM records the customer's account number (needed by invoice confirmation) and the disbursement ledger
+ * account before submitting the offer pack. Recorded on the request, so booking and reports read the same values.
+ */
+export async function saveOfferPackDetails(ctx: Ctx, appId: string, input: OfferPackDetailsInput) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  return withTx(async (tx) => {
+    const app = await lockApp(tx, appId);
+    if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can record these details.");
+    if (!["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(app.stage))
+      throw gate("These details can be changed only while the offer pack is being prepared or corrected.");
+    const customerAccountNumber = String(input.customerAccountNumber ?? "").replace(/\s+/g, "");
+    const disbursementLedgerAccount = String(input.disbursementLedgerAccount ?? "").trim();
+    const errors: Record<string, string> = {};
+    if (!/^\d{10}$/.test(customerAccountNumber)) errors.customerAccountNumber = "Enter the customer's 10-digit account number.";
+    if (disbursementLedgerAccount.length < 2 || disbursementLedgerAccount.length > 120) errors.disbursementLedgerAccount = "Enter the disbursement ledger account.";
+    if (Object.keys(errors).length) throw invalid("Check the disbursement details.", errors);
+    await tx.query(
+      "UPDATE applications SET customer_account_number = $2, disbursement_ledger_account = $3, updated_at = $4 WHERE id = $1",
+      [appId, customerAccountNumber, disbursementLedgerAccount, ctx.now],
+    );
+    const ra = app.repayment_account;
+    if (ra && ra.accountNumber !== customerAccountNumber) {
+      await tx.query("UPDATE applications SET repayment_account = $2 WHERE id = $1", [appId, JSON.stringify({ ...ra, accountNumber: customerAccountNumber })]);
+    }
+    await audit(tx, ctx, {
+      action: "OFFER_PACK_DETAILS_RECORDED",
+      applicationId: appId,
+      stage: app.stage,
+      details: { customerAccountLast4: customerAccountNumber.slice(-4), disbursementLedgerAccount },
+    });
+    return { savedAt: ctx.now.toISOString() };
+  });
 }
 
 // ------------------------------------------------------------------ readiness (what blocks submission)
@@ -803,7 +846,6 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 }
 
 // ------------------------------------------------------------------ material change / resubmission
-
 /** Returns from the final credit stages re-enter the review chain (Team Lead then credit), never straight back to that stage. */
 const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 
@@ -1107,6 +1149,8 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       const seq = structureRules(rules, app.financing_structure)?.contractSequence ?? [];
       const missing = await missingRequired(tx, app);
       if (missing.length) throw gate(`The offer and contract pack is incomplete. Missing: ${missing.join(", ")}.`);
+      if (!(app.customer_account_number ?? "").trim()) throw gate("Enter the customer's account number before submitting the offer pack.");
+      if (!(app.disbursement_ledger_account ?? "").trim()) throw gate("Enter the disbursement ledger account before submitting the offer pack.");
       if (seq.length && !input.contractStepsConfirmed) throw gate(`Confirm the contractual steps were completed in order: ${seq.join(" → ")}.`);
       await recordDecision(tx, ctx, app, task, "SUBMIT_PACK", reason);
       await completeTask(tx, ctx, task, "SUBMIT_PACK", { contractSequence: seq, contractStepsConfirmed: !!input.contractStepsConfirmed });
@@ -1129,6 +1173,17 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     }
     case "DISBURSEMENT_CHECK": {
       if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
+      if (a === "SEND_FOR_CORRECTION") {
+        // Keep the same request. The credit reviewer who owns the disbursement confirmation reviews it,
+        // then it comes back to the same Disbursement Officer 1. Never re-enter as a new request.
+        await createCorrection(tx, ctx, app, task, "DISBURSEMENT_CORRECTION", reason!, null);
+        await recordDecision(tx, ctx, app, task, a, reason);
+        await completeTask(tx, ctx, task, a);
+        const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CORRECTION", { preferred: app.first_reviewer_id });
+        if (chosen.staffId) app.first_reviewer_id = chosen.staffId;
+        await moveTo(tx, ctx, app, "DISBURSEMENT_CORRECTION", chosen, reason ?? undefined);
+        return "Sent for correction to the credit reviewer. It returns to Disbursement Officer 1 afterwards.";
+      }
       if (a !== "OKAY") return null;
       const ben = await beneficiaryRevalidation(tx, app, ctx.now);
       if (ben.length) throw gate(`Beneficiary revalidation required before disbursement: ${ben.join(" ")} Return the request to the initiator to update the beneficiary (this triggers re-approval).`);
@@ -1160,6 +1215,23 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     case "DISBURSEMENT_BOOKING":
       if (a === "REJECT") return null; // shared decline handling
       return bookFacility(tx, ctx, app, task, input);
+    case "DISBURSEMENT_CONFIRMATION": {
+      await recordDecision(tx, ctx, app, task, a, reason);
+      await completeTask(tx, ctx, task, a);
+      const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CLOSURE", { preferred: app.do2_id });
+      app.do2_id = chosen.staffId;
+      await moveTo(tx, ctx, app, "DISBURSEMENT_CLOSURE", chosen);
+      return "Disbursement confirmed by Disbursement Officer 1. Sent to Disbursement Officer 2 for closure.";
+    }
+    case "DISBURSEMENT_CLOSURE": {
+      await recordDecision(tx, ctx, app, task, a, reason);
+      await completeTask(tx, ctx, task, a);
+      await tx.query("UPDATE applications SET completed_at = $2, repayment_prompts_active_at = $2 WHERE id = $1", [app.id, ctx.now]);
+      await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
+      await audit(tx, ctx, { action: "DISBURSEMENT_CLOSED", applicationId: app.id, stage: task.stage, details: { closedBy: ctx.actor!.staffId } });
+      await moveTo(tx, ctx, app, "COMPLETED", null);
+      return "Disbursement closed. The process is complete.";
+    }
     case "PAYMENT_RECONCILIATION":
       return reconcilePayment(tx, ctx, app, task, input);
     // Two-level disbursement (Dec 2026)
