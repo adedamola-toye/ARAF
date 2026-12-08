@@ -137,9 +137,9 @@ describe("RETAIL_CX_V1 approval chain", () => {
     await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    await act(id, "APPROVE"); // Unit Head (before the CX review)
     await recordFinal(id);
     await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
-    await act(id, "APPROVE"); // Unit Head
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Correct the customer's address." });
     expect(await openTaskOf(id)).toMatchObject({ stage: "INITIATOR_CORRECTION", email: "rm.bola@altbank.ng" });

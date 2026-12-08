@@ -860,11 +860,16 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     return `Material change detected${changes.length ? ` (${changes.join(", ")})` : ""}: business and credit approvals and any offer were invalidated; the request restarts at ${stageLabel(app.stage, app.approval_policy).toLowerCase()}.`;
   }
   // A final credit reviewer returned it to the initiator: after the rework the case re-enters the review
-  // chain at the Team Lead (then credit), not straight back to the stage that returned it.
-  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
+  // chain at the Team Lead (then credit), not straight back to the stage that returned it. "Final" depends on
+  // the route: under the CX policy the Unit Head reviews before credit, so a Unit Head return goes back to the
+  // Unit Head like any business review.
+  const route = await retailRoute(tx, app, ctx.now);
+  const creditAt = route.all.findIndex((s) => s === "FIRST_CREDIT_REVIEW" || s === "CX_CREDIT_REVIEW");
+  const fromAt = (route.all as readonly string[]).indexOf(corr.from_stage);
+  const afterCredit = creditAt < 0 || fromAt < 0 || fromAt > creditAt;
+  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage) && afterCredit) {
     await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
     app.active_correction_id = corr.parent_id;
-    const route = await retailRoute(tx, app, ctx.now);
     const resumeStage: Stage = route.stages.includes("TEAM_LEAD_REVIEW") ? "TEAM_LEAD_REVIEW" : "FIRST_CREDIT_REVIEW";
     const at = route.all.indexOf(resumeStage);
     await invalidateRetailRework(tx, ctx, app, "Returned after final credit approval: re-review on resubmission", at < 0 ? route.all : route.all.slice(at));
