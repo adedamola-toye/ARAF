@@ -10,7 +10,7 @@ import { requireUser } from "../../../_lib/auth";
 import { db } from "@/server/db";
 import { DomainError } from "@/server/errors";
 import { getCase } from "@/server/domain/views";
-import { signDocumentLink, CATEGORY_LABEL, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, type DocumentRow } from "@/server/domain/documents";
+import { signDocumentLink, CATEGORY_LABEL, docLabel, DOC_CATEGORIES, UPLOADABLE_BY_STAGE, RETAIL_UPLOADABLE_BY_STAGE, type DocumentRow } from "@/server/domain/documents";
 import { checklistStatus } from "@/server/domain/closing-checklist";
 import { STAGE_LABELS, stageLabel, ACTION_LABELS, allowedActions, type Stage, type TaskAction } from "@/server/domain/stages";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
@@ -44,6 +44,8 @@ import { FacilityTimeline } from "./FacilityTimeline";
 import { ReadingNote, ReadingPanel } from "./DocumentReading";
 import { documentReadingView, type DocumentReadingView } from "@/server/domain/document-reader";
 import { RecordsCard } from "./RecordsCard";
+import { IntelligenceReview } from "./IntelligenceReview";
+import { reviewView } from "@/server/domain/intelligence-review";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
@@ -137,6 +139,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const rawTab = sp.tab ? TAB_ALIASES[sp.tab] ?? sp.tab : "overview";
   const tab = (TABS.find(([k]) => k === rawTab)?.[0] ?? "overview") as (typeof TABS)[number][0];
   const fi = await loadFi(c, session.staffId, roles);
+  const intel = c.app.workflow === "RETAIL" ? await reviewView(db, c.app.id, session.staffId) : null;
   const previewDoc = sp.doc ? c.documents.find((d) => d.id === sp.doc) ?? null : null;
   const link = (docId: string, mode: "view" | "download") => signDocumentLink(docId, session.staffId, session.sessionId, mode);
   const tabHref = (t: string, extra: SP = {}) => {
@@ -290,7 +293,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           {tab === "overview" && (retail ? <RetailOverview c={c} /> : <Overview c={c} data={data} />)}
           {tab === "documents" && <Documents c={c} reading={await documentReadingView(db, c.app.id)} link={link} tabHref={tabHref} previewId={previewDoc?.id ?? null} myTask={myTask} isInitiator={isInitiator} showEarlier={sp.earlier === "1"} />}
           {tab === "assessment" && (retail ? <RetailAssessmentTab c={c} /> : <Assessment c={c} />)}
-          {tab === "intelligence" && <FinancialIntelligenceTab c={c} s={fi} link={link} />}
+          {tab === "intelligence" && (
+            <>
+              {intel && <IntelligenceReview v={intel} appId={app.id} />}
+              <FinancialIntelligenceTab c={c} s={fi} link={link} />
+            </>
+          )}
           {tab === "activity" && (
             <>
               <History c={c} link={link} />
@@ -601,7 +609,7 @@ function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, 
               {f.docs.filter((d) => !d.superseded_at || previewId === d.id || showEarlier).map((d) => (
               <tr key={d.id} className={previewId === d.id ? "selected-row" : undefined}>
                 <td className="small" data-label="Document" style={{ minWidth: 200 }}>
-                  <strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong>
+                  <strong>{docLabel(d)}</strong>
                   <div style={{ wordBreak: "break-all" }}>{d.filename} <span className="muted">· {(Number(d.size_bytes) / 1024).toFixed(0)} KB</span></div>
                   {d.generated && <span className="badge badge-blue">Generated · template v{d.template_version}</span>}
                   {d.meta?.photoCategory && <div className="muted">Angle: {d.meta.photoCategory.replace(/_/g, " ").toLowerCase()}</div>}
@@ -668,7 +676,7 @@ function Preview({ doc, link, closeHref }: { doc: DocumentRow; link: (id: string
     <div className="card">
       <div className="card-head">
         <h2 style={{ fontSize: "0.95rem" }}>
-          {CATEGORY_LABEL[doc.category]} · v{doc.version_no} {doc.superseded_at && <span className="badge">Superseded</span>}
+          {docLabel(doc)} · v{doc.version_no} {doc.superseded_at && <span className="badge">Superseded</span>}
         </h2>
         <div className="row">
           <a className="btn btn-sm" href={link(doc.id, "download")}><Download {...ic} />Download</a>
@@ -683,7 +691,7 @@ function Preview({ doc, link, closeHref }: { doc: DocumentRow; link: (id: string
         doc.mime_type === "text/html" ? (
           <iframe className="preview-frame" src={src} title={`Preview of ${doc.filename}`} sandbox="" />
         ) : (
-          <DocViewer src={src} mime={doc.mime_type} title={`${CATEGORY_LABEL[doc.category] ?? doc.category}: ${doc.filename}`} />
+          <DocViewer src={src} mime={doc.mime_type} title={`${docLabel(doc)}: ${doc.filename}`} />
         )
       ) : (
         <p className="muted">This file type cannot be previewed in the browser. Use Download.</p>
@@ -799,7 +807,7 @@ function History({ c, link }: { c: Case; link: (id: string, mode: "view" | "down
               <tbody>
                 {c.documents.map((d: Case["documents"][number]) => (
                   <tr key={d.id}>
-                    <td data-label="Document"><strong>{CATEGORY_LABEL[d.category] ?? d.category}</strong><div className="small">{d.filename} <span className="muted">· v{d.version_no}</span></div></td>
+                    <td data-label="Document"><strong>{docLabel(d)}</strong><div className="small">{d.filename} <span className="muted">· v{d.version_no}</span></div></td>
                     <td className="small" data-label="Stage">{d.stage ? stageLabel(d.stage as Stage, c.app.approval_policy) : "—"}</td>
                     <td className="small" data-label="Uploaded by">{d.uploader_name ?? "—"}{d.uploaded_role ? <div className="muted">{ROLE_LABELS[d.uploaded_role as Role] ?? d.uploaded_role}</div> : null}</td>
                     <td className="small" data-label="Uploaded">{formatLagos(d.uploaded_at)}</td>
@@ -1086,8 +1094,8 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const generated = c.documents.filter((d) => d.category === "GENERATED_OFFER");
       const pdfs = c.documents.filter((d) => d.category === "GENERATED_OFFER_PDF");
       const signed = c.documents.filter((d) => d.category === "SIGNED_OFFER");
-      // The pack follows the same checklist the server enforces for this product (a Vendor Financing business
-      // owner needs the Kafala bond; WakeelBoost does not).
+      // The pack follows the same checklist the server enforces for this product (WakeeLBoost needs the bank's
+      // document list; the lien on the financed goods is an ARAF vendor-financing requirement).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
       const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
       const ins = await insuranceInstruction(db, app.id);
@@ -1141,7 +1149,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const evidence = docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
       body.push(
         <ul key="cl" className="checklist">
-          <Check ok={has("INSURANCE_SIGNED")}>Customer-signed insurance document (from initiator)</Check>
+          <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee (from initiator)</Check>
           <Check ok={evidence}>Separate evidence of insurance (uploaded by you)</Check>
         </ul>,
       );

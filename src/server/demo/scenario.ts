@@ -226,7 +226,12 @@ export async function preparePack(appId: string, now = new Date()) {
   const t = await openTaskOf(appId);
   const ctx = await ctxFor(t.email!, now);
   await generateOffer(ctx, appId);
-  for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED"]) {
+  const required = ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "INSURANCE_SIGNED"];
+  const have = new Set(
+    (await db.query<{ category: string }>("SELECT DISTINCT category FROM documents WHERE application_id = $1 AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL", [appId])).rows.map((r) => r.category),
+  );
+  for (const c of required) {
+    if (have.has(c)) continue;
     await uploadDocument(ctx, { applicationId: appId, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
   await confirmClosing(ctx, appId);

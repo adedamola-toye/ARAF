@@ -115,6 +115,7 @@ export interface FinFilters {
 }
 
 const CATEGORY: Record<string, string> = { BUSINESS_OWNER: "Business", SALARY_EARNER: "Salaried" };
+const APPROVAL_ROUTE_STAGES = ["DRAFT", "BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "CX_CREDIT_REVIEW", "INITIATOR_CORRECTION", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "AMOUNT_CONFIRMATION"];
 const POST_APPROVAL = ["OFFER_PREPARATION", "CO3_PACK_REVIEW", "DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING", "PAYMENT_RECONCILIATION", "COMPLETION", "FULFILMENT", "VENDOR_CONFIRMATION", "COMPLETED", "CLOSED"];
 
 /**
@@ -204,7 +205,10 @@ export async function financingFacts(q: Db, scope: Scope, f: FinFilters = {}): P
     )
   ).rows;
   const facts: FinFact[] = rows.map((r) => {
-    const approved = POST_APPROVAL.includes(r.stage) || !!r.approved_at;
+    // A Unit Head can approve before the credit review (bank process flow, Dec 2026): a request still on its
+    // approval route is not approved yet, whatever decisions it already has.
+    // (Retail only; WakeelBoost keeps its existing reporting.)
+    const approved = POST_APPROVAL.includes(r.stage) || (!!r.approved_at && !(r.product_code && APPROVAL_ROUTE_STAGES.includes(r.stage)));
     const disbursed = r.disbursed_kobo !== null;
     const completed = ["COMPLETED", "CLOSED"].includes(r.stage);
     const declined = r.stage === "REJECTED";

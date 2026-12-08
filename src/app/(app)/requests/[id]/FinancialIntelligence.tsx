@@ -291,7 +291,7 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
           </p>
           <p className={rs.sysMeta}>
             <span>
-              Started by <b>{ROLE_LABELS[a.initiated_role as Role] ?? a.initiated_role}</b> {formatLagos(a.created_at)}
+              Started by <b>{a.initiated_role === "ARAF_INTELLIGENCE" ? "ARAF Intelligence (on submission)" : ROLE_LABELS[a.initiated_role as Role] ?? a.initiated_role}</b> {formatLagos(a.created_at)}
             </span>
             {a.completed_at && (
               <span>

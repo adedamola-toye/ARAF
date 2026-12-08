@@ -33,7 +33,7 @@ export async function holdsRole(q: Db, staffId: string, role: string): Promise<b
  *     disbursement officers) - handoffs never remove historical access;
  *   - a member of an approved Legal / Shariah Compliance closure group whose group received the
  *     case's closure pack (requires the LEGAL_REVIEWER / SHARIAH_REVIEWER role).
- *   - the Super Admin (every request);
+ *   - the Super Admin (every request); retail leadership and the Divisional Head (every submitted retail request);
  *   - a supervisor of the originator (Team Lead, Unit Head, Divisional Head, RBE, Merchant Officer Head), or a
  *     Unit Head for requests in their region or pinned to them (see supervision()).
  */
@@ -69,7 +69,7 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
          EXISTS (SELECT 1 FROM a WHERE a.assigned_rm_id = $1 AND EXISTS (SELECT 1 FROM mine WHERE role = 'RM')) AS assigned_rm,
          EXISTS (SELECT 1 FROM a JOIN mine ON mine.role = 'TEAM_LEAD' AND mine.team IS NOT NULL AND mine.team = a.team WHERE a.stage <> 'DRAFT') AS team,
          EXISTS (SELECT 1 FROM a JOIN locations l ON l.id = a.outlet_location_id WHERE l.oss_staff_id = $1 AND a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role = 'OUTLET_SERVICE_SUPERVISOR')) AS outlet,
-         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role IN ('HEAD_OF_RETAIL_SALES','HEAD_OF_UNIT'))) AS leadership,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role IN ('HEAD_OF_RETAIL_SALES','HEAD_OF_UNIT','DIVISIONAL_HEAD'))) AS leadership,
          EXISTS (SELECT 1 FROM policy_exceptions pe WHERE pe.application_id = $2 AND pe.approver_role IN (SELECT role FROM mine)) AS exception,
          EXISTS (SELECT 1 FROM facilities f WHERE f.application_id = $2 AND EXISTS (SELECT 1 FROM mine WHERE role = 'COLLECTIONS_OFFICER')) AS collections,
          EXISTS (SELECT 1 FROM applications cxapp

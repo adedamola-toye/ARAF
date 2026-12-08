@@ -68,7 +68,7 @@ export interface FacilityRow {
 }
 
 /** Apply the chosen repayment method to the monthly affordability schedule. */
-function scheduleForMethod(
+export function scheduleForMethod(
   schedule: { seq: number; dueDate: string | null; amountKobo: number }[],
   totalPayableKobo: number,
   tenorMonths: number,
@@ -374,7 +374,8 @@ export async function recordFulfilmentTask(ctx: Ctx, appId: string, kind: Fulfil
 
 /** A clean evidence-of-delivery / acquisition document is on file for the request. */
 export async function hasAcquisitionEvidence(q: Tx, appId: string): Promise<boolean> {
-  return !!(await q.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'FULFILMENT_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL LIMIT 1", [appId])).rowCount;
+  // The two-level flow's asset delivery form is evidence of delivery too.
+  return !!(await q.query("SELECT 1 FROM documents WHERE application_id = $1 AND category IN ('FULFILMENT_EVIDENCE','ASSET_DELIVERY_FORM') AND scan_status = 'CLEAN' AND superseded_at IS NULL LIMIT 1", [appId])).rowCount;
 }
 
 export async function completeFulfilment(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
