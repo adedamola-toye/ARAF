@@ -42,6 +42,7 @@ import { savedIntelligence } from "@/server/domain/financial-intelligence";
 import { savedRecommendation } from "@/server/domain/credit-recommendation";
 import { verifiedDefaults } from "./FinancialIntelligence";
 import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
+import { reviewView } from "@/server/domain/intelligence-review";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, OfferPackDetailsForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
 
@@ -424,6 +425,21 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   const effective = app.product_code ? await effectiveConfig(db, app.product_code, now) : null;
   const gapsNow = effective ? configGaps(effective.config, { profile: app.customer_profile as CustomerProfile, structure: app.financing_structure }) : [];
   if (app.suspended_at) body.push(<Blocked key="susp">Suspended: {app.suspension_reason}. Actions are paused.</Blocked>);
+  // ARAF Intelligence can require the RM to explain a point. No approver can move the request until the RM
+  // answers, so say so here (the RM sees the form in the ARAF Intelligence tab, not this "waiting" notice).
+  const intelView = app.workflow === "RETAIL" && task.assignee_id !== app.initiator_id ? await reviewView(db, app.id, task.assignee_id) : null;
+  const openIntelJustify = intelView ? intelView.review.items.filter((i) => i.kind === "JUSTIFY" && !intelView.answers[i.key]) : [];
+  if (openIntelJustify.length) {
+    body.push(
+      <div key="intel-wait" className="alert alert-warn" role="status">
+        <AlertTriangle className="icon" aria-hidden="true" />
+        <span>
+          <strong>Waiting for the RM to justify {openIntelJustify.length} ARAF Intelligence point{openIntelJustify.length === 1 ? "" : "s"} before this request can move.</strong>{" "}
+          {openIntelJustify.map((i) => i.title).join("; ")}. <Link href={`/requests/${app.id}?tab=intelligence`}>Open the ARAF Intelligence report</Link>.
+        </span>
+      </div>,
+    );
+  }
   const openExc = await openCreditException(db, app.id);
   if (openExc && ackSlot(openExc, stage)) {
     body.push(
@@ -673,7 +689,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else {
         const uh = stage === "UNIT_HEAD_REVIEW";
         const label = uhFirst ? "Approve and send to CX review" : uh ? "Approve for Disbursement" : "Approve (credit)";
-        body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label={label} doneHref={doneHref} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : label === "Approve (credit)" ? "Concur and approve" : label)} />);
+        body.push(<TaskButton key="p" hidden={hidden} action="APPROVE" label={label} doneHref={doneHref} disabled={openIntelJustify.length > 0} verify={verifyFor("APPROVE", stage === "DIVISIONAL_HEAD_REVIEW" ? "Final approval" : label === "Approve (credit)" ? "Concur and approve" : label)} />);
       }
       if (uhFirst) secondary.push(["RETURN", "Return to the RM", false]);
       else if (stage !== "SECOND_CREDIT_REVIEW" || route === 1) secondary.push(["RETURN", "Return to the first credit reviewer", false]);
