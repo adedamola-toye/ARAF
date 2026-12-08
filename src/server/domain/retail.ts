@@ -781,8 +781,8 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   (app as { submitted_at: Date | null }).submitted_at = ctx.now;
   await tx.query("UPDATE applications SET submitted_at = $2 WHERE id = $1", [app.id, ctx.now]);
   await recordRequestLedger(tx, app, ctx.now);
-  if ((app.initiator_role === "TEAM_LEAD" || app.initiator_role === "UNIT_HEAD") && cfg.config.approvalPolicy !== "RETAIL_CX_V1")
-    throw gate("Team Leads and Unit Heads can submit only products on the CX approval policy, which routes their requests to independent reviewers.");
+  // Every retail request takes the single route (Dec 2026), which sends Team Lead and Unit Head requests
+  // to independent reviewers, so they may submit any retail product.
   // Use the initiator's current state/team so a draft created before a role move is routed correctly.
   await refreshInitiatorScope(tx, app);
   // The approval policy and the approval workflow version are pinned at first submission and kept for the life of the request.

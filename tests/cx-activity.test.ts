@@ -45,7 +45,6 @@ beforeEach(async () => {
 describe("CX reviewer activity", () => {
   it("records what the CX reviewer decided and how long the request waited", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase();
     await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
@@ -67,7 +66,6 @@ describe("CX reviewer activity", () => {
 
   it("filters by reviewer and action", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase();
     if ((await openTaskOf(id)).stage === "UNIT_HEAD_REVIEW") await act(id, "APPROVE", {});
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });

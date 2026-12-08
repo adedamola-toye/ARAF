@@ -37,7 +37,6 @@ beforeEach(async () => {
 describe("one-time return prompt", () => {
   it("is shown once to the holder of the correction task and only they can mark it seen", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
     await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
@@ -72,7 +71,6 @@ describe("one-time return prompt", () => {
 describe("returned requests go back to the reviewer who returned them", () => {
   it("CX policy: with two CX reviewers, resubmission returns to the one who treated it", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
     for (let i = 0; i < 3; i++) {
       const id = await vfCase("TL");
@@ -90,7 +88,6 @@ describe("returned requests go back to the reviewer who returned them", () => {
 describe("CX review comment on approval", () => {
   it("is required, and is recorded with the decision for the approvers who follow", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", MGMT);
     await act(id, "APPROVE", {}); // Unit Head first

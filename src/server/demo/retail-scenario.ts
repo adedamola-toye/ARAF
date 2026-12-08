@@ -193,6 +193,8 @@ export async function driveBusinessReview(id: string, now = new Date()) {
     else if (t.stage === "TEAM_LEAD_REVIEW") await act(id, "RECOMMEND", { reason: "Viable proposal; DSR within threshold.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true }, now);
     else if (t.stage === "HRS_REVIEW") await act(id, "ENDORSE", { reason: "Terms compliant with product rules; endorsed." }, now);
     else if (t.stage === "HEAD_OF_UNIT_APPROVAL") await act(id, "APPROVE", { reason: "Business approval granted for credit processing." }, now);
+    // Single retail route (Dec 2026): the Unit Head approves before credit.
+    else if (t.stage === "UNIT_HEAD_REVIEW") await act(id, "APPROVE", { reason: "Approved for credit review." }, now);
     else return;
   }
 }

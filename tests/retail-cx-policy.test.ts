@@ -42,7 +42,6 @@ beforeEach(async () => {
 describe("RETAIL_CX_V1 approval chain", () => {
   it("RM-originated: Team Lead certification → Unit Head → CX credit review → Divisional Head → offer", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     expect((await app(id)).approval_policy).toBe("RETAIL_CX_V1");
     expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
@@ -66,7 +65,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("Team Lead-originated: never certified by the originator; goes to independent CX credit review", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
     expect((await app(id)).initiator_role).toBe("TEAM_LEAD");
     expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
@@ -78,7 +76,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("Unit Head-originated: moves forward to CX credit review, then the Divisional Head; never another Unit Head", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     await addStaff("uh.two@altbank.ng", "Second Unit-Head", "UNIT_HEAD"); // even with another Unit Head available
     const id = await vfCase("UH");
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
@@ -93,6 +90,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("holds the request in the exception queue when no CX Credit Reviewer is eligible; Super Admin rights never approve", async () => {
     await cxConfig();
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'CX_CREDIT_REVIEWER'");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     await act(id, "APPROVE", {}); // Unit Head
@@ -105,7 +103,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("CX can return to the initiator; the Unit Head can reject", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
     await act(id, "APPROVE", {}); // Unit Head
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
@@ -119,7 +116,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("a CX reviewer's correction returns to the same CX reviewer when the initiator resubmits", async () => {
     await cxConfig();
-    const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const cx = (await db.query("SELECT id FROM staff WHERE email = 'cx.one@altbank.ng'")).rows[0].id as string;
     const id = await vfCase("TL");
     await act(id, "APPROVE", {}); // Unit Head
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
@@ -134,7 +131,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("a Divisional Head return goes to the initiator; the rework resumes at the Team Lead and then credit", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     await act(id, "APPROVE"); // Unit Head (before the CX review)
@@ -153,7 +149,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("a material correction keeps the CX reviewer for the fresh credit review", async () => {
     await cxConfig();
-    const cx = await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const cx = (await db.query("SELECT id FROM staff WHERE email = 'cx.one@altbank.ng'")).rows[0].id as string;
     const id = await vfCase("TL");
     await act(id, "APPROVE", {}); // Unit Head
     await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
@@ -170,18 +166,17 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect((await app(id)).first_reviewer_id).toBe(cx);
   });
 
-  it("products still on the standard chain keep it; Team Leads cannot submit them", async () => {
+  it("every retail request takes the single route, even when the product is still set to the standard chain", async () => {
     await cxConfig("STANDARD");
     const id = await vfCase("RM");
-    expect((await app(id)).approval_policy).toBe("STANDARD");
+    expect((await app(id)).approval_policy).toBe("RETAIL_CX_V1");
     await act(id, "RECOMMEND", { reason: "Analysis verified; recommended.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
-    expect((await openTaskOf(id)).stage).toBe("HRS_REVIEW");
-    await expect(vfCase("TL")).rejects.toMatchObject({ code: "GATE" });
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    expect((await app(await vfCase("TL"))).approval_policy).toBe("RETAIL_CX_V1");
   });
 
   it("the CX reviewer can return the request to the Unit Head; once cleared it comes straight back to the same CX reviewer", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     const uh = (await openTaskOf(id)).email;
@@ -198,7 +193,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("before the CX review, a Unit Head return goes to the RM", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     await act(id, "RETURN", { reason: "Attach the signed call memo." });
@@ -209,7 +203,6 @@ describe("RETAIL_CX_V1 approval chain", () => {
 
   it("the Unit Head can suggest a lower amount before the CX review, never a higher one, and it caps the CX assessment", async () => {
     await cxConfig();
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
     await expect(act(id, "PROPOSE_AMOUNT", { reason: "Pending facility elsewhere (CRMS).", proposedAmountKobo: N(2_500_000) })).rejects.toMatchObject({ code: "VALIDATION" });

@@ -116,6 +116,9 @@ describe("Merchant Officer Lead / Head originating retail products", () => {
     const t = await openTaskOf(id);
     expect([t.stage, t.email]).toEqual(["MO_HEAD_REVIEW", "mo.head@altbank.ng"]);
     await act(id, "ENDORSE", { reason: "Reviewed the vendor, customer and amount; endorsed for credit." });
+    // Single retail route: the Unit Head approves before credit.
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
   });
 });

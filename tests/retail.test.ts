@@ -119,51 +119,45 @@ describe("product configuration", () => {
 // ------------------------------------------------------------------ routing
 
 describe("business review routing", () => {
-  it("Relationship Manager route: Team Lead → Head of Retail Sales → Head of Unit → credit", async () => {
+  it("Relationship Manager route (single retail route): Team Lead → Unit Head → one credit officer", async () => {
     await vf();
     const id = await vfCase();
     await driveBusinessReview(id);
     const s = await stages(id);
-    expect(s.map((x) => x.stage)).toEqual(["TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "FIRST_CREDIT_REVIEW"]);
-    expect(s.slice(0, 3).map((x) => x.email)).toEqual(["tl.lagos@altbank.ng", "hrs@altbank.ng", "hou@altbank.ng"]);
-    const kinds = (await db.query("SELECT stage, decision_kind FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
-    expect(kinds.every((k) => k.decision_kind === "BUSINESS_REVIEW")).toBe(true);
-    expect((await app(id)).route).toBe(2);
+    expect(s.map((x) => x.stage)).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW", "FIRST_CREDIT_REVIEW"]);
+    expect(s[0].email).toBe("tl.lagos@altbank.ng");
+    expect(s[2].email).toBe("cx.one@altbank.ng");
+    expect((await app(id)).approval_policy).toBe("RETAIL_CX_V1");
   });
 
-  it("Delight Officer route adds the Outlet Service Supervisor before both shared reviews", async () => {
+  it("a Delight Officer request takes the same single route and keeps the outlet and assigned RM", async () => {
     await vf();
     const id = await vfCase({ channel: "DO" });
     await driveBusinessReview(id);
     const s = await stages(id);
-    expect(s.map((x) => x.stage)).toEqual(["OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "FIRST_CREDIT_REVIEW"]);
-    expect(s[0].email).toBe("oss.yaba@altbank.ng");
-    expect(s[1].email).toBe("tl.lagos@altbank.ng");
+    // Single retail route: no separate Outlet Service Supervisor stage.
+    expect(s.map((x) => x.stage)).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW", "FIRST_CREDIT_REVIEW"]);
+    expect(s[0].email).toBe("tl.lagos@altbank.ng");
     const a = await app(id);
     expect(a.location_snapshot.outletName).toBe("Yaba Altbox");
     expect(a.assigned_rm_id).toBe(await staffId("rm.bola@altbank.ng"));
   });
 
-  it("a final credit return re-reviews from the Team Lead and keeps the OSS decision valid", async () => {
+  it("a Divisional Head return re-reviews from the Team Lead", async () => {
     await vf();
     const id = await vfCase({ channel: "DO" });
     await driveBusinessReview(id);
     await recordFinal(id);
     await act(id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified (synthetic)." });
-    await act(id, (await app(id)).route === 1 ? "APPROVE" : "PROCEED");
-    await act(id, "APPROVE"); // Unit Head
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Correct the customer address." });
     await act(id, "RESUBMIT");
     expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
     const dec = (await db.query("SELECT stage, action, invalidated_at FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
-    const oss = dec.filter((d) => d.stage === "OSS_REVIEW");
-    expect(oss.length).toBeGreaterThan(0);
-    expect(oss.every((d) => d.invalidated_at === null)).toBe(true);
     expect(dec.some((d) => d.stage === "TEAM_LEAD_REVIEW" && d.invalidated_at !== null)).toBe(true);
   });
 
-  it("an outlet with no supervisor goes to the visible assignment exception queue", async () => {
+  it("an outlet with no supervisor is flagged before submission; the single route then starts at the Team Lead", async () => {
     await vf();
     const id = await vfCase({ channel: "DO", outlet: "Wuse Altshop", submit: false });
     const r = await retailReadiness(db, id, new Date());
@@ -172,9 +166,7 @@ describe("business review routing", () => {
     await db.query("UPDATE role_assignments SET active = false WHERE role = 'OUTLET_SERVICE_SUPERVISOR'");
     await passRetailCreditChecks(await ctxFor("do.ife@altbank.ng"), id);
     await submitApplication(await ctxFor("do.ife@altbank.ng"), id, key());
-    const t = await openTaskOf(id);
-    expect(t.stage).toBe("OSS_REVIEW");
-    expect(t.assignee_id).toBeNull();
+    expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
   });
 
   it("a manual assignment to an unassigned Team Lead review records the Team Lead on the case", async () => {
@@ -327,22 +319,11 @@ describe("business review routing", () => {
     await expect(removeDocument(await ctxFor("tl.lagos@altbank.ng"), docs[1].id)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("Head of Unit is configurable: NOT_REQUIRED goes straight to credit; a person holding both HRS and HoU is never used twice", async () => {
+  it("the product's Head of Retail Sales and Head of Unit settings do not add stages to the single route", async () => {
     await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.businessReview.headOfUnitStage = "NOT_REQUIRED")));
     const id = await vfCase();
     await driveBusinessReview(id);
-    expect((await stages(id)).map((x) => x.stage)).toEqual(["TEAM_LEAD_REVIEW", "HRS_REVIEW", "FIRST_CREDIT_REVIEW"]);
-
-    await vf();
-    const hrs = await staffId("hrs@altbank.ng");
-    await db.query("INSERT INTO role_assignments (staff_id, role) VALUES ($1, 'HEAD_OF_UNIT')", [hrs]);
-    await db.query("UPDATE role_assignments SET active = false WHERE role = 'HEAD_OF_UNIT' AND staff_id <> $1", [hrs]);
-    const id2 = await vfCase();
-    await act(id2, "RECOMMEND", { reason: "Team Lead recommends this request.", visitComments: "Visited the business and confirmed operations.", rmPhotoConfirmed: true });
-    await act(id2, "ENDORSE", { reason: "Head of Retail Sales endorses this request." });
-    const t = await openTaskOf(id2);
-    expect(t.stage).toBe("HEAD_OF_UNIT_APPROVAL");
-    expect(t.assignee_id).toBeNull();
+    expect((await stages(id)).map((x) => x.stage)).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW", "FIRST_CREDIT_REVIEW"]);
   });
 
   it("business review comments, visit comments and RM photograph confirmation are enforced", async () => {
@@ -443,10 +424,10 @@ describe("Vendor Financing", () => {
   it("other documents: the RM names each one, several allowed, the name is shown in place of the category", async () => {
     await vf();
     const id = await vfCase({ submit: false });
-    const rm = await ctxFor("rm.bola@altbank.ng");
+    const rm = await ctxFor((await db.query("SELECT s.email FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1", [id])).rows[0].email);
     await uploadDocument(rm, { applicationId: id, category: "SUPPORTING", filename: "t.pdf", data: makePdf("tenancy"), meta: { description: "  Tenancy   agreement " } });
     await uploadDocument(rm, { applicationId: id, category: "SUPPORTING", filename: "r.pdf", data: makePdf("reference"), meta: { description: "Trade reference letter" } });
-    const rows = (await db.query("SELECT category, meta FROM documents WHERE application_id = $1 AND category = 'SUPPORTING' AND superseded_at IS NULL ORDER BY created_at", [id])).rows;
+    const rows = (await db.query("SELECT category, meta FROM documents WHERE application_id = $1 AND category = 'SUPPORTING' AND superseded_at IS NULL ORDER BY uploaded_at", [id])).rows;
     expect(rows.map((r) => r.meta.description)).toEqual(["Tenancy agreement", "Trade reference letter"]);
     expect(rows.map(docLabel)).toEqual(["Tenancy agreement", "Trade reference letter"]);
     expect(docLabel({ category: "SUPPORTING", meta: {} })).toBe("Other supporting document");
@@ -631,7 +612,7 @@ describe("material changes, access and independence", () => {
     expect(res.message).toMatch(/beneficiary/);
     expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
     const inv = (await db.query("SELECT stage FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL ORDER BY seq", [id])).rows.map((r) => r.stage);
-    expect(inv).toEqual(["TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"]);
+    expect(inv).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW"]);
     // non-material change (customer email) returns to the stage that asked
     await act(id, "RETURN", { reason: "Fix the email address" });
     await saveRetailDraft(rm, id, { data: { email: "amina.b@example.com" } });
@@ -647,10 +628,10 @@ describe("material changes, access and independence", () => {
     expect((await caseAccess(db, await staffId("hrs@altbank.ng"), id)).capacities).toContain("RETAIL_LEADERSHIP");
     expect((await caseAccess(db, await staffId("superadmin@altbank.ng"), id)).capacities).toContain("SUPER_ADMIN");
     expect((await caseAccess(db, await staffId("rm.ade@altbank.ng"), id)).canView).toBe(false);
-    // The Team Lead also holds the only first-credit-review role for route 2: they are excluded there.
+    // The Team Lead also holds the only credit reviewer role: they are excluded there.
     const tl = await staffId("tl.lagos@altbank.ng");
-    await db.query("UPDATE role_assignments SET active = false WHERE role = 'CREDIT_OFFICER_2'");
-    await db.query("INSERT INTO role_assignments (staff_id, role) VALUES ($1, 'CREDIT_OFFICER_2')", [tl]);
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'CX_CREDIT_REVIEWER'");
+    await db.query("INSERT INTO role_assignments (staff_id, role) VALUES ($1, 'CX_CREDIT_REVIEWER')", [tl]);
     await driveBusinessReview(id);
     const t = await openTaskOf(id);
     expect(t.stage).toBe("FIRST_CREDIT_REVIEW");
