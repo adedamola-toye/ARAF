@@ -692,7 +692,8 @@ export async function retailRoute(tx: Tx, app: AppRow, now: Date): Promise<Resol
     amountKobo: Number(app.requested_amount_kobo),
     initiatorRole: app.initiator_role,
     headOfUnitDistinct: cfg.config.businessReview.headOfUnitStage === "DISTINCT",
-    segment: app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
+    // The single retail route applies to every RM; the Non-DBC route only serves requests pinned to it earlier.
+    segment: isCx(app) ? null : app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
   });
 }
 
@@ -785,10 +786,13 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   // Use the initiator's current state/team so a draft created before a role move is routed correctly.
   await refreshInitiatorScope(tx, app);
   // The approval policy and the approval workflow version are pinned at first submission and kept for the life of the request.
-  // Non-DBC RMs follow the confirmed route (RBE → CX → Credit Officer by amount → E-commerce Unit Head → Divisional
-  // Head), so credit is routed by amount (the standard credit bands) whatever the product's business policy.
+  // The RM's classification (DBC / Non-DBC) is still pinned: it decides the Unit Head (regional or E-commerce).
   const routing = await pinRouting(tx, app);
-  app.approval_policy = routing.segment === "NON_DBC" ? "STANDARD" : cfg.config.approvalPolicy;
+  // Bank process flow (Dec 2026): every retail request follows one route, whatever the product or the RM's
+  // classification: Team Lead, Unit Head, one credit officer (CX Credit Reviewer), Divisional Head. Requests already
+  // submitted keep the route pinned at their submission.
+  void routing;
+  app.approval_policy = "RETAIL_CX_V1";
   await tx.query("UPDATE applications SET approval_policy = $2 WHERE id = $1", [app.id, app.approval_policy]);
   const wf = await pinWorkflow(tx, app, ctx.now);
   await audit(tx, ctx, { action: "REQUEST_SUBMITTED", actorRole: app.initiator_role, applicationId: app.id, customerId: app.customer_id, stage: "DRAFT", details: { versionId: app.current_version_id, product: app.product_code, configVersion: cfg.version, channel: app.initiator_role, approvalPolicy: app.approval_policy, workflowVersion: wf.version, workflowVersionId: wf.id } });
