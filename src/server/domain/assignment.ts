@@ -109,6 +109,9 @@ export interface AppRow {
   cx_reviewer_id?: string | null;
   /** Customer repayment account recorded at origination or before offer preparation. */
   repayment_account?: { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null;
+  /** Customer account number and disbursement ledger account captured before the offer pack is submitted. */
+  customer_account_number?: string | null;
+  disbursement_ledger_account?: string | null;
   suspended_at: Date | null;
   suspension_reason: string | null;
   business_approved_at?: Date | null;
@@ -157,6 +160,8 @@ export const STAGE_REVIEWER_COLUMN: Partial<Record<Stage, string>> = {
   COMPLETION: "pack_co3_id",
   DISBURSEMENT_CHECK: "do1_id",
   DISBURSEMENT_BOOKING: "do2_id",
+  DISBURSEMENT_CONFIRMATION: "do1_id",
+  DISBURSEMENT_CLOSURE: "do2_id",
 };
 
 export async function eligibleStaff(
@@ -322,6 +327,18 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
       return { roles: ["DIVISIONAL_HEAD"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.second_reviewer_id, ...(await priorApprovers(tx, app.id))] };
     case "PAYMENT_RECONCILIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.do2_id] };
+    case "DISBURSEMENT_CONFIRMATION":
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.do2_id] };
+    case "DISBURSEMENT_CLOSURE":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.do1_id] };
+    case "DISBURSEMENT_CORRECTION":
+      if (app.approval_policy === "RETAIL_CX_V1")
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming this request" };
+      return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
+    case "COMPLETION":
+      if (app.approval_policy === "RETAIL_CX_V1")
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming the post-disbursement documents" };
+      return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
     case "DISBURSEMENT_CHECK":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
     case "DISBURSEMENT_BOOKING":

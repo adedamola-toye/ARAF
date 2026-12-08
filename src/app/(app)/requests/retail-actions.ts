@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { toActionError, type ActionState } from "../../_lib/action";
-import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, type ProposalContent } from "@/server/domain/retail";
+import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, saveOfferPackDetails, type ProposalContent } from "@/server/domain/retail";
 import { submitApplication, performTaskAction } from "@/server/domain/workflow";
 import { proposeBeneficiary } from "@/server/domain/vendors";
 import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure } from "@/server/domain/retail-ops";
@@ -122,7 +122,7 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
       insurance = await insuranceFundingQuote(db, appId);
       if (insurance && str(fd, "insuranceAdvised") !== "1") throw invalid("Confirm that you have told the customer to fund their AltBank account for insurance, then submit.");
       const taskId = str(fd, "taskId");
-      if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey") });
+      if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey"), reworkNote: str(fd, "reworkNote") || null });
       else await submitApplication(ctx, appId, str(fd, "idempotencyKey"));
       if (insurance) await recordInsuranceFundingAdvice(ctx, appId, insurance);
     }
@@ -133,8 +133,20 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
   return { ok: true, message: "Draft saved.", data: { savedAt }, nonce: Date.now() };
 }
 
-export async function saveProposalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+export async function saveOfferPackDetailsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const { ctx } = await requireUser();
+  try {
+    await saveOfferPackDetails(ctx, str(fd, "applicationId"), {
+      customerAccountNumber: str(fd, "customerAccountNumber"),
+      disbursementLedgerAccount: str(fd, "disbursementLedgerAccount"),
+    });
+    return { ok: true, message: "Disbursement details saved.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function saveProposalAction(_p: ActionState, fd: FormData): Promise<ActionState> {  const { ctx } = await requireUser();
   try {
     const content: Partial<ProposalContent> = {};
     for (const [k, v] of fd.entries()) if (k.startsWith("p_") && typeof v === "string") (content as Record<string, string>)[k.slice(2)] = v;

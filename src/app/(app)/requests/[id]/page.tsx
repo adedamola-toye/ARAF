@@ -1170,8 +1170,16 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       body.push(<BookingForm key="b" hidden={hidden} approved={koboToNairaString(Number(app.requested_amount_kobo))} defaultDate={lagosDate(new Date())} doneHref={`/disbursements/${app.id}?done=1`} />);
       break;
     case "COMPLETION":
-      body.push(<p key="t" className="small" style={{ margin: 0 }}>Queues one closure email with the full document pack and transaction summary to Legal and Shariah Compliance, copying the initiator. The initiator then confirms vendor payment separately.</p>);
-      body.push(<TaskButton key="c" hidden={hidden} action="COMPLETE_PROCESS" label="Complete Process" confirm="Send the closure pack to Legal and Shariah Compliance and hand the request to the initiator for vendor payment confirmation?" doneHref={doneHref} />);
+      body.push(<p key="t" className="small" style={{ margin: 0 }}>The assigned reviewer confirms the post-disbursement documents. This queues one closure email with the full document pack and transaction summary to Legal and Shariah Compliance, copying the initiator, then sends the request back to Disbursement Officer 1.</p>);
+      body.push(<TaskButton key="c" hidden={hidden} action="COMPLETE_PROCESS" label="Confirm post-disbursement documents" confirm="Confirm the post-disbursement documents and queue the closure pack to Legal and Shariah Compliance?" doneHref={doneHref} />);
+      break;
+    case "DISBURSEMENT_CONFIRMATION":
+      body.push(<p key="t" className="small" style={{ margin: 0 }}>Disbursement Officer 1 confirms the post-disbursement confirmation from the credit reviewer. This sends the request to Disbursement Officer 2 for closure.</p>);
+      body.push(<TaskButton key="d1" hidden={hidden} action="APPROVE" label="Confirm disbursement (DO1)" doneHref={doneHref} />);
+      break;
+    case "DISBURSEMENT_CLOSURE":
+      body.push(<p key="t" className="small" style={{ margin: 0 }}>Disbursement Officer 2 closes the disbursement. The process is complete and the facility remains active until it is fully settled.</p>);
+      body.push(<TaskButton key="d2" hidden={hidden} action="APPROVE" label="Close disbursement (DO2)" confirm="Close the disbursement and mark the process complete?" doneHref={doneHref} />);
       break;
     case "VENDOR_CONFIRMATION": {
       const ev = c.documents.filter((d) => d.category === "FULFILMENT_EVIDENCE" && !d.superseded_at && d.scan_status === "CLEAN");

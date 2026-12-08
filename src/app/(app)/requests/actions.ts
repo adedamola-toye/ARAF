@@ -139,6 +139,7 @@ export async function taskActionAction(_p: ActionState, fd: FormData): Promise<A
       taskId: str(fd, "taskId"),
       action,
       reason: str(fd, "reason") || null,
+      reworkNote: str(fd, "reworkNote") || null,
       idempotencyKey: str(fd, "idempotencyKey"),
       expectedLockVersion: lv ? Number(lv) : null,
       invoiceLogged: fd.get("invoiceLogged") === "on" || fd.get("invoiceLogged") === "true",

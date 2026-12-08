@@ -42,7 +42,7 @@ import { savedRecommendation } from "@/server/domain/credit-recommendation";
 import { verifiedDefaults } from "./FinancialIntelligence";
 import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
-import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
+import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, OfferPackDetailsForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | string | null | undefined) => (k === null || k === undefined || k === "" ? "" : koboToNairaString(Number(k)).replace(/\.00$/, ""));
@@ -51,10 +51,10 @@ export const RETAIL_MILESTONES: { label: string; stages: Stage[] }[] = [
   { label: "Initiation", stages: ["DRAFT", "INITIATOR_CORRECTION"] },
   { label: "Business review", stages: ["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"] },
   { label: "Credit", stages: ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "AMOUNT_CONFIRMATION"] },
-  { label: "Offer & contract", stages: ["OFFER_PREPARATION", "CO3_PACK_REVIEW"] },
+  { label: "Offer & contract", stages: ["OFFER_PREPARATION"] },
   { label: "Pre-disbursement & booking", stages: ["DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING"] },
-  { label: "Payment", stages: ["PAYMENT_RECONCILIATION", "COMPLETION"] },
-  { label: "Fulfilment", stages: ["FULFILMENT", "COMPLETED"] },
+  { label: "Post-disbursement", stages: ["FULFILMENT", "COMPLETION", "DISBURSEMENT_CONFIRMATION", "DISBURSEMENT_CLOSURE"] },
+  { label: "Completed", stages: ["COMPLETED"] },
 ];
 
 /** KYC information the Team Lead reviews for Vendor Financing (within existing access permissions). */
@@ -397,14 +397,14 @@ export async function RetailAssessmentTab({ c }: { c: Case }) {
 }
 
 export function retailDocReviewable(stage: string) {
-  return ["OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "CO3_PACK_REVIEW", "DISBURSEMENT_CHECK"].includes(stage);
+  return ["OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "CO3_PACK_REVIEW", "DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "COMPLETION"].includes(stage);
 }
 export { DocReview };
 
 /** Retail action panel. Returns null for stages handled by the shared panel (CO3 pack review, disbursement correction, completion). */
 export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: NonNullable<Case["openTask"]>; doneHref: string }) {
   const stage = task.stage as Stage;
-  if (["CO3_PACK_REVIEW", "DISBURSEMENT_CORRECTION", "COMPLETION"].includes(stage)) return null;
+  if (["CO3_PACK_REVIEW", "DISBURSEMENT_CORRECTION", "COMPLETION", "DISBURSEMENT_CONFIRMATION", "DISBURSEMENT_CLOSURE"].includes(stage)) return null;
   const b = await retailBits(c);
   const { app, rules } = b;
   const hidden = { taskId: task.id, lockVersion: String(app.lock_version) };
@@ -418,6 +418,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   const body: React.ReactNode[] = [];
   const secondary: [string, string, boolean][] = [];
   const openCorrection = c.corrections.filter((x: { resolved_at: Date | null }) => !x.resolved_at).at(-1);
+  const lastRework = (c.corrections as unknown as { rework_note?: string | null; rework_note_at?: Date | null }[]).filter((x) => x.rework_note).at(-1);
   const now = new Date();
   const effective = app.product_code ? await effectiveConfig(db, app.product_code, now) : null;
   const gapsNow = effective ? configGaps(effective.config, { profile: app.customer_profile as CustomerProfile, structure: app.financing_structure }) : [];
@@ -433,6 +434,16 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   }
   if (openCorrection && ["CREDIT_CORRECTION", "INITIATOR_CORRECTION", "OFFER_PREPARATION"].includes(stage)) {
     body.push(<div key="corr" className="alert alert-warn"><AlertTriangle className="icon" aria-hidden="true" /><span><strong>Correction requested</strong> by {openCorrection.requested_by_name}: {openCorrection.reason}</span></div>);
+  }
+  if (lastRework?.rework_note && stage !== "INITIATOR_CORRECTION") {
+    body.push(
+      <div key="rework" className="alert alert-info">
+        <span>
+          <strong>RM rework note</strong>
+          {lastRework.rework_note_at ? ` · ${formatLagos(lastRework.rework_note_at)}` : ""}: {lastRework.rework_note}
+        </span>
+      </div>,
+    );
   }
   const prelimOut = b.prelim?.outputs as AffordabilityOutput | undefined;
   const finalOut = b.final?.outputs as AffordabilityOutput | undefined;
@@ -679,6 +690,8 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const seq = structureRules(effective ? profileRules(effective.config, app.customer_profile) : null, app.financing_structure)?.contractSequence ?? [];
       const checklist = await checklistStatus(db, app);
       const missing = checklist.filter((i) => i.required && !i.onFile).map((i) => i.code);
+      const accountNumber = app.customer_account_number ?? (app.repayment_account as { accountNumber?: string } | null)?.accountNumber ?? "";
+      const accountReady = !!accountNumber && !!app.disbursement_ledger_account;
       if (termsOut) body.push(<div key="terms" className="summary-box small"><p className="eyebrow">Approved terms{revised ? " (revised amount)" : ""}</p>{termsOut.structureLabel} · {termsOut.rateLabel}<br />Principal {formatKobo((terms.inputs as AffordabilityInput).principalKobo)} · total payable {formatKobo(termsOut.totalPayableKobo)} · monthly {termsOut.proposedMonthlyDisplay}<br /><strong>{termsOut.insurance}</strong></div>);
       if (offerBlocked.length) body.push(<Blocked key="ob">Offer generation blocked until configured: {offerBlocked.map((g) => g.label).join("; ")}.</Blocked>);
       else if (!tpl) body.push(<Blocked key="nt">No active offer template for this product and structure.</Blocked>);
@@ -688,6 +701,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
       const ins = await insuranceInstruction(db, app.id);
       if (ins) body.unshift(<InsuranceCard key="ins" ins={ins} canConfirm />);
+      body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
       body.push(
         <DocTiles
@@ -707,7 +721,8 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         </section>,
       );
       if (missing.length) body.push(<Blocked key="miss">Missing: {missing.map((m) => CHECKLIST_LABELS[m] ?? CATEGORY_LABEL[m]).join(", ")}.</Blocked>);
-      body.push(<SubmitPack key="sp" hidden={hidden} doneHref={doneHref} disabled={missing.length > 0 || contracting.length > 0} sequence={seq} />);
+      if (!accountReady) body.push(<Blocked key="acct">Save the customer&apos;s account number and the disbursement ledger account before submitting.</Blocked>);
+      body.push(<SubmitPack key="sp" hidden={hidden} doneHref={doneHref} disabled={missing.length > 0 || contracting.length > 0 || !accountReady} sequence={seq} />);
       break;
     }
     case "DISBURSEMENT_CHECK": {
@@ -738,7 +753,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
           />,
         );
       } else body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
-      secondary.push(["SEND_FOR_CORRECTION", "Send pack for correction (Credit Officer 3)", false], ["RETURN", "Return to initiator (beneficiary revalidation)", false], ["REJECT", "Decline", true]);
+      secondary.push(["SEND_FOR_CORRECTION", "Send for correction (credit reviewer)", false], ["RETURN", "Return to initiator (beneficiary revalidation)", false], ["REJECT", "Decline", true]);
       break;
     }
     case "PRE_DISBURSEMENT_REVIEW": {
@@ -869,7 +884,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     }
     case "DISBURSEMENT_BOOKING": {
       const principal = terms ? k2s((terms.inputs as AffordabilityInput).principalKobo) : "";
-      body.push(<BookFacilityForm key="bk" hidden={hidden} principal={principal} defaultDue={addDaysToDateString(lagosDate(now), 30)} doneHref={doneHref} />);
+      body.push(<BookFacilityForm key="bk" hidden={hidden} principal={principal} defaultDue={addDaysToDateString(lagosDate(now), 30)} defaultLedger={app.disbursement_ledger_account ?? ""} doneHref={doneHref} />);
       secondary.push(["REJECT", "Decline", true]);
       break;
     }
@@ -904,14 +919,15 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     }
     case "FULFILMENT": {
       const evidence = docs.filter((d) => d.category === "FULFILMENT_EVIDENCE").map((d) => ({ id: d.id, label: `${d.filename} (v${d.version_no})` }));
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload Evidence of Delivery / Acquisition" categories={[{ code: "FULFILMENT_EVIDENCE", label: CATEGORY_LABEL.FULFILMENT_EVIDENCE }]} />);
+      body.push(<p key="pd" className="small muted" style={{ margin: 0 }}>Upload the post-disbursement documents: the asset confirmation / delivery form and the transaction receipt.</p>);
+      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload post-disbursement documents" categories={[{ code: "FULFILMENT_EVIDENCE", label: CATEGORY_LABEL.FULFILMENT_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
       if (!evidence.length) body.push(<Blocked key="ev-missing">Please upload evidence of delivery or acquisition before confirming disbursement.</Blocked>);
       for (const f of b.fulfilment) {
         if (f.status === "DONE") body.push(<p key={f.kind} className="small" style={{ margin: 0 }}>✓ {FULFILMENT_LABELS[f.kind as FulfilmentKind]}: {f.note}</p>);
         else body.push(<FulfilmentForm key={f.kind} applicationId={app.id} kind={f.kind} label={FULFILMENT_LABELS[f.kind as FulfilmentKind]} evidence={evidence} />);
       }
       const open = b.fulfilment.filter((f: { status: string }) => f.status !== "DONE").length;
-      body.push(<TaskButton key="cf" hidden={hidden} action="COMPLETE_FULFILMENT" label="Confirm Disbursement" disabled={open > 0 || !evidence.length} doneHref={doneHref} />);
+      body.push(<TaskButton key="cf" hidden={hidden} action="COMPLETE_FULFILMENT" label="Submit post-disbursement documents" disabled={open > 0 || !evidence.length} doneHref={doneHref} />);
       body.push(<p key="n" className="small muted" style={{ margin: 0 }}>Completing the application does not close the facility; it stays active until fully settled.</p>);
       break;
     }
@@ -971,7 +987,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
 }
 
 function SubmitPack({ hidden, doneHref, disabled, sequence }: { hidden: Record<string, string>; doneHref: string; disabled: boolean; sequence: string[] }) {
-  return sequence.length ? <ContractSubmit hidden={hidden} doneHref={doneHref} disabled={disabled} /> : <TaskButton hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Credit Officer 3" disabled={disabled} doneHref={doneHref} />;
+  return sequence.length ? <ContractSubmit hidden={hidden} doneHref={doneHref} disabled={disabled} /> : <TaskButton hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Disbursement Officer 1" disabled={disabled} doneHref={doneHref} />;
 }
 
 /** Side tools: withdraw (initiator), suspend/resume (Super Admin / HRS), exception decisions, facility servicing. */

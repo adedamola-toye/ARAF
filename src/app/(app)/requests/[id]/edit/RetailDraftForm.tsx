@@ -336,6 +336,12 @@ export function RetailDraftForm(props: RetailFormProps) {
             </span>
           </div>
         )}
+        {props.isCorrection && (
+          <div className="field">
+            <label htmlFor="reworkNote">What did you change? (shown to the reviewers)</label>
+            <textarea id="reworkNote" name="reworkNote" rows={3} placeholder="Describe the rework you completed so the reviewer can check it quickly." />
+          </div>
+        )}
         <input type="hidden" name="applicationId" value={props.applicationId} />
         <input type="hidden" name="taskId" value={props.taskId} />
         <input type="hidden" name="idempotencyKey" value={key} />

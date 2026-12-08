@@ -118,21 +118,51 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
   const ben = await beneficiaryRevalidation(tx, app, ctx.now);
   if (ben.length) throw gate(`Beneficiary revalidation required: ${ben.join(" ")}`);
   await recordDecision(tx, ctx, app, task, "BOOK_FACILITY", null, null, approved.id);
-  await completeTask(tx, ctx, task, "BOOK_FACILITY", { bookingRef: ref, note: "Facility booked; no payment is implied by booking." });
+  await completeTask(tx, ctx, task, "BOOK_FACILITY", { bookingRef: ref, note: "Facility booked and disbursement recorded; no funds transfer is triggered by this system." });
   const f = await tx.query<{ id: string }>(
     `INSERT INTO facilities (application_id, booking_ref, principal_kobo, total_payable_kobo, tenor_months, status, payment_status, fulfilment_status, retail_assessment_id, booked_by, booked_at)
-     VALUES ($1,$2,$3,$4,$5,'BOOKED','NOT_STARTED','NOT_STARTED',$6,$7,$8) RETURNING id`,
+     VALUES ($1,$2,$3,$4,$5,'ACTIVE','RECONCILED','IN_PROGRESS',$6,$7,$8) RETURNING id`,
     [app.id, ref, principal, out.totalPayableKobo, inputs.tenorMonths, approved.id, ctx.actor!.staffId, ctx.now],
+  );
+  // The disbursement is recorded by Disbursement Officer 2 at booking: the officers confirm on ARAF that
+  // core banking has booked the facility and disbursed the funds to the customer's ledger account.
+  const disb = await tx.query<{ id: string }>(
+    `INSERT INTO disbursements (application_id, amount_kobo, approved_amount_kobo, disbursed_on, transaction_ref, recorded_by, recorded_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [app.id, principal, principal, lagosDate(ctx.now), ref, ctx.actor!.staffId, ctx.now],
   );
   const schedule = scheduleForMethod(out.schedule, out.totalPayableKobo, Number(inputs.tenorMonths), details.repaymentMethod, b.firstDueDate);
   for (const s of schedule) {
-    await tx.query(`INSERT INTO repayment_instalments (application_id, facility_id, seq, due_date, amount_kobo) VALUES ($1,$2,$3,$4,$5)`, [app.id, f.rows[0].id, s.seq, s.dueDate, s.amountKobo]);
+    await tx.query(`INSERT INTO repayment_instalments (application_id, disbursement_id, facility_id, seq, due_date, amount_kobo) VALUES ($1,$2,$3,$4,$5,$6)`, [app.id, disb.rows[0].id, f.rows[0].id, s.seq, s.dueDate, s.amountKobo]);
   }
   await recordBookingDetails(tx, ctx, app.id, details);
+  await tx.query("UPDATE applications SET disbursed_at = $2 WHERE id = $1", [app.id, ctx.now]);
   app.status = "BOOKED";
-  await audit(tx, ctx, { action: "FACILITY_BOOKED", applicationId: app.id, stage: task.stage, details: { facilityId: f.rows[0].id, bookingRef: ref, principalKobo: principal, totalPayableKobo: out.totalPayableKobo, instalments: schedule.length, assessmentId: approved.id, ...details } });
-  const chosen = await chooseAssignee(tx, app, "PAYMENT_RECONCILIATION", { preferred: app.do1_id });
-  await moveTo(tx, ctx, app, "PAYMENT_RECONCILIATION", chosen);
+  // Post-disbursement tasks (e.g. Vendor Financing POS deployment) are created now.
+  const cfg = app.product_config_id ? await configById(tx, app.product_config_id) : null;
+  const steps = cfg?.config.fulfilmentSteps ?? [];
+  for (const kind of steps) {
+    await tx.query(
+      `INSERT INTO fulfilment_tasks (application_id, kind, status, created_at, created_reason) VALUES ($1,$2,'OPEN',$3,'Created after disbursement was confirmed') ON CONFLICT (application_id, kind) DO NOTHING`,
+      [app.id, kind, ctx.now],
+    );
+  }
+  await tx.query("UPDATE facilities SET payment_status = 'RECONCILED', reconciled_by = $2, reconciled_at = $3, fulfilment_status = $4 WHERE id = $1", [f.rows[0].id, ctx.actor!.staffId, ctx.now, steps.length ? "IN_PROGRESS" : "NOT_APPLICABLE"]);
+  await audit(tx, ctx, { action: "FACILITY_BOOKED", applicationId: app.id, stage: task.stage, details: { facilityId: f.rows[0].id, disbursementId: disb.rows[0].id, bookingRef: ref, principalKobo: principal, totalPayableKobo: out.totalPayableKobo, instalments: schedule.length, assessmentId: approved.id, ...details } });
+  const chosen = await chooseAssignee(tx, app, "FULFILMENT");
+  await moveTo(tx, ctx, app, "FULFILMENT", chosen);
+  // The RM (initiator) uploads the post-disbursement documents; tell them what is now due.
+  const rmIds = [...new Set([app.initiator_id, app.assigned_rm_id].filter((x): x is string => !!x))];
+  for (const id of rmIds)
+    await notify(tx, ctx.now, {
+      recipientId: id,
+      kind: "POST_DISBURSEMENT_DOCUMENTS_REQUIRED",
+      title: `${app.ref}: upload the post-disbursement documents`,
+      body: `Facility ${ref} (${formatKobo(principal)}) was booked and disbursed. Upload the asset confirmation/delivery form and the transaction receipt so the credit reviewer can confirm.`,
+      applicationId: app.id,
+      link: `/requests/${app.id}`,
+      dedupeKey: `post-disbursement-docs:${app.id}:${id}`,
+    });
   // Disbursement Officer 1 checks the pack, so tell them when Disbursement Officer 2 books/approves it.
   const do1 = app.do1_id;
   if (do1) {
@@ -177,7 +207,7 @@ export async function bookFacility(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow,
         text: simpleEmail([`A ${app.product_label ?? app.product_code} facility (${ref}) was booked for ${app.customer_name ?? "the customer"} (${formatKobo(principal)}).`, "", `View the request: ${caseLink(app.id)}`]),
       });
   }
-  return `Facility ${ref} booked (${formatKobo(principal)}). Payment confirmation and reconciliation is with ${chosen.pool.find((p) => p.staff_id === chosen.staffId)?.full_name ?? "the assignment exception queue"}.`;
+  return `Facility ${ref} booked and disbursed (${formatKobo(principal)}). Post-disbursement documents are with ${chosen.pool.find((p) => p.staff_id === chosen.staffId)?.full_name ?? "the initiator"}.`;
 }
 
 // ------------------------------------------------------------------ payment events + reconciliation
@@ -386,9 +416,9 @@ export async function completeFulfilment(tx: Tx, ctx: Ctx, app: AppRow, task: Ta
   await recordDecision(tx, ctx, app, task, "COMPLETE_FULFILMENT", null);
   await completeTask(tx, ctx, task, "COMPLETE_FULFILMENT");
   await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
-  await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
-  await moveTo(tx, ctx, app, "COMPLETED", null);
-  return "Application completed. The facility remains active until it is fully settled and closed.";
+  const chosen = await chooseAssignee(tx, app, "COMPLETION", { preferred: app.first_reviewer_id });
+  await moveTo(tx, ctx, app, "COMPLETION", chosen);
+  return "Post-disbursement documents uploaded. Sent to the credit reviewer to confirm.";
 }
 
 // ------------------------------------------------------------------ servicing: repayments, arrears, restructuring, closure
