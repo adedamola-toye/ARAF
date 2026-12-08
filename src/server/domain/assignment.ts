@@ -460,6 +460,11 @@ export async function chooseAssignee(
   if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
   if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
+  // CX Credit Reviewers (Dec 2026): the reviewer with the fewest open requests, as for the PDO.
+  if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER")) {
+    const p = await leastLoaded(tx, pool);
+    return { staffId: p.staff_id, role: p.role, method: opts.random ? "RANDOM" : "ROUTED", pool, scopeNote: "CX Credit Reviewer with the fewest open requests" };
+  }
   const rolesWithStaff = [...new Set(pool.map((p) => p.role))];
   const role = securePick(rolesWithStaff);
   const person = securePick(pool.filter((p) => p.role === role));

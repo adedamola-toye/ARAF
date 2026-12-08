@@ -85,6 +85,23 @@ describe("returned requests go back to the reviewer who returned them", () => {
   });
 });
 
+describe("CX Credit Reviewer assignment", () => {
+  it("several people can hold the role; each new request goes to the one with the fewest open requests", async () => {
+    await config("RETAIL_CX_V1");
+    await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
+    await addStaff("cx.three@altbank.ng", "Zara CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const got: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const id = await vfCase("TL");
+      await act(id, "APPROVE", {}); // Unit Head first
+      got.push((await openTaskOf(id)).email!);
+    }
+    const counts = got.reduce((m, e) => m.set(e, (m.get(e) ?? 0) + 1), new Map<string, number>());
+    expect([...counts.keys()].sort()).toEqual(["cx.one@altbank.ng", "cx.three@altbank.ng", "cx.two@altbank.ng"]);
+    expect([...counts.values()]).toEqual([2, 2, 2]);
+  });
+});
+
 describe("CX review comment on approval", () => {
   it("is required, and is recorded with the decision for the approvers who follow", async () => {
     await config("RETAIL_CX_V1");
