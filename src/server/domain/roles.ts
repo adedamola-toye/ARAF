@@ -13,6 +13,8 @@ export const ROLES = [
   "CREDIT_LEAD_1",
   "CREDIT_LEAD_2",
   "UNIT_HEAD",
+  // WakeelBoost merger (Dec 2026): every WakeelBoost request's Unit Head step. UNIT_HEAD is Unit Head – Retail Sales.
+  "UNIT_HEAD_PAYMENTS_COLLECTIONS",
   "DIVISIONAL_HEAD",
   "DISBURSEMENT_OFFICER_1",
   "DISBURSEMENT_OFFICER_2",
@@ -85,7 +87,8 @@ export const ROLE_LABELS: Record<Role, string> = {
   CREDIT_OFFICER_3: "Credit Officer 3",
   CREDIT_LEAD_1: "Credit Lead 1",
   CREDIT_LEAD_2: "Credit Lead 2",
-  UNIT_HEAD: "Unit Head (credit approval)",
+  UNIT_HEAD: "Unit Head – Retail Sales",
+  UNIT_HEAD_PAYMENTS_COLLECTIONS: "Unit Head – Payments and Collections",
   DIVISIONAL_HEAD: "Divisional Head",
   DISBURSEMENT_OFFICER_1: "Disbursement Officer 1",
   DISBURSEMENT_OFFICER_2: "Disbursement Officer 2",

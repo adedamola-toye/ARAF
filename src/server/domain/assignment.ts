@@ -395,8 +395,10 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
       if (!route) throw new Error("Route not set");
       return { roles: route.secondReviewRoles as Role[], exclude: [app.initiator_id, app.endorser_id, app.first_reviewer_id, app.mo_head_id ?? null, app.cx_reviewer_id ?? null] };
     case "UNIT_HEAD_REVIEW": {
+      // WakeelBoost merger (Dec 2026): every WakeelBoost request goes to a Unit Head – Payments and Collections
+      // (fewest open requests). The DBC / E-commerce Unit Head settings apply to retail only.
       const ex = [app.initiator_id, app.endorser_id, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.mo_head_id ?? null];
-      return pinnedUnitHead(app, ex) ?? { roles: ["UNIT_HEAD"], exclude: ex };
+      return { roles: ["UNIT_HEAD_PAYMENTS_COLLECTIONS"], exclude: ex, scopeNote: "Unit Head – Payments and Collections" };
     }
     case "DIVISIONAL_HEAD_REVIEW":
       return {
@@ -460,10 +462,10 @@ export async function chooseAssignee(
   if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
   if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
-  // CX Credit Reviewers (Dec 2026): the reviewer with the fewest open requests, as for the PDO.
-  if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER")) {
+  // CX Credit Reviewers and Unit Heads – Payments and Collections (Dec 2026): fewest open requests, as for the PDO.
+  if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER") || pool.every((p) => p.role === "UNIT_HEAD_PAYMENTS_COLLECTIONS")) {
     const p = await leastLoaded(tx, pool);
-    return { staffId: p.staff_id, role: p.role, method: opts.random ? "RANDOM" : "ROUTED", pool, scopeNote: "CX Credit Reviewer with the fewest open requests" };
+    return { staffId: p.staff_id, role: p.role, method: opts.random ? "RANDOM" : "ROUTED", pool, scopeNote: `${p.role === "CX_CREDIT_REVIEWER" ? "CX Credit Reviewer" : "Unit Head – Payments and Collections"} with the fewest open requests` };
   }
   const rolesWithStaff = [...new Set(pool.map((p) => p.role))];
   const role = securePick(rolesWithStaff);
