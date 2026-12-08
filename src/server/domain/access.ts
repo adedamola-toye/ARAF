@@ -111,11 +111,15 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (approver.rowCount) capacities.push("APPROVER");
   // The Super Admin sees every request.
   if (await holdsRole(q, staffId, "SUPER_ADMIN")) capacities.push("SUPER_ADMIN");
+  // WakeelBoost merger (Dec 2026): a Unit Head – Payments and Collections sees every submitted WakeelBoost request.
+  const wakeel = (await q.query<{ wakeel: boolean }>("SELECT workflow = 'WAKEELBOOST' AND stage <> 'DRAFT' AS wakeel FROM applications WHERE id = $1", [appId])).rows[0]?.wakeel ?? false;
+  if (wakeel && (await holdsRole(q, staffId, "UNIT_HEAD_PAYMENTS_COLLECTIONS"))) capacities.push("PAYMENTS_COLLECTIONS");
   // Supervisors see the submitted requests of the people they oversee (RM → Team Lead → Unit Head → Divisional
   // Head; RBE; Merchant Officer Head), requests in the regions of their Unit Head role, and requests on which they
   // are the pinned Unit Head. Viewing never grants an action: actions still require the assigned task.
   if (!capacities.includes("SUPER_ADMIN")) {
     const sv = await supervision(q, staffId);
+    // Read-only, as the performance reports that list these requests (unchanged by the Unit Head split).
     if (sv.staffIds.length || sv.teams.length || sv.regions.length || (await holdsRole(q, staffId, "UNIT_HEAD"))) {
       const hit = await q.query(
         `SELECT 1 FROM applications a JOIN staff i ON i.id = a.initiator_id WHERE a.id = $1 AND a.stage <> 'DRAFT' AND (

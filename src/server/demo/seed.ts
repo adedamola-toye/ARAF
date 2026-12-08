@@ -43,6 +43,7 @@ export const DEMO_STAFF: DemoStaff[] = [
   { email: "lead1@altbank.ng", name: "Femi Lead-One", roles: [{ role: "CREDIT_LEAD_1" }], unit: "Credit" },
   { email: "lead2@altbank.ng", name: "Zainab Lead-Two", roles: [{ role: "CREDIT_LEAD_2" }], unit: "Credit" },
   { email: "unit.head@altbank.ng", name: "Olu Unit-Head", roles: [{ role: "UNIT_HEAD" }], unit: "Credit" },
+  { email: "uh.pc@altbank.ng", name: "Kola Payments-Collections (synthetic)", roles: [{ role: "UNIT_HEAD_PAYMENTS_COLLECTIONS" }], unit: "Payments and Collections" },
   { email: "div.head@altbank.ng", name: "Grace Divisional-Head", roles: [{ role: "DIVISIONAL_HEAD" }], unit: "Credit" },
   { email: "cx.one@altbank.ng", name: "Ada CX-Reviewer", roles: [{ role: "CX_CREDIT_REVIEWER" }], unit: "Credit" },
   { email: "do1@altbank.ng", name: "Peter Disburse-One", roles: [{ role: "DISBURSEMENT_OFFICER_1" }], unit: "Operations" },

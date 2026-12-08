@@ -80,7 +80,8 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     await approveFirstReview(id);
     await act(id, "APPROVE"); // concurrence (route 1)
     t = await openTaskOf(id);
-    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "ecom.uh@altbank.ng"]);
+    // Unit Head split (Dec 2026): WakeelBoost goes to the Unit Head – Payments and Collections, not the E-commerce Unit Head.
+    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "uh.pc@altbank.ng"]);
     await act(id, "APPROVE");
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "APPROVE");
@@ -139,7 +140,8 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     expect(dec.some((d) => d.stage === "FIRST_CREDIT_REVIEW" && d.invalidated_at !== null)).toBe(true);
   });
 
-  it("without a configured E-commerce Unit Head the stage waits for the Super Admin; no other Unit Head is used", async () => {
+  it("without a Payments and Collections Unit Head the WakeelBoost stage waits for the Super Admin; no other Unit Head is used", async () => {
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'UNIT_HEAD_PAYMENTS_COLLECTIONS'");
     await nonDbc("rm.ade@altbank.ng");
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
     await act(id, "ENDORSE", { reason: "RBE review complete." });
@@ -193,7 +195,9 @@ describe("DBC route: existing stage order, regional Unit Head", () => {
       await approveFirstReview(id);
       await act(id, "APPROVE");
       const t = await openTaskOf(id);
-      expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", uh]);
+      // The DBC regional Unit Head is for retail; WakeelBoost goes to the Unit Head – Payments and Collections.
+      expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "uh.pc@altbank.ng"]);
+      void uh;
       expect(await stages(id)).not.toContain("CX_CREDIT_REVIEW");
     }
   });

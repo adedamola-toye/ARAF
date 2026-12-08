@@ -93,8 +93,8 @@ describe("Who can open a request", () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
     const rbe = await sid("rbe.lagos@altbank.ng"); // the RBE named on the request
     expect(await view(rbe, id)).toContain("APPROVER"); // from submission
-    await driveToOffer(id); // RBE → credit → Unit Head → Divisional Head
-    const uh = await sid("unit.head@altbank.ng");
+    await driveToOffer(id); // RBE → credit → Unit Head (Payments and Collections) → Divisional Head
+    const uh = await sid("uh.pc@altbank.ng");
     expect(await view(uh, id)).toContain("APPROVER");
     // Their list shows where it is now.
     const mine = await reviewedRequests(db, uh);
