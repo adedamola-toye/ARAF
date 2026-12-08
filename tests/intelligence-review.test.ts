@@ -68,6 +68,11 @@ describe("ARAF Intelligence auto-review", () => {
     expect(view.minutesAfterSubmission).toBeLessThan(5);
     expect(view.canJustify).toBe(false);
     expect((await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'INTELLIGENCE_REVIEW_COMPLETED'", [id])).rowCount).toBe(1);
+    // The Divisional Head can open every submitted retail request and its report (viewing only).
+    const { caseAccess } = await import("@/server/domain/access");
+    const dh = await staff("div.head@altbank.ng");
+    expect((await caseAccess(db, dh, id)).canView).toBe(true);
+    expect((await reviewView(db, id, dh))!.review.verdict).toBe("GO");
   });
 
   it("Fix: the verdict comes at once, then Periculum finds High risk and the untouched request is returned; a Unit Head exception lets it go on", async () => {
