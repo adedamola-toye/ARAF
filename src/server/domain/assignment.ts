@@ -173,7 +173,10 @@ export async function eligibleStaff(
   const ex = exclude.filter((x): x is string => !!x);
   const only = scope.only ? scope.only.filter((x): x is string => !!x) : null;
   // A state and its legacy zone (SOUTH/NORTH) must match each other; see regionScopeValues.
-  const regions = scope.region ? regionScopeValues(scope.region) : null;
+  // Compare region values case-insensitively and without punctuation, so "Lagos", "LAGOS" and "FCT Abuja" /
+  // "FCT (ABUJA)" are the same scope. Staff/role records are frequently imported with mixed formatting.
+  const normRegion = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const regions = scope.region ? [...new Set(regionScopeValues(scope.region).map(normRegion))] : null;
   const r = await tx.query<EligibleStaff>(
     `SELECT ra.staff_id, ra.role, s.full_name, s.email,
             ($3::text IS NOT NULL AND (${TEAM_MATCH})) AS specific
@@ -183,7 +186,10 @@ export async function eligibleStaff(
         -- Team: the assignment's team or one of its teams; a Team Lead with no team covers every team in its states.
         AND ($3::text IS NULL OR ${TEAM_MATCH} OR (ra.role = 'TEAM_LEAD' AND ra.team IS NULL AND cardinality(ra.teams) = 0))
         AND ($4::uuid[] IS NULL OR ra.staff_id = ANY($4::uuid[]))
-        AND ($5::text[] IS NULL OR ra.region = ANY($5::text[]) OR coalesce(ra.regions, '{}') && $5::text[])
+        AND ($5::text[] IS NULL OR EXISTS (
+          SELECT 1 FROM unnest(array_remove(ARRAY[ra.region] || coalesce(ra.regions, '{}'::text[]), NULL)) r
+           WHERE regexp_replace(upper(r), '[^A-Z0-9]', '', 'g') = ANY($5::text[])
+        ))
       ORDER BY ra.role, s.full_name`,
     [roles, ex, scope.team ?? null, only, regions],
   );
@@ -258,7 +264,11 @@ export async function refreshInitiatorScope(tx: Tx, app: AppRow): Promise<void> 
   app.business_unit = scope.businessUnit;
 }
 
-/** Unit Head stage when the request's routing pinned a Unit Head (DBC regional Unit Head or E-commerce Unit Head). */
+/**
+ * Unit Head stage when the request's routing pinned a Unit Head (DBC regional Unit Head or E-commerce Unit Head).
+ * Automatic routing keeps the configured officer strictly (the bank's regional/segment authority); the Super Admin
+ * can still reroute a stuck case to any other eligible Unit Head from the assignment exception queue.
+ */
 function pinnedUnitHead(app: AppRow, exclude: (string | null)[]): AssignmentSpec | null {
   if (!app.routing_segment) return null;
   const who = app.routing_segment === "NON_DBC" ? "E-commerce Unit Head" : "DBC Unit Head for the RM's region";
@@ -468,6 +478,12 @@ export async function chooseAssignee(
   let pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
   // Someone named for the request's exact team is preferred over a state-wide Team Lead.
   if (spec.team && pool.some((p) => p.specific)) pool = pool.filter((p) => p.specific);
+  // A Team Lead with the exact team is preferred; if nobody covers that team in the state, fall back to the
+  // state's Team Lead rather than stranding the case on a team-name mismatch.
+  if (stage === "TEAM_LEAD_REVIEW" && pool.length === 0 && spec.team && spec.region) {
+    pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: null, only: spec.only, region: spec.region });
+    if (pool.length) spec.scopeNote = `No Team Lead covers team ${spec.team}; using the ${spec.region} Team Lead`;
+  }
   if (opts.preferred && !(app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) && stage !== "PDO_REVIEW" && stage !== "PRE_DISBURSEMENT_REVIEW") {
     const p = pool.find((x) => x.staff_id === opts.preferred);
     if (p) return { staffId: p.staff_id, role: p.role, method: opts.random ? "RETAINED" : "ROUTED", pool };
@@ -575,6 +591,12 @@ async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role): 
     const keep = app.pdo_id ? group.find((p) => p.staff_id === app.pdo_id) : null;
     const pick = keep ?? (await leastLoaded(tx, group));
     return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: `PDO assignment rule: ${kind.toLowerCase().replace("_", " ")}` };
+  }
+  // No Super Admin rule matched, but Pre-disbursement Officers exist: assign the least-loaded one instead of
+  // stranding the case. The scope note records that no rule matched so the routing can be configured later.
+  if (pool.length) {
+    const pick = await leastLoaded(tx, pool);
+    return { staffId: pick.staff_id, role: pick.role, method: "ROUTED", pool, scopeNote: "No PDO assignment rule matched; assigned the least-loaded Pre-disbursement Officer so the case keeps moving." };
   }
   return { staffId: null, role, method: "NO_ELIGIBLE", pool: [], scopeNote: "No Pre-disbursement Officer assignment rule covers this request. A Super Admin must configure PDO routing." };
 }
