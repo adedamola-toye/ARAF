@@ -32,6 +32,7 @@ function monthlyEquivalent(c: { instalments: unknown[]; assessment: { inputs: un
   return c.instalments.length > 0 && c.instalments.length !== tenor;
 }
 import { UploadPanel } from "@/components/UploadPanel";
+import { OtherDocuments } from "@/components/OtherDocuments";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
 import { ClosingConfirmations } from "./ClosingConfirmations";
@@ -570,6 +571,9 @@ function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, 
   const retail = c.app.workflow === "RETAIL";
   const byStage = retail ? RETAIL_UPLOADABLE_BY_STAGE : UPLOADABLE_BY_STAGE;
   const cats = uploadStage ? (byStage[uploadStage] ?? []).filter((x) => !(c.app.applicant_type === "INDIVIDUAL" && x === "CAC_CERTIFICATE")) : [];
+  // "Other documents" is the named, multi-row upload for anything not listed; keep it out of the category picker.
+  const canAddOther = cats.includes("SUPPORTING");
+  const uploadCats = cats.filter((x) => x !== "SUPPORTING");
   const canReview = retail && !!myTask && retailDocReviewable(myTask.stage);
   const current = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
   const earlierCount = c.documents.filter((d) => d.superseded_at).length;
@@ -657,14 +661,15 @@ function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, 
       <p className="small muted" style={{ margin: 0 }}>
         Every officer authorised on this request can view and download all retained versions. Links expire after 5 minutes; every view and download is audited.
       </p>
-      {cats.length > 0 && (
+      {uploadCats.length > 0 && (
         <UploadPanel
           applicationId={c.app.id}
           withMeta={retail}
-          categories={cats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))}
-          replaces={current.filter((d) => cats.includes(d.category) && DOC_CATEGORIES.find((k) => k.code === d.category)?.multiple).map((d) => ({ id: d.id, label: `${CATEGORY_LABEL[d.category]}: ${d.filename} (v${d.version_no})` }))}
+          categories={uploadCats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))}
+          replaces={current.filter((d) => uploadCats.includes(d.category) && DOC_CATEGORIES.find((k) => k.code === d.category)?.multiple).map((d) => ({ id: d.id, label: `${CATEGORY_LABEL[d.category]}: ${d.filename} (v${d.version_no})` }))}
         />
       )}
+      {canAddOther && <OtherDocuments applicationId={c.app.id} />}
     </div>
   );
 }
@@ -1136,9 +1141,13 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
           items={[
             { code: "GENERATED_OFFER", label: "Offer letter generated from the bank template", required: true, onFile: has("GENERATED_OFFER"), readOnly: true, note: "Prepared by ARAF" },
             ...packItems.map((p) => ({ code: p.code, label: p.label, required: p.required, onFile: p.onFile, readOnly: !uploadable.includes(p.code) })),
-            { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING, required: false, onFile: has("SUPPORTING") },
           ]}
         />,
+      );
+      body.push(
+        <section key="other" className="card">
+          <OtherDocuments applicationId={app.id} />
+        </section>,
       );
       body.push(<ClosingConfirmations key="cf" applicationId={app.id} items={pack.filter((c) => c.confirmation && c.code !== "INSURANCE_TRANSACTIONS").map((c) => ({ code: c.code, label: c.label, text: c.confirmation!.text, required: c.required, by: c.confirmation!.by, at: c.confirmation!.at ? formatLagos(c.confirmation!.at) : null }))} canEdit />);
       if (missing.length) body.push(<Blocked key="miss">Missing before submission: {missing.join(", ")}.</Blocked>);

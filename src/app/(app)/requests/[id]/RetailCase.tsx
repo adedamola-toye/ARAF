@@ -1,6 +1,7 @@
 import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-checklist";
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
+import { OtherDocuments } from "@/components/OtherDocuments";
 import { InsuranceCard } from "./InsuranceCard";
 import { insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
@@ -711,9 +712,13 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
           intro="Upload each one on its own card. Signed copies the customer returns online appear here automatically."
           items={[
             ...docsList.map((i) => ({ code: i.code, label: i.label, required: i.required, onFile: i.onFile, readOnly: i.code === "GENERATED_OFFER" })),
-            { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING, required: false, onFile: has("SUPPORTING") },
           ]}
         />,
+      );
+      body.push(
+        <section key="other" className="card">
+          <OtherDocuments applicationId={app.id} />
+        </section>,
       );
       body.push(
         <section key="cf" className="doc-tiles-wrap">

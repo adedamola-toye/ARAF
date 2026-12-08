@@ -257,6 +257,13 @@ export interface UploadInput {
 /** Validate and normalise document metadata for retail uploads. */
 export function validateDocumentMeta(category: string, raw: Record<string, string> | null | undefined, retail: boolean): Record<string, string> {
   const meta: Record<string, string> = {};
+  // "Other" documents: what the document is, in the uploader's words (shown wherever the document is listed).
+  // This is not retail-only: WakeelBoost initiators also add named supporting documents.
+  if (category === "SUPPORTING") {
+    const d = (raw?.description ?? "").replace(/\s+/g, " ").trim();
+    if (d.length > 80) throw invalid("Keep the document name to 80 characters.", { description: "80 characters at most." });
+    if (d) meta.description = d;
+  }
   if (!retail) return meta;
   if (category === "BUSINESS_PHOTO") {
     const pc = (raw?.photoCategory ?? "").trim();
@@ -271,12 +278,6 @@ export function validateDocumentMeta(category: string, raw: Record<string, strin
     if (to < from) throw invalid("The coverage end date must be on or after the start date.", { coverageTo: "End is before start." });
     meta.coverageFrom = from;
     meta.coverageTo = to;
-  }
-  // "Other" documents: what the document is, in the uploader's words (shown wherever the document is listed).
-  if (category === "SUPPORTING") {
-    const d = (raw?.description ?? "").replace(/\s+/g, " ").trim();
-    if (d.length > 80) throw invalid("Keep the document name to 80 characters.", { description: "80 characters at most." });
-    if (d) meta.description = d;
   }
   return meta;
 }
