@@ -122,6 +122,7 @@ describe("Who can open a request", () => {
   it("the assigned CX reviewer and CX oversight roles can download documents on a WakeelBoost CX-reviewed request", async () => {
     const admin = await ctxFor(ADMIN);
     await setRmClassification(admin, { staffId: await sid("rm.ade@altbank.ng"), segment: "NON_DBC", rbeId: await sid("rbe.abuja@altbank.ng"), reason: REASON });
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'CX_CREDIT_REVIEWER'"); // this test's reviewer is the only one
     await staff("cx.wb@altbank.ng", "CX Wakeel", "CX_CREDIT_REVIEWER");
     await staff("cx.group@altbank.ng", "CX Group", "CX_GROUP_HEAD");
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
