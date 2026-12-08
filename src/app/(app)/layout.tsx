@@ -103,7 +103,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const crmCounts = await crmNavCounts(db, crm).catch(() => ({ assigned: 0, unassigned: 0, escalated: 0 }));
   // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
   const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
-  const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
+  const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
   // Mobile bottom navigation: four destinations for the person's main job, plus More (the full menu).
   const approverOnly = !isInitiatorWs && roles.some((r) => APPROVER_NAV_ROLES.includes(r));
   const bottom: BottomItem[] = [

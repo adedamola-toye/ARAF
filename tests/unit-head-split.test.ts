@@ -73,12 +73,12 @@ describe("Unit Head split (WakeelBoost merger)", () => {
     expect(moved).toBe(1);
   });
 
-  it("WakeelBoost views follow Payments and Collections; the Retail Sales Unit Head keeps retail only", async () => {
+  it("WakeelBoost views follow Payments and Collections; a Retail Sales Unit Head is no WakeelBoost reviewer", async () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
     const pc = await sid("uh.pc@altbank.ng");
     const retailUh = await sid("unit.head@altbank.ng");
     expect((await caseAccess(db, pc, id)).capacities).toContain("PAYMENTS_COLLECTIONS");
-    expect((await caseAccess(db, retailUh, id)).canView).toBe(false);
+    expect((await caseAccess(db, retailUh, id)).capacities).not.toContain("PAYMENTS_COLLECTIONS");
     expect(await wakeelboostAccess(db, pc)).toMatchObject({ oversight: true, reviewer: true });
     expect((await wakeelboostAccess(db, retailUh)).reviewer).toBe(false);
   });

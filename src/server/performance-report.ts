@@ -12,7 +12,7 @@ import { supervision } from "./domain/org";
 import { STAGE_LABELS, type Stage } from "./domain/stages";
 import { zoneForRegion } from "./domain/roles";
 
-export const REPORT_ROLES = ["EXECUTIVE_VIEW", "SUPER_ADMIN", "REPORTING_ADMIN", "DIVISIONAL_HEAD", "UNIT_HEAD", "RBE", "MERCHANT_OFFICER_HEAD"] as const;
+export const REPORT_ROLES = ["EXECUTIVE_VIEW", "SUPER_ADMIN", "REPORTING_ADMIN", "DIVISIONAL_HEAD", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "RBE", "MERCHANT_OFFICER_HEAD"] as const;
 
 export type Scope =
   | { kind: "ALL" }
@@ -26,7 +26,7 @@ export type Scope =
 export async function reportScope(q: Db, staffId: string): Promise<Scope> {
   const roles = (await activeRoles(q, staffId)).map((r) => r.role);
   if (roles.some((r) => ["EXECUTIVE_VIEW", "SUPER_ADMIN", "REPORTING_ADMIN"].includes(r))) return { kind: "ALL" };
-  if (!["DIVISIONAL_HEAD", "UNIT_HEAD", "RBE", "MERCHANT_OFFICER_HEAD"].some((r) => roles.includes(r as never)))
+  if (!["DIVISIONAL_HEAD", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "RBE", "MERCHANT_OFFICER_HEAD"].some((r) => roles.includes(r as never)))
     return { kind: "NONE", reason: "Reports are available to God's Eye, Super Admin, Reporting Admin, Divisional Heads, Unit Heads, Regional Business Executives and the Merchant Officer Head." };
   // Always includes every request the viewer reviewed or approved (or is the designated RBE / Unit Head for), so it
   // works with no setup; reporting lines, where set, add the requests of the people who report to them.

@@ -119,10 +119,8 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   // are the pinned Unit Head. Viewing never grants an action: actions still require the assigned task.
   if (!capacities.includes("SUPER_ADMIN")) {
     const sv = await supervision(q, staffId);
-    // A Unit Head – Retail Sales no longer oversees WakeelBoost requests through the Unit Head role's states.
-    const otherSupervisor = (await q.query("SELECT 1 FROM role_assignments WHERE staff_id = $1 AND active AND role IN ('RBE','DIVISIONAL_HEAD','TEAM_LEAD','MERCHANT_OFFICER_HEAD')", [staffId])).rowCount;
-    const uhOnly = wakeel && (await holdsRole(q, staffId, "UNIT_HEAD")) && !otherSupervisor;
-    if (!uhOnly && (sv.staffIds.length || sv.teams.length || sv.regions.length || (await holdsRole(q, staffId, "UNIT_HEAD")))) {
+    // Read-only, as the performance reports that list these requests (unchanged by the Unit Head split).
+    if (sv.staffIds.length || sv.teams.length || sv.regions.length || (await holdsRole(q, staffId, "UNIT_HEAD"))) {
       const hit = await q.query(
         `SELECT 1 FROM applications a JOIN staff i ON i.id = a.initiator_id WHERE a.id = $1 AND a.stage <> 'DRAFT' AND (
             a.initiator_id = ANY($2::uuid[]) OR a.assigned_rm_id = ANY($2::uuid[]) OR a.team = ANY($3::text[])
