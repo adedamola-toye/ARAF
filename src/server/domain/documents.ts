@@ -113,6 +113,8 @@ export const MISSING_DOCUMENT_MESSAGES: Record<string, string> = {
 /** Shown as "Submitted — pending review" until a reviewer accepts them: their contents are not verified automatically. */
 export const REVIEW_PENDING_CATEGORIES = ["SALARY_EVIDENCE", "EMPLOYMENT_LETTER"];
 export const CATEGORY_LABEL = Object.fromEntries(DOC_CATEGORIES.map((c) => [c.code, c.label])) as Record<string, string>;
+/** A document's display name: the RM's own name for an "Other document", else its category label. */
+export const docLabel = (d: { category: string; meta?: { description?: string } | null }) => (d.category === "SUPPORTING" && d.meta?.description) || CATEGORY_LABEL[d.category] || d.category;
 
 /** Invoices sent to the Invoice Confirmation Officer after final approval. */
 /** Required before the RM confirms disbursement (never at origination or approval). */
@@ -265,6 +267,12 @@ export function validateDocumentMeta(category: string, raw: Record<string, strin
     if (to < from) throw invalid("The coverage end date must be on or after the start date.", { coverageTo: "End is before start." });
     meta.coverageFrom = from;
     meta.coverageTo = to;
+  }
+  // "Other" documents: what the document is, in the uploader's words (shown wherever the document is listed).
+  if (category === "SUPPORTING") {
+    const d = (raw?.description ?? "").replace(/\s+/g, " ").trim();
+    if (d.length > 80) throw invalid("Keep the document name to 80 characters.", { description: "80 characters at most." });
+    if (d) meta.description = d;
   }
   return meta;
 }

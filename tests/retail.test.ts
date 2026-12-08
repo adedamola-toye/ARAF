@@ -23,7 +23,7 @@ import { configGaps, INITIAL_PRODUCT_CONFIGS, proposeProductConfig, decideProduc
 import { computeAffordability, rulesSnapshot } from "@/server/domain/affordability";
 import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, decideException, withdrawApplication, recordFinalAssessment } from "@/server/domain/retail";
 import { submitApplication } from "@/server/domain/workflow";
-import { removeDocument, uploadDocument } from "@/server/domain/documents";
+import { docLabel, removeDocument, uploadDocument } from "@/server/domain/documents";
 import { caseAccess } from "@/server/domain/access";
 import { recordPaymentEvent, recordRepayment, closeFacility, facilityPosition, recordServicingAction } from "@/server/domain/retail-ops";
 import { walletDay, walletMonth } from "@/server/domain/wallet";
@@ -438,6 +438,19 @@ describe("Vendor Financing", () => {
     const photoDocs = (await db.query("SELECT meta FROM documents WHERE application_id = $1 AND category = 'BUSINESS_PHOTO'", [dupe])).rows;
     expect(photoDocs.every((d) => !!d.meta.photoCategory)).toBe(true);
     await expect(uploadDocument(rm, { applicationId: dupe, category: "BUSINESS_PHOTO", filename: "b.jpg", data: JPEG("x") })).rejects.toThrow(/photograph category/);
+  });
+
+  it("other documents: the RM names each one, several allowed, the name is shown in place of the category", async () => {
+    await vf();
+    const id = await vfCase({ submit: false });
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    await uploadDocument(rm, { applicationId: id, category: "SUPPORTING", filename: "t.pdf", data: makePdf("tenancy"), meta: { description: "  Tenancy   agreement " } });
+    await uploadDocument(rm, { applicationId: id, category: "SUPPORTING", filename: "r.pdf", data: makePdf("reference"), meta: { description: "Trade reference letter" } });
+    const rows = (await db.query("SELECT category, meta FROM documents WHERE application_id = $1 AND category = 'SUPPORTING' AND superseded_at IS NULL ORDER BY created_at", [id])).rows;
+    expect(rows.map((r) => r.meta.description)).toEqual(["Tenancy agreement", "Trade reference letter"]);
+    expect(rows.map(docLabel)).toEqual(["Tenancy agreement", "Trade reference letter"]);
+    expect(docLabel({ category: "SUPPORTING", meta: {} })).toBe("Other supporting document");
+    await expect(uploadDocument(rm, { applicationId: id, category: "SUPPORTING", filename: "x.pdf", data: makePdf("x"), meta: { description: "x".repeat(81) } })).rejects.toThrow(/80 characters/);
   });
 
   it("Delight Officer case needs an explicitly assigned RM who writes the proposal", async () => {

@@ -1369,3 +1369,13 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .back-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line, #e8e8eb); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .back-btn:hover { background: var(--surface-2); }
 .back-btn .icon { width: 18px; height: 18px; }
+
+/* Other documents: a named row per extra document, with "+ Add another". */
+.other-docs { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.other-docs-head { display: grid; gap: 2px; }
+.other-docs-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.other-docs-row .field { margin: 0; }
+.other-docs-act { display: flex; gap: 6px; padding-bottom: 2px; }
+.other-docs-msg { grid-column: 1 / -1; margin: 0; }
+.other-docs-add { justify-self: start; }
+@media (max-width: 640px) { .other-docs-row { grid-template-columns: minmax(0, 1fr); } }
