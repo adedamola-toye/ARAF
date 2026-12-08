@@ -51,6 +51,7 @@ export interface ReviewRow {
   verdict: Verdict;
   checks: ReviewCheck[];
   items: ReviewItem[];
+  findings: import("./intelligence-findings").Finding[];
   periculum: Periculum;
   returned: boolean;
   created_at: Date;
@@ -221,7 +222,10 @@ export async function computeReview(q: Db, app: AppRow, periculum: Periculum) {
   const checks = [seedfi, ...aff.checks, ...per.checks, dup.check];
   const items = [...aff.items, ...per.items, ...(dup.item ? [dup.item] : [])];
   const verdict: Verdict = items.some((i) => i.kind === "FIX") ? "FIX" : items.some((i) => i.kind === "JUSTIFY") ? "JUSTIFY" : "GO";
-  return { checks, items, verdict, periculum: per.done ? ("DONE" as const) : periculum };
+  // Advisory: the documents against the calculator. Shown in the report; never changes the verdict.
+  const { documentFindings } = await import("./intelligence-findings");
+  const findings = await documentFindings(q, app, periculum === "PENDING" && !per.done);
+  return { checks, items, verdict, findings, periculum: per.done ? ("DONE" as const) : periculum };
 }
 
 // ------------------------------------------------------------------ running the review
@@ -277,9 +281,9 @@ async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger): Promise<
   const returning = r.verdict === "FIX" && untouched;
   const review = (
     await tx.query<ReviewRow>(
-      `INSERT INTO intelligence_reviews (application_id, version_id, run_no, trigger, verdict, checks, items, periculum, returned, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [app.id, app.current_version_id, runNo, trigger, r.verdict, JSON.stringify(r.checks), JSON.stringify(r.items), r.periculum, returning, ctx.now],
+      `INSERT INTO intelligence_reviews (application_id, version_id, run_no, trigger, verdict, checks, items, findings, periculum, returned, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [app.id, app.current_version_id, runNo, trigger, r.verdict, JSON.stringify(r.checks), JSON.stringify(r.items), JSON.stringify(r.findings), r.periculum, returning, ctx.now],
     )
   ).rows[0];
   await audit(tx, sys, {

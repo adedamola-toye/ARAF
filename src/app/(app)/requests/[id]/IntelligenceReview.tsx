@@ -9,6 +9,9 @@ const VERDICT = {
 } as const;
 const DOT: Record<ReviewCheck["outcome"], string> = { GO: "ir-d-go", WARN: "ir-d-warn", FIX: "ir-d-fix", EXCEPTED: "ir-d-warn", PENDING: "ir-d-na", NOT_AVAILABLE: "ir-d-na" };
 const ORDER: Record<ReviewCheck["outcome"], number> = { FIX: 0, WARN: 1, EXCEPTED: 2, PENDING: 3, GO: 4, NOT_AVAILABLE: 5 };
+const FDOT = { OK: "ir-d-go", WATCH: "ir-d-warn", FLAG: "ir-d-fix", NA: "ir-d-na" } as const;
+const FORDER = { FLAG: 0, WATCH: 1, OK: 2, NA: 3 } as const;
+const FLABEL = { OK: "Consistent", WATCH: "Worth a look", FLAG: "Does not match", NA: "Not available yet" } as const;
 const OUTCOME_NOTE: Partial<Record<ReviewCheck["outcome"], string>> = { EXCEPTED: "Exception approved", PENDING: "Pending" };
 
 /** The ring: one segment per check, coloured by outcome, with the number passed in the middle. */
@@ -185,6 +188,38 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
           </div>
         ))}
       </div>
+      {review.findings?.length > 0 && (
+        <>
+          <div className="ir-sec">
+            <h3>Documents against the credit calculator</h3>
+            <span className="muted small">For the RM and reviewers to weigh; these do not change the verdict.</span>
+          </div>
+          <div className="card ir-findings">
+            <div className="ir-frow ir-fhead" aria-hidden="true">
+              <span />
+              <span>Item</span>
+              <span>Calculator</span>
+              <span>Documents</span>
+            </div>
+            {[...review.findings]
+              .sort((x, y) => FORDER[x.level] - FORDER[y.level])
+              .map((f) => (
+                <div className="ir-frow" key={f.key}>
+                  <span className={`ir-dot ${FDOT[f.level]}`} aria-label={FLABEL[f.level]} />
+                  <div>
+                    <b>{f.title}</b>
+                    <span className="muted small">{f.note}</span>
+                  </div>
+                  <span className="ir-fval" data-l="Calculator">{f.calculator ?? "—"}</span>
+                  <span className={`ir-fval ${f.level === "FLAG" ? "ir-t-fix" : f.level === "WATCH" ? "ir-t-warn" : ""}`} data-l="Documents">
+                    {f.documents ?? "—"}
+                  </span>
+                </div>
+              ))}
+          </div>
+        </>
+      )}
+
       <p className="small muted ir-foot">
         Review run {review.run_no} · {review.trigger === "PERICULUM" ? "updated when statement analysis finished" : review.trigger === "RESUBMITTED" ? "on resubmission" : "on submission"} · {formatLagos(review.created_at)}. ARAF Intelligence does not approve or decline credit; the reviewers decide.
       </p>

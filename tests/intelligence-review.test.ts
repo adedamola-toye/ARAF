@@ -58,6 +58,10 @@ describe("ARAF Intelligence auto-review", () => {
     expect(outcome("POLICY")).toBe("GO");
     expect(outcome("DUPLICATE")).toBe("GO");
     expect(outcome("STATEMENT_RISK")).toBe("NOT_AVAILABLE"); // Periculum is off in this test
+    // The documents against the calculator: the statement period is checked at once; income waits for Periculum.
+    const f = (k: string) => r.findings.find((x) => x.key === k);
+    expect(f("STATEMENT_PERIOD")).toMatchObject({ level: "OK", area: "Documents" });
+    expect(f("INCOME")).toMatchObject({ level: "NA", documents: null });
     expect((await openTaskOf(id)).stage).not.toBe("INITIATOR_CORRECTION");
     // Within 5 minutes of submission (it runs in the submission itself).
     const view = (await reviewView(db, id, await staff(RM)))!;
@@ -90,6 +94,11 @@ describe("ARAF Intelligence auto-review", () => {
       const r2 = (await latestReview(db, id))!;
       expect(r2).toMatchObject({ run_no: 2, trigger: "PERICULUM", verdict: "FIX", periculum: "DONE", returned: true });
       expect(r2.items.map((x) => `${x.kind}:${x.key}`)).toContain("FIX:STATEMENT_RISK");
+      // With the analysis done, the documents are compared with the calculator (advisory: the verdict comes from the checks).
+      const keys = r2.findings.map((x) => x.key);
+      expect(keys).toEqual(expect.arrayContaining(["INCOME", "OBLIGATIONS", "STATEMENT_PERIOD"]));
+      expect(r2.findings.find((x) => x.key === "INCOME")!.documents).toMatch(/recognised from statements/);
+      expect(r2.findings.every((x) => ["OK", "WATCH", "FLAG", "NA"].includes(x.level))).toBe(true);
       expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
       const corr = (await db.query("SELECT requested_by, reason FROM corrections WHERE application_id = $1 ORDER BY seq DESC LIMIT 1", [id])).rows[0];
       expect(corr.requested_by).toBeNull(); // recorded as ARAF Intelligence, not a staff member

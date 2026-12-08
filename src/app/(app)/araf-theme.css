@@ -1047,6 +1047,19 @@
 .shell .ir-t-fix { color: var(--danger); }
 .shell .ir-t-warn { color: var(--warn); }
 .shell .ir-foot { margin-top: 14px; }
+.shell .ir-findings { padding: 4px 20px; }
+.shell .ir-frow { display: grid; grid-template-columns: 10px minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.shell .ir-frow:last-child { border-bottom: 0; }
+.shell .ir-frow > div > b { display: block; font-weight: 600; }
+.shell .ir-frow > div > span { display: block; margin-top: 2px; }
+.shell .ir-fhead { font-size: 12px; color: var(--muted); padding: 10px 0; }
+.shell .ir-fval { font: 600 14px Inter, sans-serif; }
+@container (max-width: 640px) {
+  .shell .ir-fhead { display: none; }
+  .shell .ir-frow { grid-template-columns: 10px minmax(0, 1fr); }
+  .shell .ir-fval { grid-column: 2; display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+  .shell .ir-fval::before { content: attr(data-l); font-weight: 500; color: var(--muted); }
+}
 /* Laid out by the space the report gets (the request page has a side panel), not the screen width. */
 @container (min-width: 880px) { .shell .ir-top { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } .shell .ir-checks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (max-width: 420px) { .shell .ir-vhead { grid-template-columns: minmax(0, 1fr); } .shell .ir-ring { width: 108px; height: 108px; } .shell .ir-read { white-space: normal; } }
