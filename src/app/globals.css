@@ -1379,3 +1379,15 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .other-docs-msg { grid-column: 1 / -1; margin: 0; }
 .other-docs-add { justify-self: start; }
 @media (max-width: 640px) { .other-docs-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* Offer letter issuance (closing documents) */
+.offer-issue { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+.offer-issue-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.offer-issue-meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 14px; margin: 8px 0; }
+.offer-issue-meta dt { color: var(--muted, #6b6d76); }
+.offer-issue-meta dd { margin: 0; overflow-wrap: anywhere; }
+.fn-offer { margin: 10px 0 0; font-size: 13px; }
+.fn-offer a { font-weight: 600; text-decoration: none; }
+.fn-offer.ok a { color: var(--success, #1f8a4c); }
+.fn-offer.danger a { color: var(--danger, #b42318); }
+.fn-offer.warn a { color: var(--warn, #9a5b00); }
