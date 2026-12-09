@@ -123,7 +123,7 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     expect((await app(id)).cx_reviewer_id).toBe(await sid(returner));
   });
 
-  it("a late return re-review keeps the earlier RBE and CX recommendations valid", async () => {
+  it("a late return goes straight back to the Unit Head who returned it; earlier recommendations stay valid", async () => {
     await nonDbc("rm.ade@altbank.ng");
     await ecom();
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
@@ -134,10 +134,9 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Correct the beneficiary account." });
     await act(id, "RESUBMIT");
-    expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
     const dec = (await db.query("SELECT stage, action, invalidated_at FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
-    expect(dec.filter((d) => ["BUSINESS_ENDORSEMENT", "CX_CREDIT_REVIEW"].includes(d.stage)).every((d) => d.invalidated_at === null)).toBe(true);
-    expect(dec.some((d) => d.stage === "FIRST_CREDIT_REVIEW" && d.invalidated_at !== null)).toBe(true);
+    expect(dec.every((d) => d.invalidated_at === null)).toBe(true);
   });
 
   it("without a Payments and Collections Unit Head the WakeelBoost stage waits for the Super Admin; no other Unit Head is used", async () => {

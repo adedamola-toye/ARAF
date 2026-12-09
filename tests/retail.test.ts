@@ -143,7 +143,7 @@ describe("business review routing", () => {
     expect(a.assigned_rm_id).toBe(await staffId("rm.bola@altbank.ng"));
   });
 
-  it("a Divisional Head return re-reviews from the Team Lead", async () => {
+  it("a Divisional Head return goes straight back to the Divisional Head on resubmission", async () => {
     await vf();
     const id = await vfCase({ channel: "DO" });
     await driveBusinessReview(id);
@@ -152,9 +152,9 @@ describe("business review routing", () => {
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Correct the customer address." });
     await act(id, "RESUBMIT");
-    expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
+    expect(await openTaskOf(id)).toMatchObject({ stage: "DIVISIONAL_HEAD_REVIEW", email: "div.head@altbank.ng" });
     const dec = (await db.query("SELECT stage, action, invalidated_at FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
-    expect(dec.some((d) => d.stage === "TEAM_LEAD_REVIEW" && d.invalidated_at !== null)).toBe(true);
+    expect(dec.every((d) => d.invalidated_at === null)).toBe(true);
   });
 
   it("an outlet with no supervisor is flagged before submission; the single route then starts at the Team Lead", async () => {
@@ -241,7 +241,7 @@ describe("business review routing", () => {
     expect(a.team).toBe("RETAIL-OYO");
   });
 
-  it("reroutes a material resubmission to the Team Lead in the initiator's current state", async () => {
+  it("a major change after the RM moves state still goes straight back to the reviewer who returned it", async () => {
     await vf();
     const admin = await ctxFor("superadmin@altbank.ng");
     const id = await vfCase();
@@ -255,14 +255,13 @@ describe("business review routing", () => {
     const motors = await vendorAccount("Synthetic Motors Ltd");
     await saveRetailDraft(rm, id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
     const res = await act(id, "RESUBMIT");
-    expect(res.message).toMatch(/Material change detected/);
+    expect(res.message).toMatch(/changed: .*beneficiary account/);
     const t = await openTaskOf(id);
-    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
-    expect(t.email).toBe("do.ife@altbank.ng");
+    expect([t.stage, t.email]).toEqual(["FIRST_CREDIT_REVIEW", "cx.one@altbank.ng"]);
     const a = await app(id);
     expect(a.region).toBe("OYO");
     expect(a.team).toBe("RETAIL-OYO");
-    expect(a.team_lead_id).toBe(oyoLead);
+    void oyoLead;
   });
 
   it("reroutes an open Team Lead review immediately when the initiator's role moves state", async () => {
@@ -599,7 +598,7 @@ describe("form validation", () => {
 // ------------------------------------------------------------------ material change, access, independence
 
 describe("material changes, access and independence", () => {
-  it("material change from first credit review: vendor account change restarts business review and invalidates approvals", async () => {
+  it("a vendor account change returned by credit goes straight back to that credit reviewer; approvals stand", async () => {
     await vf();
     const id = await vfCase();
     await driveBusinessReview(id);
@@ -608,16 +607,16 @@ describe("material changes, access and independence", () => {
     const motors = await vendorAccount("Synthetic Motors Ltd");
     await saveRetailDraft(rm, id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
     const res = await act(id, "RESUBMIT");
-    expect(res.message).toMatch(/Material change detected/);
     expect(res.message).toMatch(/beneficiary/);
-    expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
+    expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
     const inv = (await db.query("SELECT stage FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL ORDER BY seq", [id])).rows.map((r) => r.stage);
-    expect(inv).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW"]);
-    // non-material change (customer email) returns to the stage that asked
+    expect(inv).toEqual([]);
+    expect((await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'MATERIAL_CHANGE_ON_RESUBMISSION'", [id])).rowCount).toBe(1);
+    // A smaller change (customer email) also returns to the person who asked.
     await act(id, "RETURN", { reason: "Fix the email address" });
     await saveRetailDraft(rm, id, { data: { email: "amina.b@example.com" } });
     const r2 = await act(id, "RESUBMIT");
-    expect(r2.message).toMatch(/Resubmitted to Team Lead/);
+    expect(r2.message).toMatch(/Resubmitted to First credit review/);
   });
 
   it("access follows scope; the Super Admin sees every request; the same person cannot satisfy independent stages", async () => {

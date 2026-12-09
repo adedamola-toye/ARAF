@@ -78,8 +78,6 @@ export interface ActionResult {
 
 const uuidRe = /^[0-9a-f-]{36}$/i;
 
-/** A return from a final credit stage goes to the initiator and resumes through the review chain, not back to that stage. */
-const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 
 export async function lockApp(tx: Tx, appId: string): Promise<AppRow> {
   if (!uuidRe.test(appId)) throw notFound("Request not found.");
@@ -1171,48 +1169,10 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
     await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", chosen, "Resubmitted after correction");
     return "Resubmitted to the Merchant Officer Head.";
   }
-  if (material) {
-    await invalidateCreditApprovals(tx, ctx, app, "Material underwriting fields changed on resubmission");
-    await tx.query("UPDATE credit_assessments SET superseded_at=$2 WHERE application_id=$1 AND superseded_at IS NULL", [app.id, ctx.now]);
-    await resolveAllCorrections(tx, ctx, app, "SUPERSEDED_BY_MATERIAL_CHANGE");
-    // A route with no first credit review: the material change restarts the configured route from the beginning.
-    if (!(await approvalRoute(tx, app, ctx.now)).stages.includes("FIRST_CREDIT_REVIEW")) return `Material change detected: the approval route starts again. ${await advance(tx, ctx, app, null, "Material change")}`;
-    // The reviewer who returned the case keeps it when the route still allows them; a route change can make
-    // them ineligible and the reviewer pool is refreshed below.
-    if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
-    const route = await creditBandForApp(tx, app, Number(app.requested_amount_kobo));
-    const routeChanged = route.route !== prevRoute;
-    if (routeChanged) {
-      await audit(tx, ctx, { action: "ROUTE_RECALCULATED", applicationId: app.id, stage: "FIRST_CREDIT_REVIEW", details: { from: prevRoute, to: route.route } });
-      app.route = route.route;
-      app.second_reviewer_id = null;
-    }
-    // Keep the credit officer who started the analysis for the rework where the new route still allows them;
-    // otherwise fall back to an eligible officer for the new amount.
-    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !routeChanged && !!app.first_reviewer_id });
-    app.first_reviewer_id = chosen.staffId;
-    await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Fresh credit review: material change");
-    return `Material change detected: fresh credit review required (Route ${route.route}).`;
-  }
-  // A final credit reviewer returned it to the initiator: after the rework the case re-enters the credit
-  // chain instead of jumping straight back to the stage that returned it.
-  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage)) {
-    await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
-    app.active_correction_id = corr.parent_id;
-    // Clear only the credit decisions from the first credit review onward: an earlier CX review stays valid
-    // because the rework resumes at (or after) the first credit review, not before it.
-    const route = await approvalRoute(tx, app, ctx.now);
-    const at = route.all.indexOf("FIRST_CREDIT_REVIEW");
-    const redo = at < 0 ? ["FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"] : route.all.slice(at);
-    const r = await tx.query(
-      `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
-        WHERE application_id=$1 AND invalidated_at IS NULL AND action IN ('APPROVE','PROCEED','RECOMMEND')
-          AND stage = ANY($4::text[])`,
-      [app.id, ctx.now, "Returned after final credit approval: fresh credit review required", redo],
-    );
-    await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: "Returned after final credit approval: fresh credit review required", details: { decisions: r.rowCount, stages: redo } });
-    return `Resubmitted for fresh credit review. ${await routeToCredit(tx, ctx, app)}`;
-  }
+  // Resubmission (Dec 2026): always straight back to the person who returned it, whatever changed. A major
+  // change is recorded and named on their task; it no longer restarts the credit route.
+  if (material) await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { returnedTo: corr.from_assignee_id } });
+  void prevRoute;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
   // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
@@ -1220,8 +1180,8 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
   const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: true });
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
-  await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
-  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
+  await moveTo(tx, ctx, app, corr.from_stage, chosen, material ? "Resubmitted after correction (underwriting details changed)" : "Resubmitted after correction");
+  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}${material ? " (underwriting details changed)" : ""}.`;
 }
 
 export function validateBookingDetails(d: Partial<BookingDetailsInput> | null | undefined): BookingDetailsInput {

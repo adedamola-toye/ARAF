@@ -804,38 +804,6 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 
 // ------------------------------------------------------------------ material change / resubmission
 
-/** Returns from the final credit stages re-enter the review chain (Team Lead then credit), never straight back to that stage. */
-const FINAL_CREDIT_RETURN_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
-
-/**
- * A final credit-stage return is a re-review, not a fresh submission: clear only the decisions at or after the
- * stage the rework resumes at, so stages that are not re-run (e.g. OSS for a Delight Officer case, or the RBE and
- * CX reviews on a route without a Team Lead) keep their valid decision. The assessment and route are kept.
- */
-async function invalidateRetailRework(tx: Tx, ctx: Ctx, app: AppRow, why: string, stages: readonly string[]) {
-  const r = await tx.query(
-    `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
-      WHERE application_id=$1 AND invalidated_at IS NULL AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')
-        AND stage = ANY($4::text[])`,
-    [app.id, ctx.now, why, stages],
-  );
-  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount, stages } });
-}
-
-async function invalidateRetailApprovals(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
-  const r = await tx.query(
-    `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
-      WHERE application_id=$1 AND invalidated_at IS NULL AND action IN ('RECOMMEND','ENDORSE','APPROVE','PROCEED') AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')`,
-    [app.id, ctx.now, why],
-  );
-  await tx.query("UPDATE retail_assessments SET superseded_at = $2 WHERE application_id = $1 AND superseded_at IS NULL", [app.id, ctx.now]);
-  const offers = await tx.query("UPDATE documents SET superseded_at = $2 WHERE application_id = $1 AND category IN ('GENERATED_OFFER','GENERATED_OFFER_PDF','SIGNED_OFFER') AND superseded_at IS NULL RETURNING id", [app.id, ctx.now]);
-  const ex = await tx.query("UPDATE policy_exceptions SET status = 'SUPERSEDED', decision_note = coalesce(decision_note,'') || ' [superseded by material change]' WHERE application_id = $1 AND status IN ('REQUESTED','APPROVED') RETURNING id", [app.id]);
-  app.business_approved_at = null;
-  await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
-  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount, offersSuperseded: offers.rowCount, exceptionsSuperseded: ex.rowCount } });
-}
-
 export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
   // A correction raised by the first credit reviewer returns to that same reviewer when the case reaches
@@ -850,47 +818,17 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   await completeTask(tx, ctx, task, "RESUBMIT", { material });
   await noteLatestRequestedAmount(tx, app.id, data.requestedAmountKobo);
   await audit(tx, ctx, { action: "REQUEST_RESUBMITTED", applicationId: app.id, stage: task.stage, details: { material, versionId: app.current_version_id } });
+  // Resubmission (Dec 2026): always straight back to the person who returned it, whatever changed. A major
+  // change is recorded and named on their task; it no longer restarts the approval route.
+  let changed: string[] = [];
   if (material) {
     const { materialChanges } = await import("./retail-data");
-    const changes = materialChanges(prevData, data);
-    await invalidateRetailApprovals(tx, ctx, app, `Material change on resubmission${changes.length ? `: ${changes.join(", ")}` : ""}`);
-    await resolveAllCorrections(tx, ctx, app, "SUPERSEDED_BY_MATERIAL_CHANGE");
+    changed = materialChanges(prevData, data);
     const docs = await currentCleanDocuments(tx, app.id);
     await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, preliminaryInput(app.applicant_type, data, docs), app.initiator_role);
-    // Keep the current route so credit entry only resets the reviewer when the band actually changes.
-    app.first_reviewer_id = returningFirstReviewer;
-    app.second_reviewer_id = null;
-    await routeFromSubmission(tx, ctx, app, "Reassessment after material change");
-    return `Material change detected${changes.length ? ` (${changes.join(", ")})` : ""}: business and credit approvals and any offer were invalidated; the request restarts at ${stageLabel(app.stage, app.approval_policy).toLowerCase()}.`;
+    await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { changes: changed, returnedTo: corr.from_assignee_id } });
   }
-  // A final credit reviewer returned it to the initiator: after the rework the case re-enters the review
-  // chain at the Team Lead (then credit), not straight back to the stage that returned it. "Final" depends on
-  // the route: under the CX policy the Unit Head reviews before credit, so a Unit Head return goes back to the
-  // Unit Head like any business review.
-  const route = await retailRoute(tx, app, ctx.now);
-  const creditAt = route.all.findIndex((s) => s === "FIRST_CREDIT_REVIEW" || s === "CX_CREDIT_REVIEW");
-  const fromAt = (route.all as readonly string[]).indexOf(corr.from_stage);
-  const afterCredit = creditAt < 0 || fromAt < 0 || fromAt > creditAt;
-  if (FINAL_CREDIT_RETURN_STAGES.includes(corr.from_stage) && afterCredit) {
-    await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
-    app.active_correction_id = corr.parent_id;
-    const resumeStage: Stage = route.stages.includes("TEAM_LEAD_REVIEW") ? "TEAM_LEAD_REVIEW" : "FIRST_CREDIT_REVIEW";
-    const at = route.all.indexOf(resumeStage);
-    await invalidateRetailRework(tx, ctx, app, "Returned after final credit approval: re-review on resubmission", at < 0 ? route.all : route.all.slice(at));
-    if (resumeStage === "TEAM_LEAD_REVIEW") {
-      // Business approval is being redone, so the marker is cleared until credit is entered again.
-      app.business_approved_at = null;
-      await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
-      const chosen = await chooseAssignee(tx, app, "TEAM_LEAD_REVIEW", { preferred: app.team_lead_id });
-      app.team_lead_id = chosen.staffId;
-      await moveTo(tx, ctx, app, "TEAM_LEAD_REVIEW", chosen, "Re-review after correction at final credit approval");
-      return `Resubmitted to ${stageLabel("TEAM_LEAD_REVIEW", app.approval_policy).toLowerCase()}.`;
-    }
-    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id });
-    app.first_reviewer_id = chosen.staffId;
-    await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Re-review after correction at final credit approval");
-    return "Resubmitted to credit review.";
-  }
+  void returningFirstReviewer;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
   // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
@@ -905,8 +843,8 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: creditReturn });
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
   if (corr.from_stage === "CX_CREDIT_REVIEW" && chosen.staffId) await setCxReviewer(tx, app, chosen.staffId);
-  await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
-  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
+  await moveTo(tx, ctx, app, corr.from_stage, chosen, changed.length ? `Resubmitted after correction. Changed: ${changed.join(", ")}` : "Resubmitted after correction");
+  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}${changed.length ? ` (changed: ${changed.join(", ")})` : ""}.`;
 }
 
 // ------------------------------------------------------------------ dispatch for retail stages
