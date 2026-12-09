@@ -434,7 +434,12 @@ async function eligibleForTaskMatching(taskId: string, specFor: (tx: Tx, app: Ap
     const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1", [t.application_id])).rows[0];
     const spec = await specFor(tx, app, t.stage as Stage);
     if (spec.only && spec.only.filter(Boolean).length === 0) return [];
-    return eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
+    const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
+    // No Team Lead for the exact team: offer the state's Team Leads so a team-name mismatch does not block a reroute.
+    if (pool.length === 0 && t.stage === "TEAM_LEAD_REVIEW" && spec.team && spec.region) {
+      return eligibleStaff(tx, spec.roles, spec.exclude, { team: null, only: spec.only, region: spec.region });
+    }
+    return pool;
   });
 }
 
@@ -453,7 +458,11 @@ const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFIC
  */
 async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec> {
   const spec = await assignmentSpec(tx, app, stage);
-  return CREDIT_REVIEW_STAGES.includes(stage) ? { ...spec, roles: [...REROUTE_CREDIT_ROLES] } : spec;
+  if (CREDIT_REVIEW_STAGES.includes(stage)) return { ...spec, roles: [...REROUTE_CREDIT_ROLES] };
+  // A pinned Unit Head stays strict for automatic routing, but a Super Admin must be able to pick any other
+  // eligible Unit Head when the configured one is inactive, has lost the role or is excluded.
+  if (stage === "UNIT_HEAD_REVIEW" && spec.only) return { ...spec, only: null, scopeNote: "Any eligible Unit Head (automatic routing keeps the configured officer)" };
+  return spec;
 }
 
 export interface RerouteOption extends EligibleStaff {

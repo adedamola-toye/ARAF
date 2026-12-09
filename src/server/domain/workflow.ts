@@ -18,7 +18,7 @@ import { promptInsurance } from "./insurance";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
-import { requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
+import { reopenReviewerAcknowledgements, requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
 import { enterTeamLeadReview } from "./photo-review";
 import { activeHold, bookingBlockers } from "./cad";
 import { checkVerification, recordVerification } from "./verification";
@@ -583,6 +583,8 @@ export interface TaskActionInput {
    * the transaction; it records the Core Banking references and evidence.
    */
   disbursement?: { dealNumber?: string; initiationRef?: string; ledgerAccount?: string; amountKobo?: number; transactionRef?: string; valueDate?: string; remarks?: string } | null;
+  /** Retail initiator: what was changed when resubmitting a returned request. */
+  reworkNote?: string | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {
@@ -628,6 +630,10 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
           const hold = await activeHold(tx, app.id);
           if (hold) throw gate(`On hold: ${hold.reason}. Release the hold first.`);
+        }
+        const reworkNote = (input.reworkNote ?? "").trim();
+        if (reworkNote && app.workflow === "RETAIL" && task.stage === "INITIATOR_CORRECTION" && app.active_correction_id) {
+          await tx.query("UPDATE corrections SET rework_note = $2, rework_note_at = $3 WHERE id = $1 AND resolved_at IS NULL", [app.active_correction_id, reworkNote.slice(0, 4000), ctx.now]);
         }
         const message = await dispatch(tx, ctx, app, task, input, reason);
         await persistApp(tx, app, ctx.now);
@@ -923,6 +929,8 @@ export async function createCorrection(tx: Tx, ctx: Ctx, app: AppRow, task: Task
     [app.id, parentId, task.stage, ctx.actor!.staffId, task.assignee_role, toStage, reason, ctx.actor!.staffId, app.current_version_id, assessment?.id ?? null, JSON.stringify(reports), ctx.now, recipientId],
   );
   app.active_correction_id = r.rows[0].id;
+  // A correction restarts the review chain: a reviewer's earlier "do not concur" must not block it after rework.
+  await reopenReviewerAcknowledgements(tx, ctx, app.id);
   await audit(tx, ctx, { action: "CORRECTION_REQUESTED", applicationId: app.id, stage: task.stage, reason, details: { correctionId: r.rows[0].id, toStage } });
   // Every return for correction tells the initiator once, whichever officer it is routed to.
   await notifyInitiatorCorrection(tx, ctx, app, task.stage, r.rows[0].id, reason);

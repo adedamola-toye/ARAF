@@ -334,7 +334,7 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
   }
 
   console.log(`Copying ${docs.length} document(s) from ${srcBucket} to ${dstBucket}...`);
-  await Promise.all(Array.from({ length: 4 }, worker));
+  await Promise.all(Array.from({ length: 8 }, worker));
   if (failures.length) {
     console.error("Document copy failures:");
     for (const f of failures) console.error(`  - ${f}`);
@@ -491,8 +491,28 @@ async function migrateDatabase(): Promise<void> {
     note("customers", await insertRows("customers", newCustomers));
 
     // 4. Applications, inserted without the circular current_version/active_correction references.
+    // Live already has ARAF-created WakeelBoost cases whose references came from the same WB-<year>-<seq> series,
+    // so a legacy case can carry a reference live has used for a different customer. Keep the historical reference
+    // when it is free; otherwise suffix it (-L, -L2, ...) so the unique reference index is satisfied and the
+    // original stays on the originator snapshot.
+    const existingApps = await rows(target, "SELECT id, ref FROM applications");
+    const existingAppIds = new Set(existingApps.map((r) => r.id as string));
+    const usedRefs = new Set(existingApps.map((r) => r.ref as string | null).filter((r): r is string => Boolean(r)));
+    const importedRef = (a: Row): string | null => {
+      if (!a.ref) return null;
+      if (existingAppIds.has(a.id)) return a.ref;
+      if (!usedRefs.has(a.ref)) {
+        usedRefs.add(a.ref);
+        return a.ref;
+      }
+      let candidate = `${a.ref}-L`;
+      for (let n = 2; usedRefs.has(candidate); n++) candidate = `${a.ref}-L${n}`;
+      usedRefs.add(candidate);
+      return candidate;
+    };
     const appRows = srcApps.map((a) => ({
       ...a,
+      ref: importedRef(a),
       initiator_id: staffMap.get(a.initiator_id)!,
       customer_id: a.customer_id ? customerMap.get(a.customer_id) ?? null : null,
       selected_rbe_id: a.selected_rbe_id ? staffMap.get(a.selected_rbe_id) ?? null : null,
@@ -522,6 +542,7 @@ async function migrateDatabase(): Promise<void> {
         region: a.region ?? null,
         businessUnit: a.business_unit ?? null,
         capturedAt: a.created_at,
+        legacyRef: a.ref ?? null,
       },
     }));
     note("applications", await insertRows("applications", appRows));

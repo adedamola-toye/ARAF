@@ -14,6 +14,7 @@ import {
   repaymentAction,
   restructureDecisionAction,
   reviewDocumentAction,
+  saveOfferPackDetailsAction,
   servicingAction,
   suspensionAction,
   withdrawAction,
@@ -211,7 +212,29 @@ export function FinalAssessmentForm({
   );
 }
 
-export function BookFacilityForm({ hidden, principal, defaultDue, doneHref, finalBooking = false }: { hidden: Hidden; principal: string; defaultDue: string; doneHref: string; finalBooking?: boolean }) {
+export function OfferPackDetailsForm({ applicationId, customerAccountNumber, disbursementLedgerAccount }: { applicationId: string; customerAccountNumber: string; disbursementLedgerAccount: string }) {
+  return (
+    <ActionForm action={saveOfferPackDetailsAction}>
+      <input type="hidden" name="applicationId" value={applicationId} />
+      <p className="small muted" style={{ margin: 0 }}>The customer&apos;s account number is used for invoice confirmation before disbursement. The disbursement ledger account is where the facility is paid to the customer.</p>
+      <div className="grid-2">
+        <div className="field">
+          <label htmlFor="opd-account">Customer account number</label>
+          <input id="opd-account" name="customerAccountNumber" inputMode="numeric" pattern="\d{10}" maxLength={10} defaultValue={customerAccountNumber} required />
+        </div>
+        <div className="field">
+          <label htmlFor="opd-ledger">Disbursement ledger account</label>
+          <input id="opd-ledger" name="disbursementLedgerAccount" defaultValue={disbursementLedgerAccount} required />
+        </div>
+      </div>
+      <div>
+        <SubmitButton className="btn btn-sm">Save disbursement details</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function BookFacilityForm({ hidden, principal, defaultDue, defaultLedger, doneHref, finalBooking = false }: { hidden: Hidden; principal: string; defaultDue: string; defaultLedger?: string; doneHref: string; finalBooking?: boolean }) {
   const [amount, setAmount] = useState(principal);
   return (
     <ActionForm action={taskActionAction} doneHref={doneHref}>
@@ -219,7 +242,7 @@ export function BookFacilityForm({ hidden, principal, defaultDue, doneHref, fina
       <p className="small muted" style={{ margin: 0 }}>
         {finalBooking
           ? "Initiate the final booking in Core Banking, then record its instructions here. Disbursement Officer 2 approves it with the booking confirmation; this is not a second disbursement."
-          : "Booking records the facility in core banking. It does not mark any payment as made: payment is confirmed and reconciled separately by the Disbursement team."}
+          : "Confirm that core banking has booked the facility and disbursed the funds to the customer's ledger account. This records the disbursement; it does not trigger any funds transfer from ARAF."}
       </p>
       <div className="field">
         <label htmlFor="bk-ref">Core banking facility reference</label>
@@ -240,7 +263,7 @@ export function BookFacilityForm({ hidden, principal, defaultDue, doneHref, fina
           <div className="field"><label htmlFor="bk-branch-code">Branch code</label><input id="bk-branch-code" name="branchCode" required /></div>
           <div className="field"><label htmlFor="bk-rm">RM name</label><input id="bk-rm" name="rmName" required /></div>
           <div className="field"><label htmlFor="bk-dao">DAO code</label><input id="bk-dao" name="daoCode" required /></div>
-          <div className="field"><label htmlFor="bk-ledger">Disbursement ledger account</label><input id="bk-ledger" name="disbursementLedgerAccount" required /></div>
+          <div className="field"><label htmlFor="bk-ledger">Disbursement ledger account</label><input id="bk-ledger" name="disbursementLedgerAccount" defaultValue={defaultLedger ?? ""} required /></div>
           <div className="field"><label htmlFor="bk-ledger-no">Account number (current &amp; active)</label><input id="bk-ledger-no" name="ledgerAccountNumber" inputMode="numeric" required /></div>
           <div className="field">
             <label htmlFor="bk-method">Repayment method</label>
@@ -567,7 +590,7 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
         <span>I confirm the contractual steps above were completed in order and the evidence is uploaded.</span>
       </label>
       <div>
-        <SubmitButton disabled={disabled}>Submit pack to Credit Officer 3</SubmitButton>
+        <SubmitButton disabled={disabled}>Submit pack to Disbursement Officer 1</SubmitButton>
       </div>
     </ActionForm>
   );

@@ -335,6 +335,8 @@ async function systemReturn(tx: Tx, sys: Ctx, app: AppRow, task: { id: string; s
     [app.id, task.stage, task.assignee_id, task.assignee_role, reason, app.current_version_id, sys.now, app.initiator_id],
   );
   app.active_correction_id = c.rows[0].id;
+  // A correction restarts the review chain: a reviewer's earlier "do not concur" must not block it after rework.
+  await (await import("./credit-exception")).reopenReviewerAcknowledgements(tx, sys, app.id);
   await tx.query("UPDATE tasks SET status = 'COMPLETED', completed_at = $2, completed_by = NULL, outcome = 'RETURNED_BY_ARAF_INTELLIGENCE' WHERE id = $1", [task.id, sys.now]);
   await audit(tx, sys, { action: "CORRECTION_REQUESTED", actorRole: "SYSTEM", applicationId: app.id, stage: task.stage as never, reason, details: { correctionId: c.rows[0].id, toStage: "INITIATOR_CORRECTION", by: "ARAF Intelligence" } });
   const chosen = await chooseAssignee(tx, app, "INITIATOR_CORRECTION");

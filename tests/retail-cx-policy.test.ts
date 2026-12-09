@@ -164,6 +164,22 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect((await app(id)).first_reviewer_id).toBe(cx);
   });
 
+  it("a stale Head-of-Unit id from an invalidated cycle never strands the only Unit Head", async () => {
+    await cxConfig();
+    const id = await vfCase("TL");
+    const uh = await openTaskOf(id);
+    expect(uh.stage).toBe("UNIT_HEAD_REVIEW");
+    // Simulate a value left by an older build at the credit Unit Head stage, with no Head-of-Unit stage ever run.
+    await db.query("UPDATE applications SET hou_id = $2 WHERE id = $1", [id, uh.assignee_id]);
+    await act(id, "APPROVE", {});
+    await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
+    const motors = await vendorAccount("Synthetic Motors Ltd");
+    await saveRetailDraft(await ctxFor("tl.lagos@altbank.ng"), id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
+    await act(id, "RESUBMIT");
+    // The prior Unit Head approval was invalidated, so the same person is eligible to review the fresh assessment.
+    expect(await openTaskOf(id)).toMatchObject({ stage: "UNIT_HEAD_REVIEW", assignee_id: uh.assignee_id });
+  });
+
   it("every retail request takes the single route, even when the product is still set to the standard chain", async () => {
     await cxConfig("STANDARD");
     const id = await vfCase("RM");

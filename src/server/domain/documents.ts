@@ -68,6 +68,8 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "BUSINESS_OPERATIONS_EVIDENCE", label: "Evidence of business operations and financial capacity", multiple: true },
   { code: "VISIT_EVIDENCE", label: "Business / management visit evidence", multiple: true },
   { code: "CALL_MEMO", label: "Call memo / evidence of visit", multiple: true },
+  { code: "BOOKING_MEMO", label: "Booking memo", multiple: true },
+  { code: "CRMS_SCHEDULE", label: "CRMS schedule", multiple: true },
   { code: "INSURANCE_PAYMENT_EVIDENCE", label: "Evidence of Takaful insurance payment", multiple: true },
   { code: "DATA_ACCESS_CONSENT", label: "Data-access permission (configured purpose)", multiple: true },
   { code: "EXCEPTION_EVIDENCE", label: "Exception supporting evidence", multiple: true },
@@ -101,6 +103,8 @@ export const MISSING_DOCUMENT_MESSAGES: Record<string, string> = {
   SALARY_EVIDENCE: "Upload salary evidence covering the last three months.",
   EMPLOYMENT_LETTER: "Upload the customer's employment letter.",
   CALL_MEMO: "Upload the call memo or evidence of your visit to the customer (regulatory requirement).",
+  BOOKING_MEMO: "Upload the booking memo.",
+  CRMS_SCHEDULE: "Upload the CRMS schedule.",
   CUSTOMER_REQUEST_LETTER: "Upload the signed (and stamped/verified) customer request letter.",
   PROMOTER_VALID_ID: "Upload a valid ID for each promoter.",
   DOMICILIATION_AGREEMENT: "Upload the signed domiciliation of business proceeds agreement.",
@@ -127,7 +131,7 @@ const INITIAL = ["BANK_STATEMENT", "CAC_CERTIFICATE", "SUPPLIER_INVOICE", "APPLI
 const CLOSING_EXTRAS = [
   "DOMICILIATION_AGREEMENT", "DOMICILIATION_UNDERTAKING", "PROFORMA_INVOICE", "GUARANTOR_FORM", "PROMOTER_VALID_ID",
   "ALTMALL_ONBOARDING_EVIDENCE", "TRUST_RECEIPT", "SET_OFF_AUTHORITY", "RBE_CONCURRENCE", "REMITA_ACTIVATION_EVIDENCE",
-  "CUSTOMER_REQUEST_LETTER", "CAC_CERTIFICATE", "CALL_MEMO", "CREDIT_REPORT",
+  "CUSTOMER_REQUEST_LETTER", "CAC_CERTIFICATE", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE", "CREDIT_REPORT",
   "INVOICE_CONFIRMATION_RESPONSE", "REMITA_MANDATE", "UNDATED_CHEQUES",
 ];
 /** Lien documentation applies to ARAF vendor financing, not WakeeLBoost. */
@@ -139,7 +143,7 @@ export const PACK = PACK_CORE;
 const RETAIL_INITIAL = [
   "BANK_STATEMENT", "CAC_CERTIFICATE", "EMPLOYMENT_CONFIRMATION", "PAYSLIP", "SALARY_EVIDENCE", "EMPLOYMENT_LETTER", "CREDIT_REPORT", "VEHICLE_INVOICE", "SUPPLIER_QUOTATION",
   "SUPPLIER_INVOICE", "PROFORMA_INVOICE", "VENDOR_CONFIRMATION_EMAIL", "CUSTOMER_REQUEST_LETTER", "PROMOTER_VALID_ID", "GUARANTOR_FORM", "ALTMALL_ONBOARDING_EVIDENCE",
-  "BUSINESS_PHOTO", "AFS", "BUSINESS_OPERATIONS_EVIDENCE", "VISIT_EVIDENCE", "CALL_MEMO", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
+  "BUSINESS_PHOTO", "AFS", "BUSINESS_OPERATIONS_EVIDENCE", "VISIT_EVIDENCE", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE", "DATA_ACCESS_CONSENT", "EXCEPTION_EVIDENCE", "SUPPORTING",
 ];
 /** Evidence an explicitly assigned RM supplies for a Delight Officer case (proposal visit + RM photograph). */
 export const ASSIGNED_RM_UPLOADS = ["BUSINESS_PHOTO", "VISIT_EVIDENCE", "SUPPORTING"];
@@ -253,6 +257,13 @@ export interface UploadInput {
 /** Validate and normalise document metadata for retail uploads. */
 export function validateDocumentMeta(category: string, raw: Record<string, string> | null | undefined, retail: boolean): Record<string, string> {
   const meta: Record<string, string> = {};
+  // "Other" documents: what the document is, in the uploader's words (shown wherever the document is listed).
+  // This is not retail-only: WakeelBoost initiators also add named supporting documents.
+  if (category === "SUPPORTING") {
+    const d = (raw?.description ?? "").replace(/\s+/g, " ").trim();
+    if (d.length > 80) throw invalid("Keep the document name to 80 characters.", { description: "80 characters at most." });
+    if (d) meta.description = d;
+  }
   if (!retail) return meta;
   if (category === "BUSINESS_PHOTO") {
     const pc = (raw?.photoCategory ?? "").trim();
@@ -267,12 +278,6 @@ export function validateDocumentMeta(category: string, raw: Record<string, strin
     if (to < from) throw invalid("The coverage end date must be on or after the start date.", { coverageTo: "End is before start." });
     meta.coverageFrom = from;
     meta.coverageTo = to;
-  }
-  // "Other" documents: what the document is, in the uploader's words (shown wherever the document is listed).
-  if (category === "SUPPORTING") {
-    const d = (raw?.description ?? "").replace(/\s+/g, " ").trim();
-    if (d.length > 80) throw invalid("Keep the document name to 80 characters.", { description: "80 characters at most." });
-    if (d) meta.description = d;
   }
   return meta;
 }
