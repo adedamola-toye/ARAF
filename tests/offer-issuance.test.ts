@@ -24,9 +24,10 @@ const PNG = `data:image/png;base64,${readFileSync("templates/offers/vendor-finan
 const bankTemplate = readFileSync("templates/offers/vendor-financing-murabaha/template.html", "utf8");
 
 /** A Vendor Financing request at the Divisional Head, with the details the bank's letter needs. */
-async function atDh(o: { amount?: number; tin?: boolean; email?: string } = {}) {
+async function atDh(o: { amount?: number; tin?: boolean; bvn?: boolean; email?: string } = {}) {
   const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(o.amount ?? 10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
   if (o.tin !== false) await db.query("UPDATE application_versions SET tin_enc = $2 WHERE application_id = $1", [id, encryptField("12345678-0001")]);
+  if (o.bvn === false) await db.query("UPDATE application_versions SET bvn_enc = NULL WHERE application_id = $1", [id]);
   if (o.email) await db.query("UPDATE application_versions SET data = jsonb_set(data, '{email}', to_jsonb($2::text)) WHERE application_id = $1", [id, o.email]);
   await driveBusinessReview(id); // Team Lead, Unit Head
   await recordFinal(id);
@@ -104,12 +105,12 @@ describe("offer letter after final Divisional Head approval", () => {
   });
 
   it("missing data holds the letter: the issue is recorded, the RM and Super Admin are told, nothing is sent and the approval stands", async () => {
-    const id = await atDh({ tin: false });
+    const id = await atDh({ bvn: false });
     await act(id, "APPROVE", {});
     await generateClosingDocuments(id);
     const [i] = await issued(id);
     expect(i.check_status).toBe("HELD");
-    expect(i.issues.map((x: { message: string }) => x.message).join(" ")).toMatch(/Tax Identification Number is missing/);
+    expect(i.issues.map((x: { message: string }) => x.message).join(" ")).toMatch(/Bank Verification Number is missing/);
     expect(await customerMails()).toHaveLength(0);
     expect((await db.query("SELECT count(*)::int AS n FROM notification_outbox WHERE kind = 'OFFER_HELD'")).rows[0].n).toBe(1);
     expect((await db.query("SELECT count(*)::int AS n FROM notifications WHERE kind = 'OFFER_HELD'")).rows[0].n).toBeGreaterThanOrEqual(2);
@@ -256,5 +257,14 @@ describe("offer letter after final Divisional Head approval", () => {
     expect(forA[0].attachment_document_ids).toContain(ia.document_id);
     expect(forA[0].attachment_document_ids).not.toContain(ib.document_id);
     expect(forB[0].attachment_document_ids).toContain(ib.document_id);
+  });
+
+  it("TIN is optional: a customer without one still gets the letter, with the TIN left blank", async () => {
+    const id = await atDh({ tin: false });
+    await act(id, "APPROVE", {});
+    await generateClosingDocuments(id);
+    const [i] = await issued(id);
+    expect(i.check_status).toBe("READY");
+    expect(readFields(await activeTemplate(), bodyOf(await docText(i.document_id)))!.values.get("tin")![0]).toBe("");
   });
 });

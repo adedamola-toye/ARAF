@@ -17,6 +17,8 @@ export const SIGN_CUSTOMER = '<span data-araf-sign="customer"></span>';
 export const SIGN_DATE = '<span data-araf-sign="date"></span>';
 /** Fields that are left blank in the issued letter (filled by hand, or by the customer when signing). */
 export const BLANK_FIELDS = new Set([
+  // Optional on the letter (bank instruction, 9 Dec 2026): left blank when the customer has no TIN on record.
+  "tin",
   "bank_signature_1",
   "bank_signature_2",
   "witness_name",
