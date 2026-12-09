@@ -213,7 +213,8 @@ describe("Authorised Ijarah letter", () => {
     const doc = (await db.query("SELECT storage_key FROM documents WHERE application_id = $1 AND category = 'GENERATED_OFFER' AND superseded_at IS NULL", [id])).rows[0];
     const html = (await objectStore().get(doc.storage_key)).toString("utf8");
     expect(html).toContain("Ijarah");
-    expect(html).toContain((await app(id)).customer_name);
+    // an enterprise is named the bank's way: "<person> trading under the name and style <business>"
+    expect(html).toMatch(/Amina Bello trading under the name and style Amina Fabrics/);
     expect(html).not.toMatch(/\{\{|DRAFT WORDING/);
   });
 });
@@ -246,31 +247,33 @@ describe("Authorised retail letters sent to the customer", () => {
     expect((await db.query("SELECT 1 FROM notification_outbox WHERE kind = 'CUSTOMER_CLOSING_PACK' AND application_id = $1", [id])).rowCount).toBe(0);
   });
 
-  it("when the Super Admin switches it on, the offer, GSI and Remita go to the customer together, copied to the RM; changes follow as an update", async () => {
+  it("when the Super Admin switches it on, the offer goes to the customer straight after approval, copied to the RM; the GSI and Remita follow, and changes follow as an update", async () => {
     await emailCustomers(true);
     const id = await vf();
     await driveBusinessReview(id);
     await driveCredit(id); // letters are already approved: no manual step
     await generateClosingDocuments(id);
     const mails = async () => (await db.query("SELECT subject, to_addresses, cc_addresses, attachment_document_ids, body_text FROM notification_outbox WHERE kind = 'CUSTOMER_CLOSING_PACK' AND application_id = $1 ORDER BY created_at", [id])).rows;
-    expect(await mails()).toHaveLength(0); // held until the GSI form and Remita sheet can be prepared too
-    const rm = await ctxFor(RM);
-    await saveRepaymentAccount(rm, id, { bankName: "Access Bank Plc", accountNumber: "0123456789", accountName: "Amina Bello", branch: "Yaba", townCity: "Lagos" });
     let m = await mails();
-    expect(m).toHaveLength(1);
+    expect(m).toHaveLength(1); // the offer is not held back for the other documents
     expect(m[0].to_addresses).toEqual(["amina@example.com"]);
     expect(m[0].cc_addresses).toEqual([RM, "unit.head@altbank.ng"]); // the RM and the Unit Head are copied
-    expect(m[0].attachment_document_ids).toHaveLength(3);
+    expect(m[0].attachment_document_ids).toHaveLength(1);
     expect(m[0].subject).toMatch(/offer/i);
-    expect(m[0].body_text).toMatch(/GSI mandate form/);
-    expect((await closingStatus(db, id))!.items.every((i) => i.sentAt)).toBe(true);
-    expect(await generateClosingDocuments(id)).toBe(0);
-    expect(await mails()).toHaveLength(1); // not sent twice
-    await saveRepaymentAccount(rm, id, { bankName: "Zenith Bank Plc", accountNumber: "1234567890", accountName: "Amina Bello", branch: "", townCity: "Lagos" });
+    const rm = await ctxFor(RM);
+    await saveRepaymentAccount(rm, id, { bankName: "Access Bank Plc", accountNumber: "0123456789", accountName: "Amina Bello", branch: "Yaba", townCity: "Lagos" });
     m = await mails();
     expect(m).toHaveLength(2);
     expect(m[1].subject).toMatch(/Updated documents/);
-    expect(m[1].attachment_document_ids).toHaveLength(2);
+    expect(m[1].body_text).toMatch(/GSI mandate form/);
+    expect((await closingStatus(db, id))!.items.every((i) => i.sentAt)).toBe(true);
+    expect(await generateClosingDocuments(id)).toBe(0);
+    expect(await mails()).toHaveLength(2); // not sent twice
+    await saveRepaymentAccount(rm, id, { bankName: "Zenith Bank Plc", accountNumber: "1234567890", accountName: "Amina Bello", branch: "", townCity: "Lagos" });
+    m = await mails();
+    expect(m).toHaveLength(3);
+    expect(m[2].subject).toMatch(/Updated documents/);
+    expect(m[2].attachment_document_ids).toHaveLength(2);
   });
 
   it("(switched on) without a customer e-mail nothing is sent and the RM is told to hand the documents over", async () => {

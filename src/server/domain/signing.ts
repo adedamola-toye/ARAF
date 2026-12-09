@@ -224,7 +224,9 @@ export async function signDocumentOnDevice(ctx: Ctx, i: SignInput, device: strin
     // An offer letter with its own signature area is signed in place: the customer's signature and the date go into
     // that area and nothing else in the letter changes (Dec 2026). Other documents keep the signed-PDF record.
     const customer = i.signatories.find((x) => x.role === "Customer");
-    const inPlace = target === "SIGNED_OFFER" && src.mime_type === "text/html" && !!customer && data.toString("utf8").includes(SIGN_CUSTOMER);
+    // The bank's letter has a signature area for the customer only: sign in place when the customer is the only
+    // signatory; with others (e.g. a guarantor) keep the signed PDF with its signature record page.
+    const inPlace = target === "SIGNED_OFFER" && src.mime_type === "text/html" && !!customer && i.signatories.length === 1 && data.toString("utf8").includes(SIGN_CUSTOMER);
     if (inPlace) {
       const today = lagosDate(ctx.now);
       const [y, m, d] = today.split("-");
