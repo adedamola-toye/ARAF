@@ -275,6 +275,27 @@ function pinnedUnitHead(app: AppRow, exclude: (string | null)[]): AssignmentSpec
   return { roles: ["UNIT_HEAD"], exclude, only: [app.routing_unit_head_id ?? null], scopeNote: app.routing_unit_head_id ? `The configured ${who}` : `No ${who} is configured (Configuration centre → RM classification and routing)` };
 }
 
+/**
+ * The business Head of Unit recorded on the request may only be excluded from the credit stages while that
+ * appointment still stands: an open Head-of-Unit task, or a valid (not invalidated) Head-of-Unit decision.
+ * A stale value — left behind by an earlier approval cycle, or written by an older build at the credit Unit
+ * Head stage — must not remove the only eligible Unit Head from the pool and strand the case.
+ */
+async function standingHeadOfUnit(tx: Tx, app: AppRow): Promise<string | null> {
+  if (!app.hou_id) return null;
+  const r = await tx.query(
+    `SELECT 1 FROM tasks t
+      WHERE t.application_id = $1 AND t.stage = 'HEAD_OF_UNIT_APPROVAL' AND t.assignee_id = $2
+        AND (t.status = 'OPEN'
+             OR EXISTS (SELECT 1 FROM decisions d
+                         WHERE d.application_id = $1 AND d.stage = 'HEAD_OF_UNIT_APPROVAL'
+                           AND d.actor_id = $2 AND d.invalidated_at IS NULL))
+      LIMIT 1`,
+    [app.id, app.hou_id],
+  );
+  return r.rowCount ? app.hou_id : null;
+}
+
 export interface AssignmentSpec {
   roles: Role[];
   exclude: (string | null)[];
@@ -289,6 +310,8 @@ export interface AssignmentSpec {
 /** Retail routing: business review by team / outlet / organisation scope, independent credit review. */
 async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec | null> {
   const base = [app.initiator_id, app.assigned_rm_id, app.mo_head_id ?? null];
+  // Only a standing Head of Unit is excluded from the credit stages; a stale value must not strand the case.
+  const hou = await standingHeadOfUnit(tx, app);
   switch (stage) {
     case "OSS_REVIEW": {
       const loc = app.outlet_location_id ? (await tx.query<{ oss_staff_id: string | null; active: boolean }>("SELECT oss_staff_id, active FROM locations WHERE id = $1", [app.outlet_location_id])).rows[0] : null;
@@ -315,26 +338,26 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "CREDIT_CORRECTION": {
       const prior = (await priorApprovers(tx, app.id)).filter((x) => x !== app.first_reviewer_id);
       if (app.approval_policy === "RETAIL_CX_V1")
-        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
-      return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, ...prior] };
+      return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior] };
     }
     case "SECOND_CREDIT_REVIEW": {
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
-      return { roles: route.secondReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id] };
+      return { roles: route.secondReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id] };
     }
     case "BUSINESS_ENDORSEMENT":
       return rbeSpec(app);
     case "CX_CREDIT_REVIEW":
       return cxSpec(tx, app);
     case "UNIT_HEAD_REVIEW": {
-      const ex = [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id];
+      const ex = [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id];
       return pinnedUnitHead(app, ex) ?? { roles: ["UNIT_HEAD"], exclude: ex };
     }
     case "DIVISIONAL_HEAD_REVIEW":
-      return { roles: ["DIVISIONAL_HEAD"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.second_reviewer_id, ...(await priorApprovers(tx, app.id))] };
+      return { roles: ["DIVISIONAL_HEAD"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.second_reviewer_id, ...(await priorApprovers(tx, app.id))] };
     case "PAYMENT_RECONCILIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.do2_id] };
     case "DISBURSEMENT_CONFIRMATION":
