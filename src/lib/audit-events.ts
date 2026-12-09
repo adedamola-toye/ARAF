@@ -51,6 +51,7 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   CREDIT_CHECK_FAILED: ["Credit bureau check failed", "Assessment"],
   CREDIT_EXCEPTION_RAISED: ["Credit score exception raised", "Assessment"],
   CREDIT_EXCEPTION_ACKNOWLEDGED: ["Credit score exception acknowledged", "Assessment"],
+  CREDIT_EXCEPTION_ACKNOWLEDGEMENT_CLEARED: ["Credit score exception acknowledgement cleared on rework", "Assessment"],
   DSR_EXCEPTION_APPROVED: ["DSR exception approved with evidence", "Assessment"],
   APPROVAL_VERIFIED: ["Verification checklist confirmed", "Decision"],
   APPROVALS_INVALIDATED: ["Earlier approvals invalidated by a material change", "Decision"],
