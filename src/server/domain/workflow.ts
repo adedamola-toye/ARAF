@@ -1136,6 +1136,9 @@ export async function invalidateCreditApprovals(tx: Tx, ctx: Ctx, app: AppRow, w
 
 async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
   if (app.workflow === "RETAIL") {
+    // A resubmission starts a fresh review cycle: never carry a reviewer's earlier concurrence (or "do not
+    // concur") into it. Returns created before the reopen-on-return fix could leave a stale decision behind.
+    await reopenReviewerAcknowledgements(tx, ctx, app.id);
     // A return made by a person goes back to that person on resubmission, whatever ARAF Intelligence now finds:
     // it flags its points to them and they decide. Only a return ARAF Intelligence made itself can be returned again.
     const raisedBy = app.active_correction_id ? (await tx.query<{ requested_by: string | null }>("SELECT requested_by FROM corrections WHERE id = $1", [app.active_correction_id])).rows[0] : null;
