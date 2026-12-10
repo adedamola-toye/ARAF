@@ -17,7 +17,7 @@ import { RetailDraftForm } from "./RetailDraftForm";
 import { insuranceSettings } from "@/server/domain/insurance";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 import { reviewView } from "@/server/domain/intelligence-review";
-import { JustifyForm } from "../IntelligenceForms";
+import { JustifyForm, RequestExceptionForm } from "../IntelligenceForms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | null | undefined) => (k === null || k === undefined ? "" : koboToNairaString(k).replace(/\.00$/, ""));
@@ -36,11 +36,12 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const rules = readiness.rules;
   const myTask = c.openTask && c.openTask.assignee_id === staffId && c.openTask.stage === "INITIATOR_CORRECTION" ? c.openTask : null;
   const openCorrection = c.corrections.filter((x: { resolved_at: Date | null }) => !x.resolved_at).at(-1);
-  // ARAF Intelligence can flag points the RM must explain before a returned request can be resubmitted.
-  // The justification form lives on the request's ARAF Intelligence tab; show it here too so the RM is not
-  // blocked on this page with nowhere to answer.
+  // ARAF Intelligence can flag points the RM must explain or fix before a returned request can be resubmitted.
+  // The forms live on the request's ARAF Intelligence tab; show them here too so the RM is not blocked on this page.
   const intel = app.stage === "INITIATOR_CORRECTION" ? await reviewView(db, app.id, staffId) : null;
   const openIntel = intel ? intel.review.items.filter((i) => i.kind === "JUSTIFY" && !intel.answers[i.key]) : [];
+  const intelFix = intel ? intel.review.items.filter((i) => i.kind === "FIX") : [];
+  const intelException = intel?.exception ?? null;
   const docs = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
   const proposal = (await db.query("SELECT * FROM credit_proposals WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
   const responsibleRm = app.initiator_role === "DELIGHT_OFFICER" ? app.assigned_rm_id : app.initiator_id;
@@ -58,17 +59,74 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
     />
   );
   const intelCard =
-    intel?.canJustify && openIntel.length ? (
+    intel && (openIntel.length > 0 || intelFix.length > 0) ? (
       <section className="card" aria-labelledby="h-intel" style={{ maxWidth: 920, marginBottom: 12 }}>
         <h2 id="h-intel">
-          ARAF Intelligence: explain {openIntel.length} point{openIntel.length === 1 ? "" : "s"} before resubmitting
+          {openIntel.length > 0
+            ? `ARAF Intelligence: explain ${openIntel.length} point${openIntel.length === 1 ? "" : "s"} before resubmitting`
+            : `ARAF Intelligence: fix ${intelFix.length} point${intelFix.length === 1 ? "" : "s"} or request an exception`}
         </h2>
-        <p className="small muted" style={{ marginTop: 0 }}>
-          ARAF Intelligence flagged the points below. The request cannot be resubmitted until you explain each one; reviewers
-          cannot act on it while a point is unanswered. You can also answer these on the{" "}
-          <a href={`/requests/${app.id}?tab=intelligence`}>ARAF Intelligence tab</a>.
-        </p>
-        <JustifyForm appId={app.id} items={openIntel.map((i) => ({ key: i.key, title: i.title, detail: i.detail }))} />
+        {openIntel.length > 0 && (
+          <>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              ARAF Intelligence flagged the points below. The request cannot be resubmitted until you explain each one; reviewers
+              cannot act on it while a point is unanswered. You can also answer these on the{" "}
+              <a href={`/requests/${app.id}?tab=intelligence`}>ARAF Intelligence tab</a>.
+            </p>
+            {intel.canJustify ? (
+              <JustifyForm appId={app.id} items={openIntel.map((i) => ({ key: i.key, title: i.title, detail: i.detail }))} />
+            ) : (
+              openIntel.map((i) => (
+                <div className="ir-item" key={i.key}>
+                  <b>{i.title}</b>
+                  <span>{i.detail}</span>
+                  <span className="ir-wait">Not answered yet</span>
+                </div>
+              ))
+            )}
+          </>
+        )}
+        {intelFix.length > 0 && (
+          <>
+            <p className="small muted" style={{ marginTop: openIntel.length ? undefined : 0 }}>
+              Fix what you can (for example upload a clearer statement or adjust the amount), or ask the Unit Head for an
+              exception. After an exception is approved, resubmit the request to continue. You can also do this on the{" "}
+              <a href={`/requests/${app.id}?tab=intelligence`}>ARAF Intelligence tab</a>.
+            </p>
+            {intelFix.map((i) => (
+              <div className="ir-item" key={i.key}>
+                <b>{i.title}</b>
+                <span>{i.detail}</span>
+              </div>
+            ))}
+            {intelException && (
+              <div className="ir-ex">
+                <b>
+                  Unit Head exception:{" "}
+                  {intelException.status === "REQUESTED"
+                    ? "waiting for a decision"
+                    : intelException.status === "APPROVED"
+                      ? "approved"
+                      : intelException.status === "DECLINED"
+                        ? "declined"
+                        : intelException.status.toLowerCase()}
+                </b>
+                <span>RM: {intelException.reason}</span>
+                {intelException.decision_note && (
+                  <span>
+                    {intelException.decided_by_name}: {intelException.decision_note}
+                  </span>
+                )}
+                {intelException.status === "APPROVED" && intel.review.returned && <span>Resubmit the request to continue.</span>}
+              </div>
+            )}
+            {intel.canRequestException && intelException?.status !== "APPROVED" && (
+              <div className="ir-actions">
+                <RequestExceptionForm appId={app.id} />
+              </div>
+            )}
+          </>
+        )}
       </section>
     ) : null;
   const uploads = (
