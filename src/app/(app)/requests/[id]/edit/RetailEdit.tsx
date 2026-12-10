@@ -16,6 +16,8 @@ import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
 import { insuranceSettings } from "@/server/domain/insurance";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
+import { reviewView } from "@/server/domain/intelligence-review";
+import { JustifyForm } from "../IntelligenceForms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | null | undefined) => (k === null || k === undefined ? "" : koboToNairaString(k).replace(/\.00$/, ""));
@@ -34,6 +36,11 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const rules = readiness.rules;
   const myTask = c.openTask && c.openTask.assignee_id === staffId && c.openTask.stage === "INITIATOR_CORRECTION" ? c.openTask : null;
   const openCorrection = c.corrections.filter((x: { resolved_at: Date | null }) => !x.resolved_at).at(-1);
+  // ARAF Intelligence can flag points the RM must explain before a returned request can be resubmitted.
+  // The justification form lives on the request's ARAF Intelligence tab; show it here too so the RM is not
+  // blocked on this page with nowhere to answer.
+  const intel = app.stage === "INITIATOR_CORRECTION" ? await reviewView(db, app.id, staffId) : null;
+  const openIntel = intel ? intel.review.items.filter((i) => i.kind === "JUSTIFY" && !intel.answers[i.key]) : [];
   const docs = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
   const proposal = (await db.query("SELECT * FROM credit_proposals WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
   const responsibleRm = app.initiator_role === "DELIGHT_OFFICER" ? app.assigned_rm_id : app.initiator_id;
@@ -50,6 +57,20 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
       intro={`${app.ref} · saved on the server; last update ${formatLagos(app.updated_at)}. Entries are kept if validation fails.`}
     />
   );
+  const intelCard =
+    intel?.canJustify && openIntel.length ? (
+      <section className="card" aria-labelledby="h-intel" style={{ maxWidth: 920, marginBottom: 12 }}>
+        <h2 id="h-intel">
+          ARAF Intelligence: explain {openIntel.length} point{openIntel.length === 1 ? "" : "s"} before resubmitting
+        </h2>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          ARAF Intelligence flagged the points below. The request cannot be resubmitted until you explain each one; reviewers
+          cannot act on it while a point is unanswered. You can also answer these on the{" "}
+          <a href={`/requests/${app.id}?tab=intelligence`}>ARAF Intelligence tab</a>.
+        </p>
+        <JustifyForm appId={app.id} items={openIntel.map((i) => ({ key: i.key, title: i.title, detail: i.detail }))} />
+      </section>
+    ) : null;
   const uploads = (
     <section className="card" aria-labelledby="h-up">
       <h2 id="h-up">Upload documents</h2>
@@ -124,6 +145,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   return (
     <>
       {header}
+      {intelCard}
       <RetailDraftForm
         insuranceBp={ins?.enabled ? ins.total_bp : null}
         applicationId={app.id}
