@@ -188,6 +188,22 @@ describe("ARAF Intelligence auto-review", () => {
     expect((await openTaskOf(id)).stage).not.toBe(t.stage);
   });
 
+  it("Correction: the RM justifies a flagged point on a returned request, then resubmits", async () => {
+    await vf();
+    const id = await vf({ amountKobo: N(8_000_000), proposedMonthlyKobo: N(800_000) });
+    // The Team Lead returns the request while the duplicate point is still open (returning stays allowed).
+    await act(id, "RETURN", { reason: "Not opening" });
+    expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
+    // The RM sees the justification form for this returned request.
+    const view = (await reviewView(db, id, await staff(RM)))!;
+    expect(view.canJustify).toBe(true);
+    // Resubmitting without answering is blocked; the /edit page now renders this same form.
+    await expect(act(id, "RESUBMIT", {})).rejects.toThrow(/Waiting for the RM to justify 1 point/);
+    await submitJustifications(await ctxFor(RM), id, { DUPLICATE: "Second asset for the new outlet in Ikeja, separate invoice." });
+    await act(id, "RESUBMIT", {});
+    expect((await app(id)).stage).not.toBe("INITIATOR_CORRECTION");
+  });
+
   it("switched off: no review, and requests flow as before", async () => {
     await db.query("UPDATE feature_switches SET enabled = false WHERE key = 'ARAF_AUTO_REVIEW'");
     const id = await vf();
