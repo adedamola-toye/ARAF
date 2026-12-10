@@ -125,13 +125,20 @@ export function needsConcurrence(e: Pick<CreditExceptionRow, "failed_checks">): 
   return e.failed_checks.some((f) => f.outcome === "FAIL");
 }
 
-/** Which reviewer must record their concurrence at this stage (null: none). */
-export function ackSlot(e: CreditExceptionRow, stage: string): "tl" | "uh" | "dh" | null {
+/**
+ * Which reviewer must record their concurrence at this stage (null: none).
+ *
+ * `since` is when the current review task entered the stage. An acknowledgement recorded before that belongs
+ * to an earlier review cycle (a return/resubmission may predate the reopen-on-return fix), so it is treated as
+ * not recorded and the reviewer decides again.
+ */
+export function ackSlot(e: CreditExceptionRow, stage: string, since?: Date | null): "tl" | "uh" | "dh" | null {
   if (!needsConcurrence(e)) return null;
-  if (stage === "TEAM_LEAD_REVIEW" && !e.tl_ack_at) return "tl";
-  if (stage === "UNIT_HEAD_REVIEW" && !e.uh_ack_at) return "uh";
+  const current = (ack: Date | null) => !!ack && (!since || new Date(ack).getTime() >= new Date(since).getTime());
+  if (stage === "TEAM_LEAD_REVIEW" && !current(e.tl_ack_at)) return "tl";
+  if (stage === "UNIT_HEAD_REVIEW" && !current(e.uh_ack_at)) return "uh";
   // Unit Head-originated CX requests have neither a Team Lead nor a Unit Head review: the Divisional Head acknowledges.
-  if (stage === "DIVISIONAL_HEAD_REVIEW" && !e.tl_ack_at && !e.uh_ack_at && !e.dh_ack_at) return "dh";
+  if (stage === "DIVISIONAL_HEAD_REVIEW" && !current(e.tl_ack_at) && !current(e.uh_ack_at) && !current(e.dh_ack_at)) return "dh";
   return null;
 }
 
@@ -144,17 +151,18 @@ export interface ExceptionAck {
 /** Before every Team Lead / Unit Head (or, where neither reviews, Divisional Head) decision: refused until acknowledged. */
 export async function requireExceptionAck(tx: Tx, app: AppRow, task: TaskRow) {
   const e = await openCreditException(tx, app.id);
-  if (e && ackSlot(e, task.stage)) throw gate("This request carries a credit score exception. Acknowledge it (with your recommendation and remarks) before recording your decision.");
+  if (e && ackSlot(e, task.stage, task.entered_at)) throw gate("This request carries a credit score exception. Acknowledge it (with your recommendation and remarks) before recording your decision.");
 }
 
 /** Actions that move a request forward (as opposed to returning or declining it). */
 const FORWARD_ACTIONS = ["APPROVE", "PROCEED", "ENDORSE", "OKAY", "RECOMMEND"];
 
-/** The acknowledgement this stage's reviewer recorded, if any. */
-function ackAt(e: CreditExceptionRow, stage: string): Recommendation | null {
-  if (stage === "TEAM_LEAD_REVIEW") return e.tl_ack_at ? e.tl_recommendation : null;
-  if (stage === "UNIT_HEAD_REVIEW") return e.uh_ack_at ? e.uh_recommendation : null;
-  if (stage === "DIVISIONAL_HEAD_REVIEW") return e.dh_ack_at ? e.dh_recommendation : null;
+/** The acknowledgement this stage's reviewer recorded in the current review cycle, if any. */
+function ackAt(e: CreditExceptionRow, stage: string, since?: Date | null): Recommendation | null {
+  const current = (ack: Date | null) => !!ack && (!since || new Date(ack).getTime() >= new Date(since).getTime());
+  if (stage === "TEAM_LEAD_REVIEW") return current(e.tl_ack_at) ? e.tl_recommendation : null;
+  if (stage === "UNIT_HEAD_REVIEW") return current(e.uh_ack_at) ? e.uh_recommendation : null;
+  if (stage === "DIVISIONAL_HEAD_REVIEW") return current(e.dh_ack_at) ? e.dh_recommendation : null;
   return null;
 }
 
@@ -165,7 +173,7 @@ function ackAt(e: CreditExceptionRow, stage: string): Recommendation | null {
 export async function requireExceptionConcurrence(tx: Tx, app: AppRow, task: TaskRow, action: string) {
   const e = await openCreditException(tx, app.id);
   if (!e || !needsConcurrence(e)) return;
-  const rec = ackAt(e, task.stage);
+  const rec = ackAt(e, task.stage, task.entered_at);
   if (!rec || rec === "PROCEED") return;
   if (FORWARD_ACTIONS.includes(action)) {
     throw gate(rec === "RETURN" ? "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be returned to the RM." : "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be declined.");
@@ -188,7 +196,8 @@ export async function acknowledgeCreditException(ctx: Ctx, appId: string, ack: E
     const e = await openCreditException(tx, appId);
     if (!e) throw gate("There is no open credit score exception on this request.");
     assertNotSelfReview(e, actor.staffId);
-    const slot = ackSlot(e, task.stage);
+    // A stale acknowledgement from an earlier review cycle is overwritten: this reviewer decides again now.
+    const slot = ackSlot(e, task.stage, task.entered_at);
     if (!slot) throw gate("The exception has already been acknowledged at this stage.");
     await tx.query(`UPDATE credit_exceptions SET ${slot}_ack_by = $2, ${slot}_ack_at = $3, ${slot}_recommendation = $4, ${slot}_remarks = $5 WHERE id = $1`, [e.id, actor.staffId, ctx.now, ack.recommendation, ack.remarks.trim()]);
     await audit(tx, ctx, { action: "CREDIT_EXCEPTION_ACKNOWLEDGED", actorRole: task.assignee_role, applicationId: appId, stage: task.stage, reason: ack.remarks.trim(), details: { exceptionId: e.id, reviewer: slot.toUpperCase(), recommendation: ack.recommendation } });
