@@ -199,7 +199,9 @@ export async function eligibleStaff(
 /** Staff that have taken a decision on any credit/approval stage of the case (separation of duties). */
 async function priorApprovers(tx: Tx, appId: string): Promise<string[]> {
   const r = await tx.query<{ actor_id: string }>(
+    // Only approvals count: a reviewer who returned the request gets it back on resubmission (Dec 2026).
     `SELECT DISTINCT actor_id FROM decisions WHERE application_id = $1 AND invalidated_at IS NULL
+       AND action NOT IN ('RETURN','REQUEST_INITIATOR','RESUBMIT')
        AND stage IN ('BUSINESS_ENDORSEMENT','MO_HEAD_REVIEW','CX_CREDIT_REVIEW','FIRST_CREDIT_REVIEW','SECOND_CREDIT_REVIEW','UNIT_HEAD_REVIEW','DIVISIONAL_HEAD_REVIEW',
                      'OSS_REVIEW','TEAM_LEAD_REVIEW','HRS_REVIEW','HEAD_OF_UNIT_APPROVAL')`,
     [appId],

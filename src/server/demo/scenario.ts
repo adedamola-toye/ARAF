@@ -114,6 +114,14 @@ export async function act(appId: string, action: TaskActionInput["action"], extr
     const has = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'FULFILMENT_EVIDENCE' AND scan_status = 'CLEAN' AND superseded_at IS NULL", [appId])).rowCount;
     if (!has) await uploadDocument(await ctxFor(t.email, now), { applicationId: appId, category: "FULFILMENT_EVIDENCE", filename: "delivery-evidence.pdf", data: makePdf("Evidence of delivery (synthetic)") });
   }
+  // The RM records the customer's account number and the disbursement ledger account before submitting the pack.
+  if (action === "SUBMIT_PACK" && extra.withEvidence !== false) {
+    const a = (await db.query("SELECT workflow, customer_account_number, disbursement_ledger_account, i.email FROM applications ap JOIN staff i ON i.id = ap.initiator_id WHERE ap.id = $1", [appId])).rows[0];
+    if (a?.workflow === "RETAIL" && (!a.customer_account_number || !a.disbursement_ledger_account)) {
+      const { saveOfferPackDetails } = await import("@/server/domain/retail");
+      await saveOfferPackDetails(await ctxFor(a.email, now), appId, { customerAccountNumber: a.customer_account_number || "0123456789", disbursementLedgerAccount: a.disbursement_ledger_account || "Disbursement ledger" });
+    }
+  }
   const ctx = await ctxFor(t.email, now);
   const { confirmInvoice: _ci, withEvidence: _we, ...input } = extra;
   void _ci;

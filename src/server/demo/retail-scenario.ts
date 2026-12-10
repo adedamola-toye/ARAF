@@ -255,7 +255,7 @@ async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: s
 
 /** Offer → pack → CO3 → DO1 → DO2 booking. */
 /** From offer preparation to Disbursement Officer 1 (pack, Credit Officer 3 review, forward). */
-export async function driveToDisbursementCheck(id: string, now = new Date()) {
+export async function driveToDisbursementCheck(id: string, now = new Date(), opts: { stopAtPdo?: boolean } = {}) {
   const t = await openTaskOf(id);
   const ctx = await ctxFor(t.email!, now);
   await generateOffer(ctx, id);
@@ -270,7 +270,7 @@ export async function driveToDisbursementCheck(id: string, now = new Date()) {
   // Two-level requests go to the Pre-disbursement Officer instead of Credit Officer 3: insurance evidence, invoice
   // confirmation and CRMS, then DO1.
   const pre = await openTaskOf(id);
-  if (pre?.stage === "PRE_DISBURSEMENT_REVIEW" && pre.email) await drivePreDisbursement(id, now);
+  if (pre?.stage === "PRE_DISBURSEMENT_REVIEW" && pre.email && !opts.stopAtPdo) await drivePreDisbursement(id, now);
 }
 
 /** Pre-disbursement Officer: confirm the invoice as the band requires, log CRMS, send to Disbursement Officer 1. */

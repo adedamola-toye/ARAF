@@ -697,7 +697,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       break;
     }
     case "INITIATOR_CORRECTION":
-      body.push(<p key="t" className="small" style={{ margin: 0 }}>Correct the application and resubmit. Changes to principal, tenor, structure, repayment capacity, vendor or beneficiary invalidate earlier approvals and restart the business review.</p>);
+      body.push(<p key="t" className="small" style={{ margin: 0 }}>Correct the application and resubmit. It goes straight back to the person who returned it; any change to the amount, tenor, structure, vendor or beneficiary is shown to them.</p>);
       body.push(<Link key="l" className="btn btn-primary" href={`/requests/${app.id}/edit`}>Edit and resubmit</Link>);
       break;
     case "OFFER_PREPARATION": {
@@ -1023,6 +1023,8 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
   const controls: React.ReactNode[] = [];
   if (app.initiator_id === staffId && !closed && !fac) controls.push(<ReasonForm key="w" kind="withdraw" hidden={{ applicationId: app.id }} label="Withdraw request" danger />);
   if ((roles.includes("SUPER_ADMIN") || roles.includes("HEAD_OF_RETAIL_SALES")) && !closed) controls.push(<ReasonForm key="s" kind={app.suspended_at ? "resume" : "suspend"} hidden={{ applicationId: app.id }} label={app.suspended_at ? "Resume request" : "Suspend request"} />);
+  if (roles.includes("SUPER_ADMIN") && app.stage === "COMPLETED")
+    controls.push(<ReasonForm key="c" kind="conclude" hidden={{ applicationId: app.id }} label="Confirm transaction conclusion" help="Marks this completed transaction as booked and closed. The facility stays open for repayments until it is settled." />);
   if (controls.length)
     out.push(
       <div key="controls" className="card">

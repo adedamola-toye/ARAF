@@ -534,7 +534,14 @@ export async function scanDocument(ctx: Ctx, docId: string): Promise<string> {
     documentVersion: doc.version_no,
     details: { detail: res.detail },
   });
-  return res.clean ? "CLEAN" : "REJECTED";
+  // A signed offer letter scanned clean is the customer's acceptance (paper signing; online signing records its own).
+  if (res.clean && doc.category === "SIGNED_OFFER") {
+    await withTx(async (tx) => {
+      const { recordSigned } = await import("./offer-issuance");
+      await recordSigned(tx, ctx, doc.application_id, doc.id, "PHYSICAL", null);
+    }).catch((e) => console.error("[offer] could not record the signed copy", e));
+  }
+    return res.clean ? "CLEAN" : "REJECTED";
 }
 
 // ------------------------------------------------------------------ expiring access URLs

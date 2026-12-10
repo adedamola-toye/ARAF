@@ -129,7 +129,7 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect((await app(id)).first_reviewer_id).toBe(cx);
   });
 
-  it("a Divisional Head return goes to the initiator; the rework resumes at the Team Lead and then credit", async () => {
+  it("a Divisional Head return goes to the initiator; the resubmission goes straight back to that Divisional Head", async () => {
     await cxConfig();
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
@@ -141,13 +141,13 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect(await openTaskOf(id)).toMatchObject({ stage: "INITIATOR_CORRECTION", email: "rm.bola@altbank.ng" });
     await act(id, "RESUBMIT");
     const back = await openTaskOf(id);
-    expect(back).toMatchObject({ stage: "TEAM_LEAD_REVIEW", email: "tl.lagos@altbank.ng" });
-    // The earlier business and credit approvals are invalidated for the re-review.
+    expect(back).toMatchObject({ stage: "DIVISIONAL_HEAD_REVIEW", email: "div.head@altbank.ng" });
+    // Nothing earlier is re-run: the business and credit approvals stand.
     const inv = await db.query("SELECT count(*)::int AS n FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL", [id]);
-    expect(inv.rows[0].n).toBeGreaterThan(0);
+    expect(inv.rows[0].n).toBe(0);
   });
 
-  it("a material correction keeps the CX reviewer for the fresh credit review", async () => {
+  it("a vendor account change on resubmission goes straight back to the CX reviewer who returned it", async () => {
     await cxConfig();
     const cx = (await db.query("SELECT id FROM staff WHERE email = 'cx.one@altbank.ng'")).rows[0].id as string;
     const id = await vfCase("TL");
@@ -156,10 +156,8 @@ describe("RETAIL_CX_V1 approval chain", () => {
     const motors = await vendorAccount("Synthetic Motors Ltd");
     await saveRetailDraft(await ctxFor("tl.lagos@altbank.ng"), id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
     const res = await act(id, "RESUBMIT");
-    expect(res.message).toMatch(/Material change detected/);
-    // A material change restarts the route: the Unit Head approves again, then the same CX reviewer.
-    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
-    await act(id, "APPROVE", {});
+    expect(res.message).toMatch(/changed: .*beneficiary account/);
+    // Straight back to the CX reviewer who returned it (the Unit Head approval stands).
     const back = await openTaskOf(id);
     expect(back.stage).toBe("FIRST_CREDIT_REVIEW");
     expect(back.email).toBe("cx.one@altbank.ng");
@@ -173,12 +171,12 @@ describe("RETAIL_CX_V1 approval chain", () => {
     expect(uh.stage).toBe("UNIT_HEAD_REVIEW");
     // Simulate a value left by an older build at the credit Unit Head stage, with no Head-of-Unit stage ever run.
     await db.query("UPDATE applications SET hou_id = $2 WHERE id = $1", [id, uh.assignee_id]);
-    await act(id, "APPROVE", {});
+    // The Unit Head returns it; a resubmission always goes back to the person who returned it.
     await act(id, "RETURN", { reason: "Use the vendor's other verified account" });
     const motors = await vendorAccount("Synthetic Motors Ltd");
     await saveRetailDraft(await ctxFor("tl.lagos@altbank.ng"), id, { data: { vendorId: motors.vendor_id, vendorAccountId: motors.account_id } });
     await act(id, "RESUBMIT");
-    // The prior Unit Head approval was invalidated, so the same person is eligible to review the fresh assessment.
+    // The stale value does not exclude the only Unit Head, so it lands back with them.
     expect(await openTaskOf(id)).toMatchObject({ stage: "UNIT_HEAD_REVIEW", assignee_id: uh.assignee_id });
   });
 

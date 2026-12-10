@@ -172,16 +172,18 @@ describe("two-level disbursement", () => {
     expect((await openTaskOf(id3)).email).toBe("do1@altbank.ng");
   });
 
-  it("without a PDO assignment rule the request waits visibly and the Super Admin is alerted; it never skips the PDO", async () => {
+  it("without a PDO assignment rule the least-loaded Pre-disbursement Officer takes it; it never skips the PDO", async () => {
     await db.query("UPDATE pdo_routing_rules SET active = false");
     const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
     await approveRetailTemplates();
     await driveBusinessReview(id);
     await driveCredit(id);
     await generateClosingDocuments(id);
-    await driveToDisbursementCheck(id);
-    expect(await openTaskOf(id)).toMatchObject({ stage: "PRE_DISBURSEMENT_REVIEW", email: null });
-    expect((await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'TASK_UNASSIGNED_NO_ELIGIBLE_STAFF'", [id])).rowCount).toBeGreaterThan(0);
+    await driveToDisbursementCheck(id, new Date(), { stopAtPdo: true });
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("PRE_DISBURSEMENT_REVIEW");
+    expect(t.assignee_role).toBe("PRE_DISBURSEMENT_OFFICER");
+    expect(t.email).toBeTruthy();
   });
 
   it("the PDO confirms the invoice by amount band and logs CRMS before DO1; DO1 does not attest CRMS again", async () => {
@@ -202,9 +204,7 @@ describe("two-level disbursement", () => {
     await driveCredit(big);
     await generateClosingDocuments(big);
     await db.query("UPDATE vendors SET verification_status = 'PENDING'");
-    await db.query("UPDATE pdo_routing_rules SET active = false");
-    await driveToDisbursementCheck(big);
-    await db.query("UPDATE pdo_routing_rules SET active = true WHERE kind = 'CENTRAL'");
+    await driveToDisbursementCheck(big, new Date(), { stopAtPdo: true });
     const pdoId = (await db.query("SELECT id FROM staff WHERE email = 'pdo@altbank.ng'")).rows[0].id;
     await db.query("UPDATE tasks SET assignee_id = $2, assignee_role = 'PRE_DISBURSEMENT_OFFICER', assigned_at = now() WHERE application_id = $1 AND status = 'OPEN'", [big, pdoId]);
     expect((await invoiceMethod(db, await app(big))).method).toBe("CALL_AND_EMAIL");
