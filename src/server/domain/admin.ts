@@ -458,6 +458,10 @@ const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFIC
  */
 async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec> {
   const spec = await assignmentSpec(tx, app, stage);
+  // A Team Lead review may be rerouted to any Team Lead in the request's state, even when that lead covers a
+  // different team: the automatic route prefers the exact team, but the Super Admin must not be blocked by a
+  // team-name mismatch or a multi-team lead already holding the case.
+  if (stage === "TEAM_LEAD_REVIEW" && spec.region) return { ...spec, team: null, scopeNote: `A Team Lead in ${spec.region}` };
   if (CREDIT_REVIEW_STAGES.includes(stage)) return { ...spec, roles: [...REROUTE_CREDIT_ROLES] };
   // A pinned Unit Head stays strict for automatic routing, but a Super Admin must be able to pick any other
   // eligible Unit Head when the configured one is inactive, has lost the role or is excluded.
