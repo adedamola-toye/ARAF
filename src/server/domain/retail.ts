@@ -45,7 +45,7 @@ import { routeForAmount } from "./routing";
 import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { creditBandForApp, definitionForApp, pinWorkflow } from "./approval-workflows";
 import { pinRouting } from "./rm-routing";
-import { routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
+import { MO_LINE, routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
 import { STAGE_LABELS, stageLabel, type Stage } from "./stages";
 import { recordRequestLedger, noteLatestRequestedAmount } from "./wallet";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
@@ -847,6 +847,20 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 
 // ------------------------------------------------------------------ material change / resubmission
 
+/**
+ * A request from the Merchant Officer line must be reviewed by its Head before the rest of the chain. The
+ * stage is fixed by nature, so a pinned route that omitted it (or an earlier build that skipped it) cannot be
+ * allowed to carry the request past the Head on resubmission.
+ */
+async function merchantHeadPending(tx: Tx, app: AppRow): Promise<boolean> {
+  if (!MO_LINE.includes(app.initiator_role) || app.initiator_role === "MERCHANT_OFFICER_HEAD") return false;
+  const r = await tx.query(
+    "SELECT 1 FROM decisions WHERE application_id = $1 AND stage = 'MO_HEAD_REVIEW' AND action IN ('ENDORSE','APPROVE') AND invalidated_at IS NULL LIMIT 1",
+    [app.id],
+  );
+  return !r.rowCount;
+}
+
 export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
   // A correction raised by the first credit reviewer returns to that same reviewer when the case reaches
@@ -870,6 +884,17 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     const docs = await currentCleanDocuments(tx, app.id);
     await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, preliminaryInput(app.applicant_type, data, docs), app.initiator_role);
     await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { changes: changed, returnedTo: corr.from_assignee_id } });
+  }
+  // Fixed by nature: a merchant-line request must pass its Head before the rest of the chain. If the pinned
+  // route omitted the stage (or an earlier build skipped it), resume there rather than at the stage that
+  // returned the request.
+  if (await merchantHeadPending(tx, app)) {
+    await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
+    app.active_correction_id = corr.parent_id;
+    const chosen = await chooseAssignee(tx, app, "MO_HEAD_REVIEW", { preferred: app.mo_head_id ?? null });
+    if (chosen.staffId) app.mo_head_id = chosen.staffId;
+    await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", chosen, "Resubmitted; the Merchant Officer Head must review before the request continues.");
+    return "Resubmitted to the Merchant Officer Head.";
   }
   void returningFirstReviewer;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");

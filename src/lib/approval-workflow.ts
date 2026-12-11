@@ -298,7 +298,8 @@ export interface ResolvedRoute {
 }
 
 const inBounds = (s: { minKobo: number | null; maxKobo: number | null }, amount: number) => (s.minKobo === null || amount >= s.minKobo) && (s.maxKobo === null || amount <= s.maxKobo);
-const MO_LINE = ["MERCHANT_OFFICER", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"];
+/** Requests from this line are always reviewed by its Head (fixed by nature, not by route policy). */
+export const MO_LINE: string[] = ["MERCHANT_OFFICER", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"];
 
 export function routeKeyFor(def: WorkflowDefinition, i: RouteInput): RouteKey {
   if (def.family !== "ALTPHONES" && i.segment === "NON_DBC" && i.initiatorRole === "RM" && def.routes.nonDbc) return "nonDbc";
@@ -309,10 +310,17 @@ export function routeKeyFor(def: WorkflowDefinition, i: RouteInput): RouteKey {
 /** The approval route a request follows under a definition. */
 export function routeFor(def: WorkflowDefinition, i: RouteInput): ResolvedRoute {
   const key = routeKeyFor(def, i);
-  const list = def.routes[key] ?? [];
+  let list = def.routes[key] ?? [];
   const stages: ApprovalStage[] = [];
   const skipped: ResolvedRoute["skipped"] = [];
   const moLeadOrHead = i.initiatorRole === "MERCHANT_OFFICER_LEAD" || i.initiatorRole === "MERCHANT_OFFICER_HEAD";
+  // Fixed by nature: the Merchant Officer line is reviewed by its Head. A route published without the stage
+  // (or with it removed) must never let a merchant-line request skip the Head: add it after business
+  // endorsement, or first when the route has none.
+  if (MO_LINE.includes(i.initiatorRole) && !list.some((s) => s.stage === "MO_HEAD_REVIEW")) {
+    const after = list.findIndex((s) => s.stage === "BUSINESS_ENDORSEMENT");
+    list = [...list.slice(0, after + 1), { stage: "MO_HEAD_REVIEW", minKobo: null, maxKobo: null }, ...list.slice(after + 1)];
+  }
   for (const s of list) {
     // Stages that do not serve this request.
     if (!inBounds(s, i.amountKobo)) continue;
@@ -514,6 +522,9 @@ export function definitionWarnings(def: WorkflowDefinition, family: Family): str
       continue;
     }
     if (family === "ALTPHONES") continue;
+    // The Merchant Officer Head review is fixed by nature for that line: it runs even if a route omits it.
+    if (key !== "nonDbc" && !list.some((s) => s.stage === "MO_HEAD_REVIEW"))
+      w.push(`${label}: requests from the Merchant Officer line still go to the Merchant Officer Head (fixed by nature, so the stage cannot be removed for those requests).`);
     const credit = list.some((s) => s.stage === "FIRST_CREDIT_REVIEW" || s.stage === "SECOND_CREDIT_REVIEW" || s.stage === "CX_CREDIT_REVIEW");
     if (!credit)
       w.push(
