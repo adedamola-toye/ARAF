@@ -416,6 +416,13 @@ export async function completeFulfilment(tx: Tx, ctx: Ctx, app: AppRow, task: Ta
   await recordDecision(tx, ctx, app, task, "COMPLETE_FULFILMENT", null);
   await completeTask(tx, ctx, task, "COMPLETE_FULFILMENT");
   await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
+  // A request booked under the earlier flow already had its process completed before fulfilment: it finishes here.
+  const done = (await tx.query<{ process_completed_at: Date | null }>("SELECT process_completed_at FROM applications WHERE id = $1", [app.id])).rows[0];
+  if (done?.process_completed_at) {
+    await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
+    await moveTo(tx, ctx, app, "COMPLETED", null);
+    return "Application completed. The facility remains active until it is fully settled and closed.";
+  }
   const chosen = await chooseAssignee(tx, app, "COMPLETION", { preferred: app.first_reviewer_id });
   await moveTo(tx, ctx, app, "COMPLETION", chosen);
   return "Post-disbursement documents uploaded. Sent to the credit reviewer to confirm.";

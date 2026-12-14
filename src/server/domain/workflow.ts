@@ -1416,6 +1416,16 @@ export async function completeProcess(tx: Tx, ctx: Ctx, app: AppRow, task: TaskR
       await moveTo(tx, ctx, app, "COMPLETED", null);
       return "Process completed. Closure pack queued to Legal and Shariah Compliance. The facility stays active until it is fully repaid.";
     }
+    // Booking records the disbursement (Dec 2026): the RM's post-disbursement documents come first, then this
+    // confirmation, then Disbursement Officer 1 confirms and Disbursement Officer 2 closes.
+    const fulfilled = (await tx.query("SELECT 1 FROM decisions WHERE application_id = $1 AND action = 'COMPLETE_FULFILMENT' AND invalidated_at IS NULL LIMIT 1", [app.id])).rowCount;
+    if (fulfilled) {
+      const next = await chooseAssignee(tx, app, "DISBURSEMENT_CONFIRMATION", { preferred: app.do1_id });
+      if (next.staffId) app.do1_id = next.staffId;
+      await moveTo(tx, ctx, app, "DISBURSEMENT_CONFIRMATION", next);
+      return "Process completed. Closure pack queued to Legal and Shariah Compliance. Sent to Disbursement Officer 1 to confirm the disbursement.";
+    }
+    // A request booked under the earlier flow (payment reconciled first) still has its fulfilment to do.
     const chosen = await chooseAssignee(tx, app, "FULFILMENT");
     await moveTo(tx, ctx, app, "FULFILMENT", chosen);
     return "Process completed. Closure pack queued to Legal and Shariah Compliance; fulfilment tasks are with the initiator.";
