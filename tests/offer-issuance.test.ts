@@ -126,6 +126,8 @@ describe("offer letter after final Divisional Head approval", () => {
     expect(checkLetter(tpl, "<p>A: {{cost_price}} (Five Thousand Naira Only)</p>").map((x) => x.code)).toContain("UNFILLED");
     expect(checkLetter(tpl, "<b>A: ₦5,000.00 (Five Thousand Naira Only)</b>").map((x) => x.code)).toEqual(["TEMPLATE_MISMATCH"]);
     expect(checkLetter(tpl, `<p>${"X".repeat(141)}: ₦5,000.00 (Five Thousand Naira Only)</p>`).map((x) => x.code)).toEqual(["TOO_LONG"]);
+    // The purpose cell wraps; the origination form allows (and the letter accepts) up to 500 characters.
+    expect(checkLetter("<p>{{purpose}}</p>", `<p>${"X".repeat(154)}</p>`)).toEqual([]);
   });
 
   it("repeated approval events never create a second letter or e-mail", async () => {

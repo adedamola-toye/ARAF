@@ -214,7 +214,9 @@ async function Pricing({ canEdit }: { canEdit: boolean }) {
             </tbody>
           </table>
         </div>
-        <p className="small muted">Check these against the approved Excel workbook before enabling credit sales.</p>
+        <p className="small muted">
+          Check these against the approved Excel workbook before enabling credit sales. The final instalment carries the kobo rounding, so it can differ from the monthly figure by a few kobo and still add up to the balance in instalments exactly.
+        </p>
       </section>
       {canEdit && (
         <section className="card" aria-labelledby="h-price">

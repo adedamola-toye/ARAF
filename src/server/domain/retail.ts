@@ -744,7 +744,7 @@ export async function retailRoute(tx: Tx, app: AppRow, now: Date): Promise<Resol
  * The Team Lead for the initiator's own team within their state. Team codes are written inconsistently
  * (RETAIL KANO / RETAIL-KANO), so compare them with every non-alphanumeric character removed.
  */
-async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
+export async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
   const scope = await currentInitiatorScope(tx, app);
   if (!scope.region) return null;
   const teamKey = scope.team ? scope.team.toUpperCase().replace(/[^A-Z0-9]/g, "") : null;

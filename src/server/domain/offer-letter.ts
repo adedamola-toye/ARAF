@@ -37,7 +37,8 @@ export const RAW_FIELDS = new Set(["customer_signature", "signature_date", "asse
 const MAX_LEN: Record<string, number> = {
   customer_name: 140,
   customer_address: 160,
-  purpose: 110,
+  // The template's purpose cell wraps; the origination form allows up to 500 characters.
+  purpose: 500,
   cost_price_words: 120,
   selling_price_words: 140,
   bank_signatory_1_name: 40,
