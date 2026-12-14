@@ -490,10 +490,11 @@ export async function rerouteOptionsForTask(taskId: string): Promise<RerouteOpti
 export async function adminAssignTask(ctx: Ctx, taskId: string, staffId: string, note: string) {
   return adminOp(ctx, "TASK_REASSIGNED", async (tx) => {
     if (!note || note.trim().length < 3) throw invalid("Enter a reason for the assignment.", { note: "Required." });
-    if (staffId === ctx.actor!.staffId) throw forbidden("You cannot assign a task to yourself.");
     if (!uuidRe.test(taskId) || !uuidRe.test(staffId)) throw notFound();
     const t = (await tx.query("SELECT * FROM tasks WHERE id = $1", [taskId])).rows[0];
     if (!t) throw notFound();
+    const pdoStage = t.stage === "PDO_REVIEW" || t.stage === "PRE_DISBURSEMENT_REVIEW";
+    if (staffId === ctx.actor!.staffId && !pdoStage) throw forbidden("You cannot assign a task to yourself.");
     const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [t.application_id])).rows[0];
     const task = (await tx.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [taskId])).rows[0];
     if (task.status !== "OPEN") throw conflict("This task is no longer open.");
