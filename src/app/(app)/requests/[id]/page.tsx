@@ -162,7 +162,10 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const milestones = retail ? RETAIL_MILESTONES : MILESTONES;
   const timeline = await facilityState(db, app.id, new Date());
   const mIndex = (st: Stage) => milestones.findIndex((m) => m.stages.includes(st));
-  const current = mIndex(app.stage as Stage);
+  // A request returned to its originator stays at the step that returned it: it goes straight back there.
+  const returnedFrom = ["INITIATOR_CORRECTION", "CREDIT_CORRECTION"].includes(app.stage) ? (c.corrections.filter((x: { resolved_at: Date | null }) => !x.resolved_at).at(-1)?.from_stage as Stage | undefined) : undefined;
+  const current = returnedFrom && mIndex(returnedFrom) >= 0 ? mIndex(returnedFrom) : mIndex(app.stage as Stage);
+  const sendBackTo = returnedFrom ? stageLabel(returnedFrom, app.approval_policy) : null;
   const stoppedStage = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage);
   const rejectedAt = stoppedStage ? mIndex(((c.tasks.filter((t: { outcome: string | null }) => t.outcome !== "WITHDRAWN").at(-1)?.stage) ?? (retail ? "DRAFT" : "BUSINESS_ENDORSEMENT")) as Stage) : -1;
   const retailPanel = retail && myTask ? await RetailActionPanel({ c, task: myTask, doneHref }) : null;
@@ -229,7 +232,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           )}
           {isInitiator && (app.stage === "DRAFT" || (myTask && myTask.stage === "INITIATOR_CORRECTION")) && (
             <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
-              {app.stage === "DRAFT" ? "Continue draft" : "Edit and resubmit"}
+              {app.stage === "DRAFT" ? "Continue draft" : sendBackTo ? `Edit and send back to ${sendBackTo}` : "Edit and resubmit"}
             </Link>
           )}
           </div>

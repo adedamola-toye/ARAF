@@ -241,7 +241,7 @@ export async function approveRetailTemplates() {
 }
 
 /** Upload every required document on the request's closing checklist that is not on file yet. */
-async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
+export async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
   const current = (await db.query("SELECT workflow, product_code, customer_profile FROM applications WHERE id = $1", [id])).rows[0];
   const items = await checklistItems(db, checklistKey(current));
   const have = new Set(

@@ -20,6 +20,8 @@ export interface RetailFormProps {
   applicantType: "INDIVIDUAL" | "ENTERPRISE" | "LIMITED";
   initiatorRole: string;
   isCorrection: boolean;
+  /** On a correction: the step it goes straight back to (e.g. "Disbursement check (DO1)"). */
+  sendBackTo?: string | null;
   correction: { by: string; reason: string; at: string; stage: string } | null;
   lockVersion: number;
   savedAt: string;
@@ -101,11 +103,11 @@ interface InsurancePrompt {
   requestedKobo: number;
 }
 
-function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
+function Buttons({ isCorrection, sendBackTo, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; sendBackTo?: string | null; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
   const { pending } = useFormStatus();
   const dialog = useRef<HTMLDialogElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const label = pending ? "Submitting…" : isCorrection ? "Save and resubmit" : "Save and submit application";
+  const label = pending ? "Submitting…" : isCorrection ? (sendBackTo ? `Save and send back to ${sendBackTo}` : "Save and resubmit") : "Save and submit application";
   return (
     <div className="row">
       <button type="submit" className="btn" disabled={pending} onClick={() => setIntent("save")}>
@@ -899,7 +901,7 @@ export function RetailDraftForm(props: RetailFormProps) {
             </div>
           )}
           {dirty && <p className="small muted">You have unsaved changes; saving refreshes the checklist.</p>}
-          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
+          <Buttons isCorrection={props.isCorrection} sendBackTo={props.sendBackTo} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
         </section>
       </form>
     </div>

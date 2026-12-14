@@ -8,7 +8,7 @@ import { listLocations, rmOriginationLocations, OUTLET_TYPE_LABELS } from "@/ser
 import { maskWithLast4 } from "@/server/mask";
 import { koboToNairaString } from "@/server/money";
 import { formatLagos } from "@/server/time";
-import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
+import { STAGE_LABELS, stageLabel, type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
 import { UploadPanel } from "@/components/UploadPanel";
 import { OtherDocuments } from "@/components/OtherDocuments";
@@ -121,11 +121,13 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const lowScores = await currentLowScores(db, app.id, now);
   const openExc = await openCreditException(db, app.id);
   const ins = await insuranceSettings(db);
+  // The RM tells the customer about insurance funding once; a resubmission does not ask again.
+  const insuranceAdvised = !!(await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'INSURANCE_FUNDING_ADVISED' LIMIT 1", [app.id])).rowCount;
   return (
     <>
       {header}
       <RetailDraftForm
-        insuranceBp={ins?.enabled ? ins.total_bp : null}
+        insuranceBp={ins?.enabled && !insuranceAdvised ? ins.total_bp : null}
         applicationId={app.id}
         taskId={myTask?.id ?? ""}
         ref_={app.ref}
@@ -135,6 +137,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         applicantType={app.applicant_type}
         initiatorRole={app.initiator_role}
         isCorrection={!!myTask}
+        sendBackTo={myTask && openCorrection ? stageLabel(openCorrection.from_stage as Stage, app.approval_policy) : null}
         correction={openCorrection ? { by: openCorrection.requested_by_name, reason: openCorrection.reason, at: formatLagos(openCorrection.created_at), stage: STAGE_LABELS[openCorrection.from_stage as Stage] } : null}
         lockVersion={app.lock_version}
         savedAt={formatLagos(app.updated_at)}

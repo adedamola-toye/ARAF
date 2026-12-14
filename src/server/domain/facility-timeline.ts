@@ -71,6 +71,10 @@ export async function facilityState(q: Db, appId: string, now: Date): Promise<Fa
   } else if (open) {
     owner = open.assignee ? { kind: "PERSON", name: open.assignee, role: ROLE_LABELS[open.assignee_role as Role] ?? open.assignee_role } : { kind: "NONE", name: null, role: ROLE_LABELS[open.assignee_role as Role] ?? open.assignee_role };
     nextAction = open.required_action;
+    if (open.stage === "INITIATOR_CORRECTION" || (open.stage === "OFFER_PREPARATION" && open.required_action)) {
+      const back = (await q.query<{ from_stage: string }>("SELECT from_stage FROM corrections WHERE application_id = $1 AND resolved_at IS NULL AND to_stage = $2 ORDER BY created_at DESC LIMIT 1", [appId, open.stage])).rows[0];
+      if (back) nextAction = `Make the changes and send it straight back to ${label(back.from_stage)}.`;
+    }
   } else if (job) {
     owner = { kind: "SYSTEM", name: "ARAF Autopilot", role: null };
     nextAction = "An automated task is in progress.";
