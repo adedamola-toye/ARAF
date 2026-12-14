@@ -2,9 +2,10 @@ import Link from "next/link";
 import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { insuranceDeskQueue, insuranceInstruction, insuranceSettings } from "@/server/domain/insurance";
-import { formatDuration, formatLagos } from "@/server/time";
+import { formatDuration } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
-import { InsuranceCard, InsuranceDeskHero } from "../requests/[id]/InsuranceCard";
+import { InsuranceDeskHero } from "../requests/[id]/InsuranceCard";
+import { DeskTile } from "./DeskViews";
 
 export const metadata = { title: "Insurance desk" };
 export const dynamic = "force-dynamic";
@@ -20,7 +21,8 @@ export default async function InsuranceDesk({ searchParams }: { searchParams: Pr
   const settings = await insuranceSettings(db);
   const rows = await insuranceDeskQueue(db, { done, limit: done ? 100 : 200 });
   const pendingCount = done ? (await insuranceDeskQueue(db)).length : rows.length;
-  const cards = done ? [] : (await Promise.all(rows.map((r) => insuranceInstruction(db, r.id)))).filter((x): x is NonNullable<typeof x> => !!x);
+  const cards = (await Promise.all(rows.map((r) => insuranceInstruction(db, r.id)))).filter((x): x is NonNullable<typeof x> => !!x);
+  const amounts = new Map(cards.map((c) => [c.applicationId, c.split.totalKobo]));
   const now = Date.now();
   return (
     <>
@@ -44,81 +46,17 @@ export default async function InsuranceDesk({ searchParams }: { searchParams: Pr
           Confirmed
         </Link>
       </nav>
-      {!done ? (
-        rows.length === 0 ? (
-          <p className="card">Nothing waiting. Requests appear here as soon as they receive final approval.</p>
-        ) : (
-          <div className="ins2-list">
-            {rows.map((r) => {
-              const ins = cards.find((c) => c.applicationId === r.id);
-              return (
-                <div key={r.id} id={`ins-${r.id}`} className="ins2-item">
-                  <dl className="ins2-facts">
-                    <div>
-                      <dt>Request</dt>
-                      <dd>
-                        <Link href={`/requests/${r.id}`} className="mono">
-                          {r.ref}
-                        </Link>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Product</dt>
-                      <dd>{r.product_label ?? "WakeelBoost"}</dd>
-                    </div>
-                    <div>
-                      <dt>RM</dt>
-                      <dd>{r.rm_name ?? "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Approved</dt>
-                      <dd>{formatLagos(r.queued_at)}</dd>
-                    </div>
-                    <div>
-                      <dt>Waiting</dt>
-                      <dd className="tnum">{formatDuration(now - new Date(r.queued_at).getTime())}</dd>
-                    </div>
-                  </dl>
-                  {ins ? <InsuranceCard ins={ins} canConfirm /> : null}
-                </div>
-              );
-            })}
-          </div>
-        )
+      {rows.length === 0 ? (
+        <p className="card">{done ? "Nothing confirmed yet." : "Nothing waiting. Requests appear here as soon as they receive final approval."}</p>
       ) : (
-        <div className="table-wrap">
-          <table className="data responsive">
-            <caption className="sr-only">Confirmed insurance</caption>
-            <thead>
-              <tr>
-                <th scope="col">Reference</th>
-                <th scope="col">Customer</th>
-                <th scope="col">Product</th>
-                <th scope="col">Confirmed by</th>
-                <th scope="col">Confirmed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td data-label="Reference">
-                    <Link href={`/requests/${r.id}`}>{r.ref}</Link>
-                  </td>
-                  <td data-label="Customer">{r.customer_name ?? "—"}</td>
-                  <td data-label="Product">{r.product_label ?? "WakeelBoost"}</td>
-                  <td data-label="Confirmed by">{r.confirmed_by ?? "—"}</td>
-                  <td data-label="Confirmed">{r.confirmed_at ? formatLagos(r.confirmed_at) : "—"}</td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="muted">
-                    Nothing confirmed yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        <div className="ins3-list">
+          {rows.map((r) => {
+            const ins = amounts.get(r.id);
+            const status = done ? "done" : r.no_funds_at ? "held" : "todo";
+            return (
+              <DeskTile key={r.id} id={r.id} customer={r.customer_name ?? "Customer"} amountKobo={ins ?? 0} status={status} />
+            );
+          })}
         </div>
       )}
     </>

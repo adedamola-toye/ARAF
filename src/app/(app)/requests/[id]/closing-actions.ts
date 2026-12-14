@@ -64,6 +64,7 @@ export async function setClosingConfirmationAction(_p: ActionState, fd: FormData
   try {
     const { setClosingConfirmation } = await import("@/server/domain/closing-checklist");
     await setClosingConfirmation(ctx, appId, s(fd, "code"), confirmed);
+    revalidatePath("/insurance-desk", "layout");
     revalidatePath(`/requests/${appId}`);
     return { ok: true, message: confirmed ? "Confirmation recorded." : "Confirmation withdrawn.", nonce: Date.now() };
   } catch (e) {
@@ -106,7 +107,7 @@ export async function insuranceNoFundsAction(_p: ActionState, fd: FormData): Pro
   try {
     const { recordInsuranceNoFunds } = await import("@/server/domain/insurance");
     await recordInsuranceNoFunds(ctx, appId, s(fd, "note"));
-    revalidatePath("/insurance-desk");
+    revalidatePath("/insurance-desk", "layout");
     revalidatePath(`/requests/${appId}`);
     return { ok: true, message: "Stepped down. The RM has been told to get the customer to fund the account.", nonce: Date.now() };
   } catch (e) {

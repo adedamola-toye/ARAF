@@ -128,6 +128,26 @@ export async function insuranceDeskQueue(q: Db, opts: { done?: boolean; limit?: 
   ).rows;
 }
 
+/** One request as the Insurance desk sees it (whether waiting or already confirmed); null if it never reached the desk. */
+export async function insuranceDeskEntry(q: Db, appId: string) {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return null;
+  return (
+    (
+      await q.query<{ id: string; ref: string; customer_name: string | null; product_label: string | null; stage: string; queued_at: Date; rm_name: string | null; confirmed_at: Date | null; confirmed_by: string | null; no_funds_at: Date | null }>(
+        `SELECT a.id, a.ref, a.customer_name, a.product_label, a.stage, q.queued_at, i.full_name AS rm_name, c.confirmed_at, cs.full_name AS confirmed_by, a.insurance_no_funds_at AS no_funds_at
+           FROM applications a
+           JOIN LATERAL (SELECT min(t.entered_at) AS queued_at FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION') q ON q.queued_at IS NOT NULL
+           LEFT JOIN staff i ON i.id = a.initiator_id
+           LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
+           LEFT JOIN staff cs ON cs.id = c.confirmed_by
+          WHERE a.id = $1`,
+        [appId],
+      )
+    ).rows[0] ?? null
+  );
+}
+
 /** Whether the request is on the Insurance desk now (final approval given, not stopped, insurance not confirmed). */
 export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
   const s = await insuranceSettings(q);
@@ -157,7 +177,7 @@ export async function promptInsurance(tx: Tx, appId: string, now: Date) {
   const desk = (await tx.query<{ id: string; email: string; full_name: string }>(
     "SELECT DISTINCT s.id, s.email, s.full_name FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE' ORDER BY s.full_name",
   )).rows;
-  const link = `/insurance-desk#ins-${appId}`;
+  const link = `/insurance-desk/${appId}`;
   for (const o of desk) {
     await notify(tx, now, {
       recipientId: o.id,
@@ -413,7 +433,7 @@ export async function notifyDeskCustomerFunded(ctx: import("../context").Ctx, ap
         title: `${app.ref}: the customer has funded the account`,
         body: "The RM reports that the customer has credited their Alternative Bank account. Process the Takaful insurance and confirm; the request resumes automatically.",
         applicationId,
-        link: `/insurance-desk#ins-${applicationId}`,
+        link: `/insurance-desk/${applicationId}`,
         dedupeKey: `insurance-funded:${applicationId}:${ctx.now.getTime()}:${d.id}`,
       });
   });
