@@ -156,7 +156,7 @@ describe("random assignment eligibility and separation of duties", () => {
     expect(seen.size).toBe(2); // both eligible roles were selected across runs (p(fail) ≈ 2^-11)
   });
 
-  it("a reroute offers any credit officer or CX reviewer for a credit review, never the credit leads", async () => {
+  it("a reroute offers credit officers, credit leads and CX reviewers for a credit review", async () => {
     const admin = await ctxFor("superadmin@altbank.ng");
     const cx = await staffId("reports@altbank.ng");
     await grantRole(admin, { staffId: cx, role: "CX_CREDIT_REVIEWER" });
@@ -167,19 +167,21 @@ describe("random assignment eligibility and separation of duties", () => {
     const t = await openTaskOf(id);
     expect(t.stage).toBe("SECOND_CREDIT_REVIEW");
     const emails = (await rerouteOptionsForTask(t.id)).map((o) => o.email);
-    // The amount band's leads are not offered by a manual reroute.
-    expect(emails).not.toContain("lead1@altbank.ng");
-    expect(emails).not.toContain("lead2@altbank.ng");
-    // Cross-role officers and CX reviewers are; the first reviewer (CO2) stays excluded.
-    expect(emails).toEqual(expect.arrayContaining(["co1@altbank.ng", "co3@altbank.ng", "reports@altbank.ng"]));
+    // The amount band's concurrence roles (Credit Leads and CO3) are offered by a manual reroute.
+    expect(emails).toEqual(expect.arrayContaining(["lead1@altbank.ng", "lead2@altbank.ng", "co1@altbank.ng", "co3@altbank.ng", "reports@altbank.ng"]));
+    // The first reviewer (CO2) stays excluded by separation of duties.
     expect(emails).not.toContain("co2@altbank.ng");
     const co1 = await staffId("co1@altbank.ng");
     await adminAssignTask(admin, t.id, co1, "Cross-role cover for the concurrence queue.");
     const assigned = await openTaskOf(id);
     expect(assigned.assignee_id).toBe(co1);
     expect(assigned.assignee_role).toBe("CREDIT_OFFICER_1");
-    // A credit lead cannot be forced onto the stage through the admin form either.
-    await expect(adminAssignTask(admin, t.id, await staffId("lead1@altbank.ng"), "Lead cover")).rejects.toThrow(/not eligible/);
+    // A Credit Lead may also be put on the stage through the admin form.
+    const lead1 = await staffId("lead1@altbank.ng");
+    await adminAssignTask(admin, t.id, lead1, "Lead cover for the concurrence queue.");
+    const reassigned = await openTaskOf(id);
+    expect(reassigned.assignee_id).toBe(lead1);
+    expect(reassigned.assignee_role).toBe("CREDIT_LEAD_1");
   });
 
   it("an unstaffed stage creates an unassigned task surfaced to Super Admin and cannot be skipped", async () => {

@@ -447,14 +447,15 @@ export async function eligibleForTask(taskId: string) {
   return eligibleForTaskMatching(taskId, (tx, app, stage) => assignmentSpec(tx, app, stage));
 }
 
-/** Credit review stages a Super Admin may reroute to any credit officer or CX reviewer, regardless of the band. */
+/** Credit review stages a Super Admin may reroute to any credit officer, credit lead or CX reviewer, regardless of the band. */
 const CREDIT_REVIEW_STAGES: readonly Stage[] = ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW"];
-const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CX_CREDIT_REVIEWER"];
+const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "CX_CREDIT_REVIEWER"];
 
 /**
  * Reroute-only spec: automatic routing still follows the amount-band rules, but a Super Admin rerouting a
- * credit review may choose any Credit Officer 1/2/3 or CX Credit Reviewer. The stage's separation-of-duties
- * exclusions (initiator, earlier approvers, prior reviewer) are kept unchanged.
+ * credit review may choose any Credit Officer 1/2/3, Credit Lead 1/2 or CX Credit Reviewer. The stage's own
+ * configured roles stay in the pool too (a route's concurrence is normally a Credit Lead). The stage's
+ * separation-of-duties exclusions (initiator, earlier approvers, prior reviewer) are kept unchanged.
  */
 async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec> {
   const spec = await assignmentSpec(tx, app, stage);
@@ -462,7 +463,9 @@ async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
   // different team: the automatic route prefers the exact team, but the Super Admin must not be blocked by a
   // team-name mismatch or a multi-team lead already holding the case.
   if (stage === "TEAM_LEAD_REVIEW" && spec.region) return { ...spec, team: null, scopeNote: `A Team Lead in ${spec.region}` };
-  if (CREDIT_REVIEW_STAGES.includes(stage)) return { ...spec, roles: [...REROUTE_CREDIT_ROLES] };
+  if (CREDIT_REVIEW_STAGES.includes(stage)) {
+    return { ...spec, roles: [...new Set<Role>([...spec.roles, ...REROUTE_CREDIT_ROLES])] };
+  }
   // A pinned Unit Head stays strict for automatic routing, but a Super Admin must be able to pick any other
   // eligible Unit Head when the configured one is inactive, has lost the role or is excluded.
   if (stage === "UNIT_HEAD_REVIEW" && spec.only) return { ...spec, only: null, scopeNote: "Any eligible Unit Head (automatic routing keeps the configured officer)" };
