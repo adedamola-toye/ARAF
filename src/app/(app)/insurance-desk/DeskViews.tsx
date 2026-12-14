@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, Check, ChevronRight, Clock3, ExternalLink, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, ExternalLink, ShieldAlert } from "lucide-react";
 import { formatKobo } from "@/server/money";
 import { formatLagos } from "@/server/time";
 import type { InsuranceInstruction } from "@/server/domain/insurance";
@@ -30,16 +30,6 @@ export function DeskTile({ id, customer, amountKobo, status }: { id: string; cus
   );
 }
 
-/** A labelled value (account numbers, names, narration). */
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="ins3-field">
-      <span className="ins3-field-label">{label}</span>
-      <span className={`ins3-field-value${mono ? " mono" : ""}`}>{value}</span>
-    </div>
-  );
-}
-
 /** The whole instruction as plain text, ready to paste into an e-mail: exactly what the Copy button copies. */
 export function emailInstruction(ins: InsuranceInstruction): string {
   return [
@@ -55,27 +45,7 @@ export function emailInstruction(ins: InsuranceInstruction): string {
   ].join("\n");
 }
 
-function Step({ n, title, amount, state, children }: { n: number; title: string; amount?: number; state?: "done" | "next" | "idle"; children: React.ReactNode }) {
-  return (
-    <li className={`ins3-step is-${state ?? "idle"}`}>
-      <span className="ins3-step-n" aria-hidden="true">
-        {state === "done" ? <Check className="icon" /> : n}
-      </span>
-      <div className="ins3-step-card">
-        <div className="ins3-step-head">
-          <h3>
-            <span className="sr-only">Step {n}: </span>
-            {title}
-          </h3>
-          {amount !== undefined ? <span className="ins3-step-amt">{formatKobo(amount)}</span> : null}
-        </div>
-        <div className="ins3-step-body">{children}</div>
-      </div>
-    </li>
-  );
-}
-
-/** The full instruction for one request, as five steps done in order. ARAF does not move money. */
+/** One request on the desk: copy the e-mail instruction, upload the evidence and confirm; or step it down. ARAF does not move money. */
 export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; facts: { product: string; rm: string | null; approved: string; waiting: string | null }; canAct: boolean }) {
   const s = ins.settings;
   const done = !!ins.confirmed;
@@ -134,7 +104,7 @@ export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; 
             <b>Stepped down: no money in the customer&apos;s account.</b>
             <p>
               {formatLagos(ins.noFunds!.at)}
-              {ins.noFunds!.by ? ` by ${ins.noFunds!.by}` : ""}. The RM has been told. When the money is there, do the steps below; the request resumes by itself once you confirm.
+              {ins.noFunds!.by ? ` by ${ins.noFunds!.by}` : ""}. The RM has been told. When the money is there, send the instruction, upload the evidence and confirm; the request resumes by itself.
             </p>
           </div>
         </div>
@@ -146,7 +116,7 @@ export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; 
             <b>Insurance confirmed.</b>
             <p>
               {ins.confirmed!.by ? `By ${ins.confirmed!.by}, ` : ""}
-              {formatLagos(ins.confirmed!.at)}. Upload the Noor Takaful certificate in step 4 when the insurer issues it.
+              {formatLagos(ins.confirmed!.at)}. Upload the Noor Takaful certificate below when the insurer issues it.
             </p>
           </div>
         </div>
@@ -163,68 +133,29 @@ export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; 
         <pre className="ins3-email-text">{emailInstruction(ins)}</pre>
       </section>
 
-      <h2 className="ins3-h2">{done ? "What was done" : "Do these in order"}</h2>
-      <ol className="ins3-steps">
-        <Step n={1} title="Debit the customer's account" amount={ins.split.totalKobo} state={done ? "done" : "next"}>
-          {ins.customerAccount ? (
-            <Field label="From (customer)" value={ins.customerAccount.number} mono />
-          ) : (
-            <p className="ins3-warn">The customer&apos;s AltBank account number is not on ARAF yet. Find it in the core banking system or open the full request.</p>
-          )}
-          {ins.customerAccount ? <Field label="Account name" value={ins.customerAccount.name} /> : null}
-          <Field label="To" value={s.collections_account_no} mono />
-          <Field label="Account name" value={s.collections_account_name} />
-          <Field label="Narration" value={ins.narration} mono />
-        </Step>
-        <Step n={2} title={`Pay ${pctOf(s.partner_bp)} to Noor Takaful`} amount={ins.split.partnerKobo} state={done ? "done" : "idle"}>
-          <Field label="To" value={s.partner_account_no} mono />
-          <Field label="Account name" value={s.partner_account_name} />
-          <Field label="Bank" value={s.partner_bank} />
-        </Step>
-        <Step n={3} title="Transfer the remaining balance" amount={ins.split.remainderKobo} state={done ? "done" : "idle"}>
-          <Field label="From" value={s.collections_account_name} />
-          <Field label="To" value={s.remainder_account_no} mono />
-          <p className="ins3-note">Mandatory. Steps 2 and 3 add up to the full {formatKobo(ins.split.totalKobo)} debited in step 1.</p>
-        </Step>
-        <Step n={4} title="Upload the evidence" state={hasEvidence && (done ? !!ins.certificate : true) ? "done" : "idle"}>
-          <div className="ins3-docs">
-            <span className={`ins3-doc${hasEvidence ? " is-ok" : ""}`}>
-              {hasEvidence ? <Check className="icon" aria-hidden="true" /> : <Clock3 className="icon" aria-hidden="true" />}
-              <span>
-                <b>Evidence of payment</b>
-                <small>{hasEvidence ? `${ins.evidence.length} file${ins.evidence.length === 1 ? "" : "s"} · ${formatLagos(ins.evidence.at(-1)!.at)}` : "Needed before you confirm"}</small>
-              </span>
-            </span>
-            <span className={`ins3-doc${ins.certificate ? " is-ok" : ""}`}>
-              {ins.certificate ? <Check className="icon" aria-hidden="true" /> : <Clock3 className="icon" aria-hidden="true" />}
-              <span>
-                <b>Noor Takaful certificate</b>
-                <small>{ins.certificate ? `On file · ${formatLagos(ins.certificate.at)}` : "When the insurer issues it"}</small>
-              </span>
-            </span>
-          </div>
-          {canAct && (
-            <UploadPanel
-              compact
-              applicationId={ins.applicationId}
-              title="Upload a file"
-              categories={[
-                ...(done ? [] : [{ code: "INSURANCE_PAYMENT_EVIDENCE", label: "Evidence of payment" }]),
-                { code: "INSURANCE_SIGNED", label: "Noor Takaful certificate (The Alternative Bank as first-loss payee)" },
-              ]}
-            />
-          )}
-        </Step>
-        <Step n={5} title="Confirm" state={done ? "done" : hasEvidence ? "next" : "idle"}>
-          <ClosingConfirmations
-            title={null}
+      <section className="ins3-box" aria-labelledby="ins3-up-h">
+        <div className="ins3-box-head">
+          <h2 id="ins3-up-h">Upload evidence of payment</h2>
+          <span className={`ins3-chip ${hasEvidence ? "is-done" : ""}`}>{hasEvidence ? `${ins.evidence.length} file${ins.evidence.length === 1 ? "" : "s"} uploaded` : "Not uploaded yet"}</span>
+        </div>
+        {canAct && (
+          <UploadPanel
+            compact
             applicationId={ins.applicationId}
-            canEdit={canAct}
-            items={[{ code: "INSURANCE_TRANSACTIONS", label: CHECKLIST_LABELS.INSURANCE_TRANSACTIONS, text: CONFIRMATION_TEXT.INSURANCE_TRANSACTIONS, required: true, by: ins.confirmed?.by ?? null, at: ins.confirmed ? formatLagos(ins.confirmed.at) : null }]}
+            title="Choose the file"
+            categories={[
+              ...(done ? [] : [{ code: "INSURANCE_PAYMENT_EVIDENCE", label: "Evidence of payment" }]),
+              { code: "INSURANCE_SIGNED", label: "Noor Takaful certificate (when the insurer issues it)" },
+            ]}
           />
-          {!done && <p className="ins3-note">Once you confirm, insurance is cleared for this request and it carries on towards disbursement.</p>}
-        </Step>
-      </ol>
+        )}
+        <ClosingConfirmations
+          title={null}
+          applicationId={ins.applicationId}
+          canEdit={canAct}
+          items={[{ code: "INSURANCE_TRANSACTIONS", label: CHECKLIST_LABELS.INSURANCE_TRANSACTIONS, text: CONFIRMATION_TEXT.INSURANCE_TRANSACTIONS, required: true, by: ins.confirmed?.by ?? null, at: ins.confirmed ? formatLagos(ins.confirmed.at) : null }]}
+        />
+      </section>
 
       {canAct && !done && !held && (
         <section className="ins3-problem" aria-label="No money to debit">
