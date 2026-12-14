@@ -29,7 +29,7 @@ export default async function InsuranceSettingsPage() {
       <section className="card" aria-labelledby="ins-ex" style={{ marginBottom: "var(--space-5)" }}>
         <h2 id="ins-ex">How it reads now</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
-          Example for an approved amount of {formatKobo(1_000_000_000)}. {s.enabled ? `${pending} request${pending === 1 ? "" : "s"} waiting on the Insurance desk; ${officers} Insurance Desk Officer${officers === 1 ? "" : "s"} assigned.` : "The instruction is switched off."}
+          Example for an approved amount of {formatKobo(1_000_000_000)}. {s.enabled ? `${pending} request${pending === 1 ? "" : "s"} waiting on the Insurance desk; ${officers ? `${officers} Insurance Desk Officer${officers === 1 ? "" : "s"} assigned.` : "No Insurance Desk Officer assigned yet, so the Super Admin receives the insurance prompts and treats them. Assign the role in Administration → Staff."}` : "The instruction is switched off."}
         </p>
         <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>
           <li>Debit {formatKobo(ex.totalKobo)} ({pct(s.total_bp)}%) from the customer&apos;s AltBank account and credit {s.collections_account_no} – {s.collections_account_name}.</li>

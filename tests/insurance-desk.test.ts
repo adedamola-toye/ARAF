@@ -72,17 +72,24 @@ describe("Insurance desk", () => {
     await db.query("UPDATE role_assignments SET active = false WHERE role = 'INSURANCE_DESK_OFFICER'");
     const id = await approved();
     const sa = await staffId("superadmin@altbank.ng");
-    expect((await db.query("SELECT 1 FROM notifications WHERE kind = 'INSURANCE_DESK_UNSTAFFED' AND application_id = $1 AND recipient_id = $2", [id, sa])).rowCount).toBe(1);
-    // The Super Admin still gets the usual insurance alert and e-mail.
+    // Nobody on the desk: the Super Admin receives the prompt itself (in-app and e-mail) and treats it.
+    const prompt = (await db.query("SELECT body FROM notifications WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1 AND recipient_id = $2", [id, sa])).rows;
+    expect(prompt).toHaveLength(1);
+    expect(prompt[0].body).toMatch(/nobody holds the Insurance Desk Officer role/);
     const sent = (await db.query("SELECT to_addresses FROM notification_outbox WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rows;
     expect(sent).toHaveLength(1);
     expect(sent[0].to_addresses).toContain("superadmin@altbank.ng");
     expect(sent[0].to_addresses).not.toContain(DESK);
-    expect((await db.query("SELECT 1 FROM notifications WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1 AND recipient_id = $2", [id, sa])).rowCount).toBe(1);
     const admin = await ctxFor("superadmin@altbank.ng");
     await uploadDocument(admin, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
     await setClosingConfirmation(admin, id, "INSURANCE_TRANSACTIONS", true);
     expect(await onInsuranceDesk(db, id)).toBe(false);
+
+    // Once the Super Admin provisions an Insurance Desk Officer, the next prompt goes to the desk, not the Super Admin.
+    await db.query("UPDATE role_assignments SET active = true WHERE role = 'INSURANCE_DESK_OFFICER'");
+    const next = await approved();
+    const to = (await db.query("SELECT s.email FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_TO_CONFIRM' AND n.application_id = $1", [next])).rows.map((r) => r.email);
+    expect(to).toEqual([DESK]);
   });
 });
 
@@ -120,8 +127,8 @@ describe("customer funds", () => {
     // The RM tells the desk; the desk debits and confirms; the hold lifts by itself.
     await notifyDeskCustomerFunded(await ctxFor(rmEmail), id);
     expect((await db.query("SELECT 1 FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_CUSTOMER_FUNDED' AND n.application_id = $1 AND s.email = $2", [id, DESK])).rowCount).toBe(1);
-    for (const kind of ["INSURANCE_NO_FUNDS", "INSURANCE_CUSTOMER_FUNDED"])
-      expect((await db.query("SELECT 1 FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = $1 AND n.application_id = $2 AND s.email = 'superadmin@altbank.ng'", [kind, id])).rowCount).toBe(1);
+    // With an officer on the desk, the Super Admin is not prompted.
+    expect((await db.query("SELECT 1 FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind IN ('INSURANCE_TO_CONFIRM', 'INSURANCE_CUSTOMER_FUNDED') AND n.application_id = $1 AND s.email = 'superadmin@altbank.ng'", [id])).rowCount).toBe(0);
     await uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
     await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
     a = (await db.query("SELECT suspended_at, suspension_reason, insurance_no_funds_at FROM applications WHERE id = $1", [id])).rows[0];

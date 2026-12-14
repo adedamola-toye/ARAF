@@ -266,8 +266,8 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
 /**
  * At final approval the request drops onto the Insurance desk: every Insurance Desk Officer is told (in-app and
  * e-mail) and processes it. The RM does not process insurance: they are only reminded that the customer must have
- * the insurance amount in their AltBank account. Super Admins receive the same alerts; with no officer assigned they
- * are also told nobody holds the role.
+ * the insurance amount in their AltBank account. While nobody holds the Insurance Desk Officer role, the Super Admin
+ * receives the prompt and treats it.
  */
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
   const s = await insuranceSettings(tx);
@@ -288,39 +288,29 @@ export async function promptInsurance(tx: Tx, appId: string, now: Date) {
     ? formatKobo(ins.split.totalKobo)
     : `${pct(s.total_bp)} of the approved amount`;
   const who = app.customer_name ?? app.ref;
-  const desk = (
-    await tx.query<{ id: string; email: string; full_name: string }>(
-      "SELECT DISTINCT s.id, s.email, s.full_name FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE' ORDER BY s.full_name",
-    )
-  ).rows;
-  // Super Admins receive every insurance alert as well, so they can follow the desk (and act when nobody holds the role).
-  const admins = (
-    await tx.query<{ id: string; email: string; full_name: string }>(
-      "SELECT DISTINCT s.id, s.email, s.full_name FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'SUPER_ADMIN' AND ra.active AND s.status = 'ACTIVE' ORDER BY s.full_name",
-    )
-  ).rows;
-  const recipients = [
-    ...desk,
-    ...admins.filter((a) => !desk.some((o) => o.id === a.id)),
-  ];
+  // Insurance Desk Officers treat it; until one is provisioned, the Super Admin treats it.
+  const { staffed, people } = await insuranceHandlers(tx);
   const link = `/insurance-desk/${appId}`;
-  for (const o of recipients) {
+  const assignNote = staffed
+    ? ""
+    : " You are receiving this because nobody holds the Insurance Desk Officer role yet; once one is assigned (Administration → Staff), these go to them.";
+  for (const o of people) {
     await notify(tx, now, {
       recipientId: o.id,
       kind: "INSURANCE_TO_CONFIRM",
       title: `Insurance desk: ${app.ref} approved`,
-      body: `Final approval is in for ${who}. Process the Takaful insurance (${amount}) as shown on the Insurance desk, upload the evidence of payment and confirm.`,
+      body: `Final approval is in for ${who}. Process the Takaful insurance (${amount}) as shown on the Insurance desk, upload the evidence of payment and confirm.${assignNote}`,
       applicationId: appId,
       link,
       dedupeKey: `insurance-desk:${appId}:${o.id}`,
     });
   }
-  if (recipients.length)
+  if (people.length)
     await enqueueEmail(tx, now, {
       kind: "INSURANCE_TO_CONFIRM",
       dedupeKey: `insurance-desk:${appId}`,
       applicationId: appId,
-      to: recipients.map((o) => o.email),
+      to: people.map((o) => o.email),
       subject: `Insurance desk: Takaful insurance to process for ${app.ref}`,
       text: [
         `Final approval has been given for ${who} (${app.ref}).`,
@@ -328,20 +318,14 @@ export async function promptInsurance(tx: Tx, appId: string, now: Date) {
         `${config.appUrl}${link}`,
         "",
         "Once the transactions are completed, upload the evidence of payment and confirm on ARAF. The offer pack cannot go forward until the insurance is confirmed.",
+        ...(staffed
+          ? []
+          : [
+              "",
+              "You are receiving this as Super Admin because nobody holds the Insurance Desk Officer role yet. Once one is assigned, the Insurance desk receives these instead.",
+            ]),
       ].join("\n"),
     });
-  if (!desk.length) {
-    for (const a of admins)
-      await notify(tx, now, {
-        recipientId: a.id,
-        kind: "INSURANCE_DESK_UNSTAFFED",
-        title: `No Insurance Desk Officer: ${app.ref} is waiting`,
-        body: `${app.ref} has final approval and its Takaful insurance is waiting on the Insurance desk, but nobody holds the Insurance Desk Officer role. Assign the role (Administration → Staff), or confirm it yourself from the Insurance desk.`,
-        applicationId: appId,
-        link: "/insurance-desk",
-        dedupeKey: `insurance-desk-unstaffed:${appId}:${a.id}`,
-      });
-  }
   // The RM does not process insurance: only a reminder that the money must be in the customer's AltBank account.
   await notify(tx, now, {
     recipientId: app.initiator_id,
@@ -643,11 +627,7 @@ export async function recordInsuranceNoFunds(
       )
     ).rows[0]?.assignee_id;
     for (const r of [
-      ...new Set(
-        [app.initiator_id, holder, ...(await superAdminIds(tx))].filter(
-          (x): x is string => !!x,
-        ),
-      ),
+      ...new Set([app.initiator_id, holder].filter((x): x is string => !!x)),
     ])
       await notify(tx, ctx.now, {
         recipientId: r,
@@ -683,13 +663,27 @@ export async function recordInsuranceNoFunds(
   });
 }
 
-/** Active Super Admins: they receive every insurance alert alongside the desk. */
-async function superAdminIds(q: Db): Promise<string[]> {
-  return (
-    await q.query<{ id: string }>(
-      "SELECT DISTINCT ra.staff_id AS id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'SUPER_ADMIN' AND ra.active AND s.status = 'ACTIVE'",
-    )
-  ).rows.map((r) => r.id);
+/**
+ * Who treats the insurance: every active Insurance Desk Officer; while nobody holds that role, every active Super
+ * Admin does (until the Super Admin provisions someone on the desk).
+ */
+export async function insuranceHandlers(
+  q: Db,
+): Promise<{
+  staffed: boolean;
+  people: { id: string; email: string; full_name: string }[];
+}> {
+  const byRole = async (role: string) =>
+    (
+      await q.query<{ id: string; email: string; full_name: string }>(
+        "SELECT DISTINCT s.id, s.email, s.full_name FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = $1 AND ra.active AND s.status = 'ACTIVE' ORDER BY s.full_name",
+        [role],
+      )
+    ).rows;
+  const desk = await byRole("INSURANCE_DESK_OFFICER");
+  return desk.length
+    ? { staffed: true, people: desk }
+    : { staffed: false, people: await byRole("SUPER_ADMIN") };
 }
 
 /** The RM tells the Insurance desk the customer has now funded their account (the desk then processes it). */
@@ -728,14 +722,7 @@ export async function notifyDeskCustomerFunded(
       reason:
         "The RM reports that the customer has credited their AltBank account.",
     });
-    const desk = (
-      await tx.query<{ id: string }>(
-        "SELECT DISTINCT ra.staff_id AS id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE'",
-      )
-    ).rows;
-    const to = [
-      ...new Set([...desk.map((d) => d.id), ...(await superAdminIds(tx))]),
-    ].map((id) => ({ id }));
+    const to = (await insuranceHandlers(tx)).people;
     for (const d of to)
       await notify(tx, ctx.now, {
         recipientId: d.id,
@@ -785,9 +772,7 @@ export async function liftInsuranceHold(
       "Takaful insurance confirmed by the Insurance desk; the request resumes.",
     details: { resumed: ours },
   });
-  for (const r of [
-    ...new Set([app.initiator_id, ...(await superAdminIds(tx))]),
-  ])
+  for (const r of [...new Set([app.initiator_id])])
     await notify(tx, ctx.now, {
       recipientId: r,
       kind: "INSURANCE_HOLD_LIFTED",

@@ -114,15 +114,11 @@ describe("Takaful insurance instruction", () => {
     expect(ins.text).toMatch(/NOOR TAKAFUL INSURANCE LIMITED/);
     expect(ins.text).toMatch(/0514455401 \(Mandatory\)/);
     expect(ins.narration).toMatch(/^Takaful ifo /);
-    // The Insurance desk and every Super Admin are alerted, in-app and by one e-mail.
-    const n = (await db.query("SELECT s.email FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_TO_CONFIRM' AND n.application_id = $1 ORDER BY s.email", [id])).rows.map((r) => r.email);
+    // Only the Insurance desk is prompted (in-app and e-mail) while an officer holds the role.
+    const n = (await db.query("SELECT s.email FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_TO_CONFIRM' AND n.application_id = $1", [id])).rows.map((r) => r.email);
     const m = (await db.query("SELECT to_addresses FROM notification_outbox WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rows;
-    const admins = (await db.query("SELECT DISTINCT s.email FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'SUPER_ADMIN' AND ra.active AND s.status = 'ACTIVE'")).rows.map((r) => r.email as string);
-    expect(admins).toContain("superadmin@altbank.ng");
-    const expected = ["insurance.desk@altbank.ng", ...admins].sort();
-    expect(n).toEqual(expected);
-    expect(m).toHaveLength(1);
-    expect([...m[0].to_addresses].sort()).toEqual(expected);
+    expect(n).toEqual(["insurance.desk@altbank.ng"]);
+    expect(m[0].to_addresses).toEqual(["insurance.desk@altbank.ng"]);
     // The RM is only reminded that the customer must fund their AltBank account.
     const rmNote = (await db.query("SELECT n.body FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_CUSTOMER_FUNDING' AND n.application_id = $1 AND s.email = $2", [id, RM])).rows;
     expect(rmNote).toHaveLength(1);
