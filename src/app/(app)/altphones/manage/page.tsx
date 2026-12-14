@@ -64,6 +64,18 @@ export default async function AltManage({ searchParams }: { searchParams: Promis
           </span>
         )}
       </div>
+      {missing.length > 0 && (
+        <div className="alert alert-info" role="status" style={{ margin: "8px 0" }}>
+          <span>
+            <strong>Payment by instalments is not active yet.</strong> Complete these settings, then make sure stock is available at the selling location and the SeedFi/Paystack badges above are configured:
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+              {missing.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          </span>
+        </div>
+      )}
       <nav className="tabs" aria-label="Settings">
         {visible.map((t) => (
           <Link key={t.key} className="tab" href={`?tab=${t.key}`} aria-current={t.key === tab ? "page" : undefined}>

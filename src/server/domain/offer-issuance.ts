@@ -85,7 +85,29 @@ async function superAdmins(tx: Tx) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function recordIssuance(tx: Tx, ctx: Ctx, app: Record<string, any>, doc: { id: string; version: number; templateId: string | null; templateVersion: number | null; templateBody?: string | null; filled?: string | null }): Promise<Issuance> {
   const existing = (await tx.query<Issuance>("SELECT * FROM offer_issuances WHERE application_id = $1 AND version_id = $2", [app.id, app.current_version_id])).rows[0];
-  if (existing) return existing;
+  if (existing) {
+    // A held letter may be regenerated after the record or template is corrected. A ready, sent or signed
+    // letter is never replaced (repeated approval events must not create a second letter).
+    if (existing.check_status !== "HELD" || !doc.templateBody || !doc.filled) return existing;
+    const issues = checkLetter(doc.templateBody, doc.filled);
+    const row = (
+      await tx.query<Issuance>(
+        `UPDATE offer_issuances SET document_id = $2, document_version = $3, template_id = $4, template_version = $5,
+                check_status = $6, issues = $7, updated_at = $8 WHERE id = $1 RETURNING *`,
+        [existing.id, doc.id, doc.version, doc.templateId, doc.templateVersion, issues.length ? "HELD" : "READY", JSON.stringify(issues), ctx.now],
+      )
+    ).rows[0];
+    await audit(tx, ctx, {
+      action: issues.length ? "OFFER_HELD" : "OFFER_ISSUED",
+      applicationId: app.id,
+      stage: app.stage,
+      documentId: doc.id,
+      documentVersion: doc.version,
+      details: { issuanceId: row.id, rechecked: true, templateId: doc.templateId, templateVersion: doc.templateVersion, issues: issues.map((i) => i.message) },
+    });
+    if (issues.length) await reportHeld(tx, ctx, app, issues);
+    return row;
+  }
   let issues: LetterIssue[] = [];
   if (doc.templateBody && doc.filled) issues = checkLetter(doc.templateBody, doc.filled);
   else issues = await checkStoredLetter(tx, doc.id);
