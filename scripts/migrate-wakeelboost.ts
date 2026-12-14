@@ -14,6 +14,11 @@
  * Pass --apply to commit. Use --skip-docs to do the database only, or --docs-only
  * to copy documents only.
  *
+ * Pass --incremental to touch only what is not in the target yet: applications whose id is absent
+ * (with their full history), and documents whose id is absent (including new files uploaded to
+ * already-migrated cases). Existing rows are not rewritten. This is the mode to re-run safely after
+ * WakeelBoost has moved on.
+ *
  * Source env: .env.wakeelboost-prod   (override with WB_ENV_FILE)
  * Target env: .env.staging            (override with ARAF_ENV_FILE)
  */
@@ -30,6 +35,7 @@ const APPLY = process.argv.includes("--apply");
 const SKIP_DOCS = process.argv.includes("--skip-docs");
 const DOCS_ONLY = process.argv.includes("--docs-only");
 const SKIP_AUDIT = process.argv.includes("--skip-audit");
+const INCREMENTAL = process.argv.includes("--incremental");
 const SOURCE_ENV_FILE = process.env.WB_ENV_FILE ?? ".env.wakeelboost-prod";
 const TARGET_ENV_FILE = process.env.ARAF_ENV_FILE ?? ".env.staging";
 const BATCH = 500;
@@ -345,7 +351,7 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
 async function preflight(): Promise<void> {
   console.log(`Source: ${SOURCE_ENV_FILE}`);
   console.log(`Target: ${TARGET_ENV_FILE}`);
-  console.log(`Mode: ${APPLY ? "APPLY (commit)" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip documents" : ""}${DOCS_ONLY ? " | documents only" : ""}`);
+  console.log(`Mode: ${APPLY ? "APPLY (commit)" : "DRY RUN (rollback)"}${INCREMENTAL ? " | incremental" : ""}${SKIP_DOCS ? " | skip documents" : ""}${DOCS_ONLY ? " | documents only" : ""}`);
   const wbTables = ["staff", "role_assignments", "customers", "applications", "application_versions", "application_directors", "tasks", "decisions", "corrections", "credit_assessments", "reminders", "documents", "disbursements", "repayment_instalments", "closure_events", "offer_templates", "audit_events", "bank_directory", "request_ledger"];
   const missing = await rows(
     target,
@@ -391,6 +397,31 @@ async function migrateDatabase(): Promise<void> {
   const srcInstalments = await rows(source, "SELECT * FROM repayment_instalments ORDER BY application_id, seq");
   const srcClosures = await rows(source, "SELECT * FROM closure_events ORDER BY completed_at");
   const srcTemplates = await rows(source, "SELECT id, applicant_type FROM offer_templates");
+
+  // Incremental scope: only rows absent from the target are copied. Workflow history is limited to
+  // applications that are being added; documents are also refreshed for cases that already exist.
+  const existingApps = await rows(target, "SELECT id, ref FROM applications");
+  const existingAppIds = new Set(existingApps.map((r) => r.id as string));
+  const missingApps = INCREMENTAL ? srcApps.filter((a) => !existingAppIds.has(a.id)) : srcApps;
+  const missingAppIds = new Set(missingApps.map((a) => a.id as string));
+  const existingCustomerIds = new Set((await rows(target, "SELECT id FROM customers")).map((r) => r.id as string));
+  const existingVersionIds = new Set((await rows(target, "SELECT id FROM application_versions")).map((r) => r.id as string));
+  const existingDocIds = new Set((await rows(target, "SELECT id FROM documents")).map((r) => r.id as string));
+  const existingRoleIds = new Set((await rows(target, "SELECT id FROM role_assignments")).map((r) => r.id as string));
+  const versionsToCopy = INCREMENTAL ? srcVersions.filter((v) => missingAppIds.has(v.application_id)) : srcVersions;
+  const copiedVersionIds = new Set(versionsToCopy.map((v) => v.id as string));
+  const directorsToCopy = INCREMENTAL ? srcDirectors.filter((d) => copiedVersionIds.has(d.version_id)) : srcDirectors;
+  const tasksToCopy = INCREMENTAL ? srcTasks.filter((t) => missingAppIds.has(t.application_id)) : srcTasks;
+  const decisionsToCopy = INCREMENTAL ? srcDecisions.filter((d) => missingAppIds.has(d.application_id)) : srcDecisions;
+  const correctionsToCopy = INCREMENTAL ? srcCorrections.filter((c) => missingAppIds.has(c.application_id)) : srcCorrections;
+  const assessmentsToCopy = INCREMENTAL ? srcAssessments.filter((a) => missingAppIds.has(a.application_id)) : srcAssessments;
+  const remindersToCopy = INCREMENTAL ? srcReminders.filter((r) => missingAppIds.has(r.application_id)) : srcReminders;
+  const documentsToCopy = INCREMENTAL ? srcDocuments.filter((d) => !existingDocIds.has(d.id)) : srcDocuments;
+  const knownVersionIds = new Set([...existingVersionIds, ...copiedVersionIds]);
+  const disbursementsToCopy = INCREMENTAL ? srcDisbursements.filter((d) => missingAppIds.has(d.application_id)) : srcDisbursements;
+  const instalmentsToCopy = INCREMENTAL ? srcInstalments.filter((i) => missingAppIds.has(i.application_id)) : srcInstalments;
+  const closuresToCopy = INCREMENTAL ? srcClosures.filter((c) => missingAppIds.has(c.application_id)) : srcClosures;
+  const rolesToCopy = INCREMENTAL ? srcRoles.filter((r) => !existingRoleIds.has(r.id)) : srcRoles;
 
   const targetStaff = await rows(target, "SELECT id, email FROM staff");
   const targetByEmail = new Map(targetStaff.map((s) => [s.email, s.id]));
@@ -462,17 +493,20 @@ async function migrateDatabase(): Promise<void> {
     const existingEmails = new Set(targetStaff.map((s) => s.email));
     const newStaff = srcStaff
       .filter((s) => !existingEmails.has(s.email))
-      .map((s) => ({ ...s, created_by: null }));
+      .map((s): Row => ({ ...s, created_by: null }));
     note("staff", await insertRows("staff", newStaff));
     note("bank_directory", await insertRows("bank_directory", srcBankDirectory));
     const refreshedStaff = await rows(target, "SELECT id, email FROM staff");
     const byEmail = new Map(refreshedStaff.map((s) => [s.email, s.id]));
     for (const s of srcStaff) staffMap.set(s.id, byEmail.get(s.email) ?? s.id);
-    const staffRefs = srcStaff.filter((s) => s.created_by).map((s) => ({ id: staffMap.get(s.id)!, value: staffMap.get(s.created_by)! }));
+    const newStaffIds = new Set(newStaff.map((s) => s.id as string));
+    const staffRefs = srcStaff
+      .filter((s) => s.created_by && (!INCREMENTAL || newStaffIds.has(s.id)))
+      .map((s) => ({ id: staffMap.get(s.id)!, value: staffMap.get(s.created_by)! }));
     if (staffRefs.length) await updateFromValues("staff", "created_by", staffRefs);
 
     // 2. Role assignments (merge, never replace).
-    const roleRows = srcRoles.map((r) => ({
+    const roleRows = rolesToCopy.map((r) => ({
       ...r,
       staff_id: staffMap.get(r.staff_id)!,
       role: mapRole(r.role),
@@ -486,7 +520,7 @@ async function migrateDatabase(): Promise<void> {
 
     // 3. Customers, with the identity hash re-keyed under ARAF's APP_HMAC_KEY.
     const newCustomers = srcCustomers
-      .filter((c) => customerMap.get(c.id) === c.id)
+      .filter((c) => customerMap.get(c.id) === c.id && !existingCustomerIds.has(c.id))
       .map((c) => ({ ...c, identity_hash: identityHashFor(c.id) }));
     note("customers", await insertRows("customers", newCustomers));
 
@@ -495,8 +529,6 @@ async function migrateDatabase(): Promise<void> {
     // so a legacy case can carry a reference live has used for a different customer. Keep the historical reference
     // when it is free; otherwise suffix it (-L, -L2, ...) so the unique reference index is satisfied and the
     // original stays on the originator snapshot.
-    const existingApps = await rows(target, "SELECT id, ref FROM applications");
-    const existingAppIds = new Set(existingApps.map((r) => r.id as string));
     const usedRefs = new Set(existingApps.map((r) => r.ref as string | null).filter((r): r is string => Boolean(r)));
     const importedRef = (a: Row): string | null => {
       if (!a.ref) return null;
@@ -510,7 +542,7 @@ async function migrateDatabase(): Promise<void> {
       usedRefs.add(candidate);
       return candidate;
     };
-    const appRows = srcApps.map((a) => ({
+    const appRows = missingApps.map((a) => ({
       ...a,
       ref: importedRef(a),
       initiator_id: staffMap.get(a.initiator_id)!,
@@ -549,7 +581,7 @@ async function migrateDatabase(): Promise<void> {
 
     // 4b. Request ledger (the RM daily wallet and retail reporting). Migration 006's one-time backfill ran
     // before these cases existed, so insert the immutable first-submission row for every submitted case.
-    const submittedAppIds = srcApps.filter((a) => a.submitted_at).map((a) => a.id);
+    const submittedAppIds = missingApps.filter((a) => a.submitted_at).map((a) => a.id);
     if (submittedAppIds.length) {
       const ledgerRes = await target.query(
         `INSERT INTO request_ledger (application_id, initiator_id, initiator_role, submitted_at, lagos_date, requested_amount_kobo, product_code, product_label, customer_name, latest_requested_amount_kobo)
@@ -565,7 +597,7 @@ async function migrateDatabase(): Promise<void> {
     }
 
     // 5. Versions (BVN/TIN re-encrypted, ARAF material digest recomputed).
-    const versionRows = srcVersions.map((v) => {
+    const versionRows = versionsToCopy.map((v) => {
       const bvn = v.bvn_enc ? decryptSourceField(v.bvn_enc) : null;
       const tin = v.tin_enc ? decryptSourceField(v.tin_enc) : null;
       const directors = srcDirectors
@@ -584,7 +616,7 @@ async function migrateDatabase(): Promise<void> {
     note("application_versions", await insertRows("application_versions", versionRows));
 
     // 6. Directors (BVN re-encrypted; NIN has no ARAF column and is dropped).
-    const directorRows = srcDirectors.map((d) => ({
+    const directorRows = directorsToCopy.map((d) => ({
       ...d,
       nin_enc: undefined,
       nin_last4: undefined,
@@ -593,7 +625,7 @@ async function migrateDatabase(): Promise<void> {
     note("application_directors", await insertRows("application_directors", directorRows));
 
     // 7. Tasks, decisions, corrections (seq is left to the target sequence).
-    const taskRows = srcTasks.map((t) => ({
+    const taskRows = tasksToCopy.map((t) => ({
       ...t,
       seq: undefined,
       application_id: t.application_id,
@@ -603,7 +635,7 @@ async function migrateDatabase(): Promise<void> {
     }));
     note("tasks", await insertRows("tasks", taskRows));
 
-    const decisionRows = srcDecisions.map((d) => ({
+    const decisionRows = decisionsToCopy.map((d) => ({
       ...d,
       seq: undefined,
       actor_id: staffMap.get(d.actor_id)!,
@@ -613,7 +645,7 @@ async function migrateDatabase(): Promise<void> {
     }));
     note("decisions", await insertRows("decisions", decisionRows));
 
-    const correctionRows = srcCorrections.map((c) => ({
+    const correctionRows = correctionsToCopy.map((c) => ({
       ...c,
       seq: undefined,
       parent_id: null,
@@ -623,7 +655,7 @@ async function migrateDatabase(): Promise<void> {
       recipient_id: null,
     }));
     note("corrections", await insertRows("corrections", correctionRows));
-    const correctionParents = srcCorrections.filter((c) => c.parent_id).map((c) => ({ id: c.id, value: c.parent_id }));
+    const correctionParents = correctionsToCopy.filter((c) => c.parent_id).map((c) => ({ id: c.id, value: c.parent_id }));
     if (correctionParents.length) await updateFromValues("corrections", "parent_id", correctionParents);
 
     // 8. Credit assessments and reminders.
@@ -631,7 +663,7 @@ async function migrateDatabase(): Promise<void> {
       "credit_assessments",
       await insertRows(
         "credit_assessments",
-        srcAssessments.map((a) => ({
+        assessmentsToCopy.map((a) => ({
           ...a,
           assessor_id: staffMap.get(a.assessor_id)!,
           pricing_settings_id: null,
@@ -642,7 +674,7 @@ async function migrateDatabase(): Promise<void> {
       "reminders",
       await insertRows(
         "reminders",
-        srcReminders.map((r) => ({
+        remindersToCopy.map((r) => ({
           ...r,
           sent_by: staffMap.get(r.sent_by)!,
         })),
@@ -650,19 +682,19 @@ async function migrateDatabase(): Promise<void> {
     );
 
     // 9. Documents metadata (objects are copied separately).
-    const docRows = srcDocuments.map((d) => {
+    const docRows = documentsToCopy.map((d) => {
       const app = srcApps.find((a) => a.id === d.application_id);
       const tplType = d.template_id ? sourceTemplateType.get(d.template_id) : null;
       return {
         ...d,
         uploaded_by: d.uploaded_by ? staffMap.get(d.uploaded_by) ?? null : null,
-        app_version_id: d.app_version_id ?? null,
+        app_version_id: d.app_version_id && knownVersionIds.has(d.app_version_id) ? d.app_version_id : null,
         superseded_by: null,
         template_id: templateForType(tplType ?? app?.applicant_type ?? null),
       };
     });
     note("documents", await insertRows("documents", docRows));
-    const docSuperseded = srcDocuments.filter((d) => d.superseded_by).map((d) => ({ id: d.id, value: d.superseded_by }));
+    const docSuperseded = documentsToCopy.filter((d) => d.superseded_by).map((d) => ({ id: d.id, value: d.superseded_by }));
     if (docSuperseded.length) await updateFromValues("documents", "superseded_by", docSuperseded);
 
     // 10. Disbursements, repayment schedule and closure events.
@@ -670,18 +702,18 @@ async function migrateDatabase(): Promise<void> {
       "disbursements",
       await insertRows(
         "disbursements",
-        srcDisbursements.map((d) => ({
+        disbursementsToCopy.map((d) => ({
           ...d,
           recorded_by: staffMap.get(d.recorded_by)!,
         })),
       ),
     );
-    note("repayment_instalments", await insertRows("repayment_instalments", srcInstalments));
+    note("repayment_instalments", await insertRows("repayment_instalments", instalmentsToCopy));
     note(
       "closure_events",
       await insertRows(
         "closure_events",
-        srcClosures.map((c) => ({
+        closuresToCopy.map((c) => ({
           ...c,
           completed_by: staffMap.get(c.completed_by)!,
           outbox_id: null,
@@ -690,9 +722,9 @@ async function migrateDatabase(): Promise<void> {
     );
 
     // 11. Restore circular references.
-    const currentVersions = srcApps.filter((a) => a.current_version_id).map((a) => ({ id: a.id, value: a.current_version_id }));
+    const currentVersions = missingApps.filter((a) => a.current_version_id).map((a) => ({ id: a.id, value: a.current_version_id }));
     if (currentVersions.length) await updateFromValues("applications", "current_version_id", currentVersions);
-    const activeCorrections = srcApps.filter((a) => a.active_correction_id).map((a) => ({ id: a.id, value: a.active_correction_id }));
+    const activeCorrections = missingApps.filter((a) => a.active_correction_id).map((a) => ({ id: a.id, value: a.active_correction_id }));
     if (activeCorrections.length) await updateFromValues("applications", "active_correction_id", activeCorrections);
 
     // 12. Audit trail. Target ids are fresh (source ids can collide with staging); the source id is kept in details.
@@ -703,6 +735,7 @@ async function migrateDatabase(): Promise<void> {
       const srcAudit = await rows(source, "SELECT * FROM audit_events ORDER BY occurred_at, id");
       const auditRows = srcAudit
         .filter((e) => !existingAudit.has(String(e.id)))
+        .filter((e) => !INCREMENTAL || (e.application_id && missingAppIds.has(e.application_id)))
         .map((e) => {
           const details = typeof e.details === "object" && e.details !== null ? { ...e.details, wbAuditId: e.id } : { wbAuditId: e.id };
           return {
@@ -725,7 +758,7 @@ async function migrateDatabase(): Promise<void> {
 
     if (APPLY) {
       await target.query("COMMIT");
-      console.log("\nCommitted to ARAF staging.");
+      console.log("\nCommitted to the ARAF target.");
     } else {
       await target.query("ROLLBACK");
       console.log("\nDry run complete; transaction rolled back.");
