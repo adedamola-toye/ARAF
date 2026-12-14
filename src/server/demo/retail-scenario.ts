@@ -241,6 +241,9 @@ export async function approveRetailTemplates() {
 }
 
 /** Upload every required document on the request's closing checklist that is not on file yet. */
+/** While the insurance instruction is on, the Insurance desk handles every insurance document. */
+const byDesk = async (id: string) => (await (await import("../domain/insurance")).deskInsuranceState(db, id)).byDesk;
+
 export async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
   const current = (await db.query("SELECT workflow, product_code, customer_profile FROM applications WHERE id = $1", [id])).rows[0];
   const items = await checklistItems(db, checklistKey(current));
@@ -249,6 +252,7 @@ export async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>
   );
   for (const item of items) {
     if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    if (item.code === "INSURANCE_SIGNED" && (await byDesk(id))) continue; // the Insurance desk uploads it
     await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
   }
 }
@@ -264,7 +268,7 @@ export async function driveToDisbursementCheck(id: string, now = new Date(), opt
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
   if (co3.stage === "CO3_PACK_REVIEW") {
-    await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+    if (!(await byDesk(id))) await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
     await act(id, "FORWARD", {}, now);
   }
   // Two-level requests go to the Pre-disbursement Officer instead of Credit Officer 3: insurance evidence, invoice
@@ -279,7 +283,7 @@ export async function drivePreDisbursement(id: string, now = new Date()) {
   const ctx = await ctxFor(t.email!, now);
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
   const how = await invoiceMethod(db, app);
-  await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  if (!(await byDesk(id))) await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   if (how.method !== "NOT_REQUIRED") await recordInvoiceConfirmation(ctx, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed (synthetic).", emailed: true });
   await uploadDocument(ctx, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged (synthetic)") });
   await recordCrms(ctx, id);
@@ -297,12 +301,13 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   );
   for (const item of items) {
     if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    if (item.code === "INSURANCE_SIGNED" && (await byDesk(id))) continue; // the Insurance desk uploads it
     await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
   }
   await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
-  await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  if (!(await byDesk(id))) await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   await act(id, "FORWARD", {}, now);
   const do1 = await openTaskOf(id);
   await uploadDocument(await ctxFor(do1.email!, now), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("crms") });

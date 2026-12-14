@@ -2,8 +2,8 @@ import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-check
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
 import { OtherDocuments } from "@/components/OtherDocuments";
-import { InsuranceCard } from "./InsuranceCard";
-import { insuranceInstruction } from "@/server/domain/insurance";
+import { InsuranceNotice } from "./InsuranceCard";
+import { deskInsuranceState, insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
 import { ExceptionAckForm, ExceptionBanner } from "@/components/CreditException";
@@ -720,9 +720,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
       const ins = await insuranceInstruction(db, app.id);
-      if (ins) body.unshift(<InsuranceCard key="ins" ins={ins} canConfirm />);
+      if (ins) body.unshift(<InsuranceNotice key="ins" ins={ins} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
+      // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
+      const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
       body.push(
         <DocTiles
           key="tiles"
@@ -730,7 +732,14 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
           title="Documents for the offer pack"
           intro="Upload each one on its own card. Signed copies the customer returns online appear here automatically."
           items={[
-            ...docsList.map((i) => ({ code: i.code, label: i.label, required: i.required, onFile: i.onFile, readOnly: i.code === "GENERATED_OFFER" })),
+            ...docsList.map((i) => ({
+              code: i.code,
+              label: i.label,
+              required: i.required,
+              onFile: i.onFile,
+              readOnly: i.code === "GENERATED_OFFER" || (byDesk && i.code === "INSURANCE_SIGNED"),
+              note: byDesk && i.code === "INSURANCE_SIGNED" ? (i.onFile ? "Uploaded by the Insurance desk" : "The Insurance desk uploads this; nothing for you to do") : undefined,
+            })),
           ]}
         />,
       );
@@ -789,7 +798,12 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "PRE_DISBURSEMENT_REVIEW": {
       const steps = await preSteps(db, app as never);
       body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
-      body.push(<UploadPanel key="cu" compact applicationId={app.id} title="Upload the insurance and CRMS evidence" categories={["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      {
+        // While the Insurance desk handles insurance, the PDO does not upload insurance evidence: the desk's confirmation stands.
+        const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
+        const cats = byDesk ? ["CRMS_EVIDENCE", "SUPPORTING"] : ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"];
+        body.push(<UploadPanel key="cu" compact applicationId={app.id} title={byDesk ? "Upload the CRMS evidence" : "Upload the insurance and CRMS evidence"} categories={cats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      }
       body.push(<p key="desk" className="small" style={{ margin: 0 }}>Record the invoice confirmation and CRMS, then send to Disbursement Officer 1, from <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
       secondary.push(["RETURN", "Return to the RM for correction", false]);
       break;

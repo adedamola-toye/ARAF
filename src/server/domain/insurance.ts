@@ -1,8 +1,9 @@
 /**
- * Takaful insurance instruction shown to the initiator after final approval: debit 1% of the approved amount from
+ * Takaful insurance instruction worked by the Insurance desk after final approval: debit 1% of the approved amount from
  * the customer's AltBank account to the Wakeel Insurance Collections Account, then transfer 0.5% to the insurance
  * partner and the remaining balance to the remainder account. ARAF does not move money (it never connects to core
- * banking): it computes the figures from the approved terms, prompts the initiator, and records their confirmation.
+ * banking): it computes the figures from the approved terms, prompts the Insurance desk, and records its confirmation.
+ * The RM never processes insurance: they only tell the customer to credit the insurance amount to their AltBank account.
  * Account details and rates are Super Admin settings (insurance_settings), not code.
  */
 import type { Db, Tx } from "../db";
@@ -54,8 +55,12 @@ export interface InsuranceInstruction {
   lines: string[];
   text: string;
   confirmed: { by: string; at: Date } | null;
-  /** Evidence of payment uploaded by the initiator (required before confirming). */
+  /** Evidence of payment uploaded by the Insurance desk (required before confirming). */
   evidence: { id: string; filename: string; at: Date }[];
+  /** The desk found no money to debit: the request is stepped down until the customer funds their account. */
+  noFunds: { at: Date; by: string | null } | null;
+  /** The Noor Takaful certificate, uploaded by the Insurance desk. */
+  certificate: { id: string; at: Date } | null;
 }
 
 async function approvedAmountKobo(q: Db, app: { id: string; workflow: string; requested_amount_kobo: string | number | null }): Promise<number> {
@@ -91,43 +96,116 @@ export async function insuranceInstruction(q: Db, appId: string): Promise<Insura
       [appId],
     )
   ).rows;
-  return { applicationId: appId, ref: app.ref, customer, approvedKobo, split, settings: s, customerAccount, narration, lines, text, confirmed: c, evidence };
+  const nf = (await q.query<{ at: Date | null; by: string | null }>("SELECT a.insurance_no_funds_at AS at, s.full_name AS by FROM applications a LEFT JOIN staff s ON s.id = a.insurance_no_funds_by WHERE a.id = $1", [appId])).rows[0];
+  const noFunds = nf?.at ? { at: nf.at, by: nf.by } : null;
+  const certificate = (await q.query<{ id: string; at: Date }>("SELECT id, uploaded_at AS at FROM documents WHERE application_id = $1 AND category = 'INSURANCE_SIGNED' AND superseded_at IS NULL AND scan_status <> 'REJECTED' AND purged_at IS NULL ORDER BY uploaded_at DESC LIMIT 1", [appId])).rows[0] ?? null;
+  return { applicationId: appId, ref: app.ref, customer, approvedKobo, split, settings: s, customerAccount, narration, lines, text, confirmed: c, evidence, noFunds, certificate };
 }
 
-/** At final approval: tell the initiator (in-app and e-mail) that insurance must be processed and confirmed. */
+/** Stages that end a request without disbursement: nothing is left for the Insurance desk. */
+const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED"];
+
+/**
+ * The Insurance desk: every request that has had final approval (it reached offer preparation), was not stopped,
+ * and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
+ */
+export async function insuranceDeskQueue(q: Db, opts: { done?: boolean; limit?: number } = {}) {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return [];
+  return (
+    await q.query<{ id: string; ref: string; customer_name: string | null; product_label: string | null; stage: string; queued_at: Date; rm_name: string | null; confirmed_at: Date | null; confirmed_by: string | null; no_funds_at: Date | null }>(
+      `SELECT a.id, a.ref, a.customer_name, a.product_label, a.stage, q.queued_at, i.full_name AS rm_name, c.confirmed_at, cs.full_name AS confirmed_by, a.insurance_no_funds_at AS no_funds_at
+         FROM applications a
+         JOIN LATERAL (SELECT min(t.entered_at) AS queued_at FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION') q ON q.queued_at IS NOT NULL
+         LEFT JOIN staff i ON i.id = a.initiator_id
+         LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
+         LEFT JOIN staff cs ON cs.id = c.confirmed_by
+        WHERE a.stage <> ALL($1::text[]) AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
+        ORDER BY ${opts.done ? "c.confirmed_at DESC" : "q.queued_at ASC"}
+        LIMIT $2`,
+      [STOPPED, opts.limit ?? 200],
+    )
+  ).rows;
+}
+
+/** Whether the request is on the Insurance desk now (final approval given, not stopped, insurance not confirmed). */
+export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return false;
+  const r = await q.query(
+    `SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage <> ALL($2::text[])
+        AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')
+        AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')`,
+    [appId, STOPPED],
+  );
+  return !!r.rowCount;
+}
+
+/**
+ * At final approval the request drops onto the Insurance desk: every Insurance Desk Officer is told (in-app and
+ * e-mail) and processes it. The RM does not process insurance: they are only reminded that the customer must have
+ * the insurance amount in their AltBank account. With no officer assigned, the Super Admin is alerted.
+ */
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
   const s = await insuranceSettings(tx);
   if (!s?.enabled) return;
-  const app = (await tx.query<{ ref: string; initiator_id: string; email: string; full_name: string; customer_name: string | null }>(
-    "SELECT a.ref, a.initiator_id, s.email, s.full_name, a.customer_name FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1",
-    [appId],
-  )).rows[0];
+  const app = (await tx.query<{ ref: string; initiator_id: string; customer_name: string | null }>("SELECT ref, initiator_id, customer_name FROM applications WHERE id = $1", [appId])).rows[0];
   if (!app) return;
-  const link = `/requests/${appId}#insurance`;
+  const ins = await insuranceInstruction(tx, appId);
+  const amount = ins ? formatKobo(ins.split.totalKobo) : `${pct(s.total_bp)} of the approved amount`;
+  const who = app.customer_name ?? app.ref;
+  const desk = (await tx.query<{ id: string; email: string; full_name: string }>(
+    "SELECT DISTINCT s.id, s.email, s.full_name FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE' ORDER BY s.full_name",
+  )).rows;
+  const link = `/insurance-desk#ins-${appId}`;
+  for (const o of desk) {
+    await notify(tx, now, {
+      recipientId: o.id,
+      kind: "INSURANCE_TO_CONFIRM",
+      title: `Insurance desk: ${app.ref} approved`,
+      body: `Final approval is in for ${who}. Process the Takaful insurance (${amount}) as shown on the Insurance desk, upload the evidence of payment and confirm.`,
+      applicationId: appId,
+      link,
+      dedupeKey: `insurance-desk:${appId}:${o.id}`,
+    });
+  }
+  if (desk.length)
+    await enqueueEmail(tx, now, {
+      kind: "INSURANCE_TO_CONFIRM",
+      dedupeKey: `insurance-desk:${appId}`,
+      applicationId: appId,
+      to: desk.map((o) => o.email),
+      subject: `Insurance desk: Takaful insurance to process for ${app.ref}`,
+      text: [
+        `Final approval has been given for ${who} (${app.ref}).`,
+        `Please process the ${pct(s.total_bp)} Takaful insurance debit (${amount}) and the two transfers. The exact amounts, accounts and narration are on the Insurance desk in ARAF:`,
+        `${config.appUrl}${link}`,
+        "",
+        "Once the transactions are completed, upload the evidence of payment and confirm on ARAF. The offer pack cannot go forward until the insurance is confirmed.",
+      ].join("\n"),
+    });
+  else {
+    const admins = (await tx.query<{ id: string }>("SELECT DISTINCT staff_id AS id FROM role_assignments WHERE role = 'SUPER_ADMIN' AND active")).rows;
+    for (const a of admins)
+      await notify(tx, now, {
+        recipientId: a.id,
+        kind: "INSURANCE_DESK_UNSTAFFED",
+        title: `No Insurance Desk Officer: ${app.ref} is waiting`,
+        body: `${app.ref} has final approval and its Takaful insurance is waiting on the Insurance desk, but nobody holds the Insurance Desk Officer role. Assign the role (Administration → Staff), or confirm it yourself from the Insurance desk.`,
+        applicationId: appId,
+        link: "/insurance-desk",
+        dedupeKey: `insurance-desk-unstaffed:${appId}:${a.id}`,
+      });
+  }
+  // The RM does not process insurance: only a reminder that the money must be in the customer's AltBank account.
   await notify(tx, now, {
     recipientId: app.initiator_id,
-    kind: "INSURANCE_TO_CONFIRM",
-    title: `Important: process Takaful insurance for ${app.ref}`,
-    body: `Final approval is in for ${app.customer_name ?? app.ref}. Arrange the ${pct(s.total_bp)} insurance debit and the two transfers shown on ARAF, then upload the evidence of payment and confirm on the platform. The pack cannot go forward until you confirm.`,
+    kind: "INSURANCE_CUSTOMER_FUNDING",
+    title: `${app.ref}: make sure the customer has funded their account`,
+    body: `Do not process the insurance yourself: the Insurance desk does it. To keep ${who} moving, make sure the customer has credited ${amount} into their Alternative Bank account.`,
     applicationId: appId,
-    link,
-    dedupeKey: `insurance-prompt:${appId}`,
-  });
-  await enqueueEmail(tx, now, {
-    kind: "INSURANCE_TO_CONFIRM",
-    dedupeKey: `insurance-prompt:${appId}`,
-    applicationId: appId,
-    to: [app.email],
-    subject: `Important: Takaful insurance to process for ${app.ref}`,
-    text: [
-      `Dear ${app.full_name},`,
-      "",
-      `Final approval has been given for ${app.customer_name ?? "the customer"} (${app.ref}).`,
-      `Please arrange the ${pct(s.total_bp)} Takaful insurance debit and the two transfers. The exact amounts, accounts and narration are on the request in ARAF:`,
-      `${config.appUrl}${link}`,
-      "",
-      "Once the transactions are completed, upload the evidence of payment and confirm on ARAF. The offer pack cannot go forward until you do.",
-    ].join("\n"),
+    link: `/requests/${appId}#insurance`,
+    dedupeKey: `insurance-customer-funding:${appId}`,
   });
 }
 
@@ -217,4 +295,170 @@ export async function recordInsuranceFundingAdvice(ctx: import("../context").Ctx
       details: { insuranceKobo: quote.insuranceKobo, requestedKobo: quote.requestedKobo, rateBp: quote.totalBp },
     });
   });
+}
+
+// ------------------------------------------------------------------ the customer's funds
+
+const NO_FUNDS_REASON = "Insurance: no money in the customer's AltBank account to debit the Takaful insurance. Stepped down until the customer funds it.";
+
+/** From the start of a request: the originator confirms they told the customer to fund their AltBank account (audited). */
+export async function confirmCustomerFundingAdvice(ctx: import("../context").Ctx, applicationId: string) {
+  const actor = ctx.actor;
+  const { withTx } = await import("../db");
+  const { audit } = await import("../audit");
+  const { forbidden, invalid } = await import("../errors");
+  if (!actor) throw forbidden();
+  await withTx(async (tx) => {
+    const s = await insuranceSettings(tx);
+    if (!s?.enabled) throw invalid("The insurance instruction is switched off.");
+    const app = (await tx.query<{ initiator_id: string; stage: string; requested_amount_kobo: string | null }>("SELECT initiator_id, stage, requested_amount_kobo FROM applications WHERE id = $1 FOR UPDATE", [applicationId])).rows[0];
+    if (!app || app.initiator_id !== actor.staffId) throw forbidden("Only the originator confirms this.");
+    if (!["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage)) throw invalid("This confirmation is given while the request is being prepared.");
+    const done = await tx.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'INSURANCE_FUNDING_ADVISED' LIMIT 1", [applicationId]);
+    if (done.rowCount) return;
+    const requested = Number(app.requested_amount_kobo ?? 0);
+    const kobo = requested ? insuranceSplit(requested, s).totalKobo : null;
+    await audit(tx, ctx, {
+      action: "INSURANCE_FUNDING_ADVISED",
+      applicationId,
+      reason: kobo
+        ? `Customer told to credit their AltBank account with ${formatKobo(kobo)} (${pct(s.total_bp)} of ${formatKobo(requested)} requested) for Takaful insurance.`
+        : `Customer told to credit their AltBank account with ${pct(s.total_bp)} of the amount requested for Takaful insurance.`,
+      details: { insuranceKobo: kobo, requestedKobo: requested || null, rateBp: s.total_bp, at: "START" },
+    });
+  });
+}
+
+/**
+ * The Insurance desk found no money in the customer's AltBank account: the request is stepped down (suspended, every
+ * action paused) until the customer funds it. The RM and whoever holds the request now are told.
+ */
+export async function recordInsuranceNoFunds(ctx: import("../context").Ctx, applicationId: string, note: string) {
+  const actor = ctx.actor;
+  const { withTx } = await import("../db");
+  const { audit } = await import("../audit");
+  const { forbidden, invalid, conflict } = await import("../errors");
+  const { holdsRole } = await import("./access");
+  if (!actor) throw forbidden();
+  await withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "INSURANCE_DESK_OFFICER")) && !(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only the Insurance desk records this.");
+    const app = (await tx.query<{ ref: string; customer_name: string | null; initiator_id: string; stage: string; insurance_no_funds_at: Date | null; suspended_at: Date | null }>(
+      "SELECT ref, customer_name, initiator_id, stage, insurance_no_funds_at, suspended_at FROM applications WHERE id = $1 FOR UPDATE",
+      [applicationId],
+    )).rows[0];
+    if (!app || !(await onInsuranceDesk(tx, applicationId))) throw invalid("This request is not waiting on the Insurance desk.");
+    if (app.insurance_no_funds_at) throw conflict("This request is already stepped down for insurance funds.");
+    const ins = await insuranceInstruction(tx, applicationId);
+    const amount = ins ? formatKobo(ins.split.totalKobo) : "the insurance amount";
+    const why = (note ?? "").trim();
+    await tx.query(
+      `UPDATE applications SET insurance_no_funds_at = $2, insurance_no_funds_by = $3,
+              suspended_at = coalesce(suspended_at, $2), suspended_by = CASE WHEN suspended_at IS NULL THEN $3 ELSE suspended_by END,
+              suspension_reason = CASE WHEN suspended_at IS NULL THEN $4 ELSE suspension_reason END,
+              lock_version = lock_version + 1, updated_at = $2
+        WHERE id = $1`,
+      [applicationId, ctx.now, actor.staffId, NO_FUNDS_REASON],
+    );
+    await audit(tx, ctx, { action: "INSURANCE_NO_FUNDS", applicationId, stage: app.stage as never, reason: why || NO_FUNDS_REASON, details: { amount: ins?.split.totalKobo ?? null, steppedDown: !app.suspended_at } });
+    const who = app.customer_name ?? app.ref;
+    const holder = (await tx.query<{ assignee_id: string | null }>("SELECT assignee_id FROM tasks WHERE application_id = $1 AND status = 'OPEN' LIMIT 1", [applicationId])).rows[0]?.assignee_id;
+    for (const r of [...new Set([app.initiator_id, holder].filter((x): x is string => !!x))])
+      await notify(tx, ctx.now, {
+        recipientId: r,
+        kind: "INSURANCE_NO_FUNDS",
+        title: `${app.ref} stepped down: no money for the insurance`,
+        body: `The Insurance desk found no money in ${who}'s Alternative Bank account to debit the Takaful insurance (${amount}). The request is on hold and will not be treated until the customer credits ${amount} into the account.${why ? ` Desk note: ${why}` : ""}`,
+        applicationId,
+        link: `/requests/${applicationId}#insurance`,
+        dedupeKey: `insurance-no-funds:${applicationId}:${ctx.now.getTime()}:${r}`,
+      });
+    const rm = (await tx.query<{ email: string; full_name: string }>("SELECT email, full_name FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
+    if (rm)
+      await enqueueEmail(tx, ctx.now, {
+        kind: "INSURANCE_NO_FUNDS",
+        dedupeKey: `insurance-no-funds:${applicationId}:${ctx.now.getTime()}`,
+        applicationId,
+        to: [rm.email],
+        subject: `${app.ref} stepped down: the customer has not funded the insurance`,
+        text: [
+          `Dear ${rm.full_name},`,
+          "",
+          `The Insurance desk found no money in ${who}'s Alternative Bank account to debit the Takaful insurance of ${amount}.`,
+          "The request has been stepped down and will not be treated until the customer credits the account.",
+          "Ask the customer to fund the account, then tell the Insurance desk on ARAF:",
+          `${config.appUrl}/requests/${applicationId}#insurance`,
+        ].join("\n"),
+      });
+  });
+}
+
+/** The RM tells the Insurance desk the customer has now funded their account (the desk then processes it). */
+export async function notifyDeskCustomerFunded(ctx: import("../context").Ctx, applicationId: string) {
+  const actor = ctx.actor;
+  const { withTx } = await import("../db");
+  const { audit } = await import("../audit");
+  const { forbidden, invalid } = await import("../errors");
+  if (!actor) throw forbidden();
+  await withTx(async (tx) => {
+    const app = (await tx.query<{ ref: string; initiator_id: string; assigned_rm_id: string | null; insurance_no_funds_at: Date | null }>("SELECT ref, initiator_id, assigned_rm_id, insurance_no_funds_at FROM applications WHERE id = $1", [applicationId])).rows[0];
+    if (!app || (app.initiator_id !== actor.staffId && app.assigned_rm_id !== actor.staffId)) throw forbidden("Only the request's RM can tell the desk.");
+    if (!app.insurance_no_funds_at) throw invalid("This request is not stepped down for insurance funds.");
+    await audit(tx, ctx, { action: "INSURANCE_CUSTOMER_FUNDED", applicationId, reason: "The RM reports that the customer has credited their AltBank account." });
+    const desk = (await tx.query<{ id: string }>("SELECT DISTINCT ra.staff_id AS id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE'")).rows;
+    const to = desk.length ? desk : (await tx.query<{ id: string }>("SELECT DISTINCT staff_id AS id FROM role_assignments WHERE role = 'SUPER_ADMIN' AND active")).rows;
+    for (const d of to)
+      await notify(tx, ctx.now, {
+        recipientId: d.id,
+        kind: "INSURANCE_CUSTOMER_FUNDED",
+        title: `${app.ref}: the customer has funded the account`,
+        body: "The RM reports that the customer has credited their Alternative Bank account. Process the Takaful insurance and confirm; the request resumes automatically.",
+        applicationId,
+        link: `/insurance-desk#ins-${applicationId}`,
+        dedupeKey: `insurance-funded:${applicationId}:${ctx.now.getTime()}:${d.id}`,
+      });
+  });
+}
+
+/** Called when the desk confirms the insurance: an insurance step-down is lifted (other suspensions stay). */
+export async function liftInsuranceHold(tx: Tx, ctx: import("../context").Ctx, applicationId: string) {
+  const app = (await tx.query<{ ref: string; initiator_id: string; stage: string; insurance_no_funds_at: Date | null; suspension_reason: string | null }>(
+    "SELECT ref, initiator_id, stage, insurance_no_funds_at, suspension_reason FROM applications WHERE id = $1 FOR UPDATE",
+    [applicationId],
+  )).rows[0];
+  if (!app?.insurance_no_funds_at) return false;
+  const ours = app.suspension_reason === NO_FUNDS_REASON;
+  await tx.query(
+    `UPDATE applications SET insurance_no_funds_at = NULL, insurance_no_funds_by = NULL,
+            suspended_at = CASE WHEN $2 THEN NULL ELSE suspended_at END, suspended_by = CASE WHEN $2 THEN NULL ELSE suspended_by END,
+            suspension_reason = CASE WHEN $2 THEN NULL ELSE suspension_reason END, lock_version = lock_version + 1, updated_at = $3
+      WHERE id = $1`,
+    [applicationId, ours, ctx.now],
+  );
+  const { audit } = await import("../audit");
+  await audit(tx, ctx, { action: "INSURANCE_HOLD_LIFTED", applicationId, stage: app.stage as never, reason: "Takaful insurance confirmed by the Insurance desk; the request resumes.", details: { resumed: ours } });
+  await notify(tx, ctx.now, {
+    recipientId: app.initiator_id,
+    kind: "INSURANCE_HOLD_LIFTED",
+    title: `${app.ref} resumed: insurance confirmed`,
+    body: ours ? "The Insurance desk has debited the insurance and confirmed it. The request is moving again." : "The Insurance desk has confirmed the insurance. The request is still suspended for another reason.",
+    applicationId,
+    link: `/requests/${applicationId}`,
+    dedupeKey: `insurance-hold-lifted:${applicationId}:${ctx.now.getTime()}`,
+  });
+  return true;
+}
+
+/** Insurance documents only the Insurance desk handles while the insurance instruction is on. */
+export const DESK_INSURANCE_DOCUMENTS = ["INSURANCE_PAYMENT_EVIDENCE", "INSURANCE_SIGNED", "INSURANCE_EVIDENCE"] as const;
+
+/**
+ * Whether the Insurance desk handles this request's insurance (the instruction is on) and whether it has confirmed it.
+ * When the desk handles it, Credit Officer 3's and the Pre-disbursement Officer's insurance check is the desk's
+ * confirmation; nobody else uploads insurance documents.
+ */
+export async function deskInsuranceState(q: Db, appId: string): Promise<{ byDesk: boolean; confirmed: { by: string; at: Date } | null }> {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return { byDesk: false, confirmed: null };
+  const c = (await q.query<{ by: string; at: Date }>("SELECT st.full_name AS by, c.confirmed_at AS at FROM closing_confirmations c JOIN staff st ON st.id = c.confirmed_by WHERE c.application_id = $1 AND c.code = 'INSURANCE_TRANSACTIONS'", [appId])).rows[0] ?? null;
+  return { byDesk: true, confirmed: c };
 }

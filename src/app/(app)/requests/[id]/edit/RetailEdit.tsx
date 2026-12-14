@@ -15,6 +15,7 @@ import { OtherDocuments } from "@/components/OtherDocuments";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
 import { insuranceSettings } from "@/server/domain/insurance";
+import { InsuranceStartBanner } from "../InsuranceCard";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
@@ -122,12 +123,14 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const openExc = await openCreditException(db, app.id);
   const ins = await insuranceSettings(db);
   // The RM tells the customer about insurance funding once; a resubmission does not ask again.
-  const insuranceAdvised = !!(await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'INSURANCE_FUNDING_ADVISED' LIMIT 1", [app.id])).rowCount;
+  const advisedRow = (await db.query<{ by: string; at: Date }>("SELECT coalesce(s.full_name, 'the originator') AS by, e.occurred_at AS at FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 AND e.action = 'INSURANCE_FUNDING_ADVISED' ORDER BY e.id LIMIT 1", [app.id])).rows[0] ?? null;
+  const insuranceAdvised = !!advisedRow;
   return (
     <>
       {header}
+      {ins?.enabled && <InsuranceStartBanner applicationId={app.id} pct={String(ins.total_bp / 100)} amountKobo={app.requested_amount_kobo ? Number(app.requested_amount_kobo) : null} advised={advisedRow} />}
       <RetailDraftForm
-        insuranceBp={ins?.enabled && !insuranceAdvised ? ins.total_bp : null}
+        insuranceBp={ins?.enabled && (app.stage === "DRAFT" || !insuranceAdvised) ? ins.total_bp : null}
         applicationId={app.id}
         taskId={myTask?.id ?? ""}
         ref_={app.ref}

@@ -1,6 +1,6 @@
 import { requireSuperAdmin } from "../guard";
 import { db } from "@/server/db";
-import { insuranceSettings, insuranceSplit } from "@/server/domain/insurance";
+import { insuranceDeskQueue, insuranceSettings, insuranceSplit } from "@/server/domain/insurance";
 import { formatKobo } from "@/server/money";
 import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
@@ -17,23 +17,19 @@ export default async function InsuranceSettingsPage() {
   if (!s) return <p className="card">Insurance settings are not available. Run the latest database migrations.</p>;
   const by = s.updated_by ? (await db.query<{ full_name: string }>("SELECT full_name FROM staff WHERE id = $1", [s.updated_by])).rows[0]?.full_name : null;
   const ex = insuranceSplit(1_000_000_000, s);
-  const pending = Number(
-    (await db.query<{ n: string }>(
-      `SELECT count(*) AS n FROM applications a WHERE a.stage IN ('OFFER_PREPARATION','DISBURSEMENT_CORRECTION')
-         AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')`,
-    )).rows[0].n,
-  );
+  const pending = (await insuranceDeskQueue(db)).length;
+  const officers = Number((await db.query<{ n: string }>("SELECT count(DISTINCT ra.staff_id) AS n FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active AND s.status = 'ACTIVE'")).rows[0].n);
   return (
     <>
       <PageHeader
         eyebrow="Administration"
         title="Insurance settings"
-        intro="The Takaful insurance instruction initiators see after final approval: how much is debited from the customer's AltBank account, where it goes, and the narration. ARAF does not move money; initiators arrange the transactions, upload evidence and confirm."
+        intro="The Takaful insurance instruction the Insurance desk works after final approval: how much is debited from the customer's AltBank account, where it goes, and the narration. ARAF does not move money: the Insurance Desk Officer arranges the transactions, uploads the evidence and confirms. RMs only tell the customer to fund their AltBank account."
       />
       <section className="card" aria-labelledby="ins-ex" style={{ marginBottom: "var(--space-5)" }}>
         <h2 id="ins-ex">How it reads now</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
-          Example for an approved amount of {formatKobo(1_000_000_000)}. {s.enabled ? `${pending} request${pending === 1 ? "" : "s"} waiting for an insurance confirmation.` : "The instruction is switched off."}
+          Example for an approved amount of {formatKobo(1_000_000_000)}. {s.enabled ? `${pending} request${pending === 1 ? "" : "s"} waiting on the Insurance desk; ${officers} Insurance Desk Officer${officers === 1 ? "" : "s"} assigned.` : "The instruction is switched off."}
         </p>
         <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>
           <li>Debit {formatKobo(ex.totalKobo)} ({pct(s.total_bp)}%) from the customer&apos;s AltBank account and credit {s.collections_account_no} – {s.collections_account_name}.</li>

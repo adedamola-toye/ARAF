@@ -238,17 +238,42 @@ export async function preparePack(appId: string, now = new Date()) {
   const have = new Set(
     (await db.query<{ category: string }>("SELECT DISTINCT category FROM documents WHERE application_id = $1 AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL", [appId])).rows.map((r) => r.category),
   );
+  const { deskInsuranceState } = await import("../domain/insurance");
+  const desk = (await deskInsuranceState(db, appId)).byDesk;
   for (const c of required) {
-    if (have.has(c)) continue;
+    if (have.has(c) || (desk && c === "INSURANCE_SIGNED")) continue; // the Insurance desk uploads the certificate
     await uploadDocument(ctx, { applicationId: appId, category: c, filename: `${c.toLowerCase()}.pdf`, data: makePdf(c) });
   }
   await confirmClosing(ctx, appId);
 }
 
-/** The initiator ticks the closing-pack confirmations (monitoring pledge, Altmall line of business, repayment undertaking). */
+/**
+ * The initiator ticks the closing-pack confirmations (monitoring pledge, Altmall line of business, repayment
+ * undertaking); the Insurance desk processes the Takaful insurance, uploads the evidence and confirms it.
+ */
 export async function confirmClosing(ctx: Ctx, appId: string) {
-  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
-  for (const code of CONFIRMATION_CODES) await setClosingConfirmation(ctx, appId, code, true);
+  for (const code of CONFIRMATION_CODES) if (code !== "INSURANCE_TRANSACTIONS") await setClosingConfirmation(ctx, appId, code, true);
+  await confirmInsuranceDesk(appId, ctx.now);
+}
+
+/**
+ * Credit Officer 3's evidence of insurance: only when the insurance instruction is off. While it is on, the Insurance
+ * desk handles every insurance document and its confirmation is the evidence.
+ */
+export async function co3InsuranceEvidence(ctx: Ctx, appId: string) {
+  if ((await (await import("../domain/insurance")).deskInsuranceState(db, appId)).byDesk) return;
+  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
+}
+
+/** The Insurance Desk Officer processes the request's Takaful insurance (when the instruction is on and it is waiting). */
+export async function confirmInsuranceDesk(appId: string, now = new Date()) {
+  const { onInsuranceDesk } = await import("../domain/insurance");
+  if (!(await onInsuranceDesk(db, appId))) return;
+  const desk = await ctxFor((await db.query("SELECT 1 FROM staff WHERE email = 'insurance.desk@altbank.ng'")).rowCount ? "insurance.desk@altbank.ng" : "superadmin@altbank.ng", now);
+  await uploadDocument(desk, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
+  const cert = await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'INSURANCE_SIGNED' AND superseded_at IS NULL", [appId]);
+  if (!cert.rowCount) await uploadDocument(desk, { applicationId: appId, category: "INSURANCE_SIGNED", filename: "noor-takaful-certificate.pdf", data: makePdf("Noor Takaful certificate") });
+  await setClosingConfirmation(desk, appId, "INSURANCE_TRANSACTIONS", true);
 }
 
 export async function driveToClosed(appId: string, now = new Date(), txRef = `TRX${Date.now()}${Math.floor(Math.random() * 1000)}`) {
@@ -256,7 +281,7 @@ export async function driveToClosed(appId: string, now = new Date(), txRef = `TR
   await act(appId, "SUBMIT_PACK", {}, now);
   const t = await openTaskOf(appId);
   const co3 = await ctxFor(t.email!, now);
-  await uploadDocument(co3, { applicationId: appId, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
+  if (!(await (await import("../domain/insurance")).deskInsuranceState(db, appId)).byDesk) await uploadDocument(co3, { applicationId: appId, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
   await act(appId, "FORWARD", {}, now);
   await act(appId, "OKAY", { crmsLogged: true }, now);
   const app = await appRow(appId);

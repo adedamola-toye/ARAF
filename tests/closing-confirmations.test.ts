@@ -61,7 +61,9 @@ describe("closing-pack confirmations", () => {
     await generateOffer(ctx, id);
     const requiredDocs = VENDOR_FINANCING_CHECKLIST.filter((i) => i.required && !isConfirmation(i.code) && i.code !== "GENERATED_OFFER").map((i) => i.code);
     for (const c of [...requiredDocs, "REMITA_MANDATE"]) {
-      await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
+      // The Noor Takaful certificate is the Insurance desk's to upload, not the RM's.
+      const who = c === "INSURANCE_SIGNED" ? await ctxFor("insurance.desk@altbank.ng") : ctx;
+      await uploadDocument(who, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     }
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/RM pledge to monitor/);
     const report = await outstandingDocsReport(db, { all: true, regions: null }, new Date());
@@ -70,10 +72,14 @@ describe("closing-pack confirmations", () => {
     // Only the initiator can tick.
     await expect(setClosingConfirmation(await ctxFor("superadmin@altbank.ng"), id, "RM_MONITORING_PLEDGE", true)).rejects.toMatchObject({ code: "FORBIDDEN" });
     const rm = await ctxFor(RM);
-    // Insurance cannot be confirmed without evidence of payment.
-    await expect(setClosingConfirmation(rm, id, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/evidence of the Takaful insurance payment/);
-    await uploadDocument(rm, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
-    for (const code of CONFIRMATION_CODES) await setClosingConfirmation(rm, id, code, true);
+    // The RM never processes insurance: they cannot upload its evidence or confirm it.
+    await expect(setClosingConfirmation(rm, id, "INSURANCE_TRANSACTIONS", true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(uploadDocument(rm, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") })).rejects.toThrow();
+    // The Insurance desk: not without evidence of payment.
+    const desk = await ctxFor("insurance.desk@altbank.ng");
+    await expect(setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/evidence of the Takaful insurance payment/);
+    await uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    for (const code of CONFIRMATION_CODES) await setClosingConfirmation(code === "INSURANCE_TRANSACTIONS" ? desk : rm, id, code, true);
     const st = await checklistStatus(db, app);
     const pledge = st.find((s) => s.code === "RM_MONITORING_PLEDGE")!;
     expect(pledge.onFile).toBe(true);
@@ -92,7 +98,7 @@ describe("closing-pack confirmations", () => {
 });
 
 describe("Takaful insurance instruction", () => {
-  it("splits 1% of the approved amount into 0.5% to the partner and the balance to the remainder account, and prompts the initiator", async () => {
+  it("splits 1% of the approved amount into 0.5% to the partner and the balance to the remainder account, and prompts the Insurance desk (not the RM)", async () => {
     const { insuranceSplit, insuranceInstruction } = await import("@/server/domain/insurance");
     expect(insuranceSplit(N(10_000_000), { total_bp: 100, partner_bp: 50 })).toEqual({ totalKobo: N(100_000), partnerKobo: N(50_000), remainderKobo: N(50_000) });
     const odd = insuranceSplit(333_333, { total_bp: 100, partner_bp: 50 });
@@ -111,7 +117,11 @@ describe("Takaful insurance instruction", () => {
     const n = (await db.query("SELECT 1 FROM notifications WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rowCount;
     const m = (await db.query("SELECT to_addresses FROM notification_outbox WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [id])).rows;
     expect(n).toBe(1);
-    expect(m[0].to_addresses).toEqual([RM]);
+    expect(m[0].to_addresses).toEqual(["insurance.desk@altbank.ng"]);
+    // The RM is only reminded that the customer must fund their AltBank account.
+    const rmNote = (await db.query("SELECT n.body FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_CUSTOMER_FUNDING' AND n.application_id = $1 AND s.email = $2", [id, RM])).rows;
+    expect(rmNote).toHaveLength(1);
+    expect(rmNote[0].body).toMatch(/Do not process the insurance yourself/);
   });
 });
 

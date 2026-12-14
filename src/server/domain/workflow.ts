@@ -804,8 +804,14 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         await moveTo(tx, ctx, app, "OFFER_PREPARATION", chosen, reason ?? undefined);
         return "Pack returned to the initiator for correction.";
       }
-      const evidence = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
-      if (!evidence.length) throw gate("Upload separate evidence of insurance before forwarding the pack.");
+      // The Insurance desk handles insurance (while the instruction is on): its confirmation is the evidence.
+      const desk = await (await import("./insurance")).deskInsuranceState(tx, app.id);
+      if (desk.byDesk) {
+        if (!desk.confirmed) throw gate("The Insurance desk has not yet confirmed the Takaful insurance. The pack can go forward once it does.");
+      } else {
+        const evidence = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
+        if (!evidence.length) throw gate("Upload separate evidence of insurance before forwarding the pack.");
+      }
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
       // Retail requests reaching Disbursement Officer 1 from now on follow the two-level disbursement.

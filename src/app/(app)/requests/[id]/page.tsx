@@ -37,8 +37,8 @@ import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { ClosingDocuments } from "./ClosingDocuments";
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
-import { InsuranceCard } from "./InsuranceCard";
-import { insuranceInstruction } from "@/server/domain/insurance";
+import { InsuranceCard, InsuranceNotice } from "./InsuranceCard";
+import { deskInsuranceState, insuranceInstruction, onInsuranceDesk } from "@/server/domain/insurance";
 import { DOCUMENT_FOLDERS, folderOf } from "@/lib/document-folders";
 import { facilityState } from "@/server/domain/facility-timeline";
 import { FacilityTimeline } from "./FacilityTimeline";
@@ -169,6 +169,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
   const stoppedStage = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage);
   const rejectedAt = stoppedStage ? mIndex(((c.tasks.filter((t: { outcome: string | null }) => t.outcome !== "WITHDRAWN").at(-1)?.stage) ?? (retail ? "DRAFT" : "BUSINESS_ENDORSEMENT")) as Stage) : -1;
   const retailPanel = retail && myTask ? await RetailActionPanel({ c, task: myTask, doneHref }) : null;
+  // The Insurance desk (or a Super Admin covering it) processes the insurance from the request page too.
+  const deskViewer = roles.includes("INSURANCE_DESK_OFFICER") || roles.includes("SUPER_ADMIN");
+  const deskIns =
+    deskViewer && ((await onInsuranceDesk(db, app.id)) || ((await deskInsuranceState(db, app.id)).byDesk && !["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(app.stage) && c.tasks.some((t: { stage: string }) => t.stage === "OFFER_PREPARATION") && !c.documents.some((d) => d.category === "INSURANCE_SIGNED" && !d.superseded_at)))
+      ? await insuranceInstruction(db, app.id)
+      : null;
   const canEditAsRm = retail && app.assigned_rm_id === session.staffId && ["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage);
 
   return (
@@ -345,6 +351,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           <ClosingDocuments appId={app.id} viewerId={session.staffId} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
           <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
           {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
+          {deskIns && <InsuranceCard ins={deskIns} canConfirm />}
           {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
           {!c.openTask && <ClosureCard c={c} compact />}
           {previewDoc && <Preview doc={previewDoc} link={link} closeHref={tabHref("documents")} />}
@@ -1107,7 +1114,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
       const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
       const ins = await insuranceInstruction(db, app.id);
-      if (ins) body.push(<InsuranceCard key="ins" ins={ins} canConfirm />);
+      if (ins) body.push(<InsuranceNotice key="ins" ins={ins} />);
       const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
       const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(
@@ -1158,15 +1165,21 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       break;
     }
     case "CO3_PACK_REVIEW": {
-      const evidence = docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
+      // One office handles insurance: while the instruction is on, the Insurance desk's confirmation is the evidence.
+      const desk = await deskInsuranceState(db, app.id);
+      const evidence = desk.byDesk ? !!desk.confirmed : docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
       body.push(
         <ul key="cl" className="checklist">
-          <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee (from initiator)</Check>
-          <Check ok={evidence}>Separate evidence of insurance (uploaded by you)</Check>
+          <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee ({desk.byDesk ? "from the Insurance desk" : "from initiator"})</Check>
+          {desk.byDesk ? (
+            <Check ok={evidence}>Insurance confirmed by the Insurance desk{desk.confirmed ? ` (${desk.confirmed.by})` : ": waiting"}</Check>
+          ) : (
+            <Check ok={evidence}>Separate evidence of insurance (uploaded by you)</Check>
+          )}
         </ul>,
       );
-      body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload evidence of insurance" categories={[{ code: "INSURANCE_EVIDENCE", label: CATEGORY_LABEL.INSURANCE_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
-      if (!evidence) body.push(<Blocked key="b">Upload evidence of insurance before forwarding.</Blocked>);
+      if (!desk.byDesk) body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload evidence of insurance" categories={[{ code: "INSURANCE_EVIDENCE", label: CATEGORY_LABEL.INSURANCE_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
+      if (!evidence) body.push(<Blocked key="b">{desk.byDesk ? "Waiting for the Insurance desk to confirm the insurance." : "Upload evidence of insurance before forwarding."}</Blocked>);
       body.push(<TaskButton key="f" hidden={hidden} action="FORWARD" label="Forward to Disbursement Officer 1" disabled={!evidence} doneHref={doneHref} />);
       break;
     }

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { BackButton } from "@/components/BackButton";
-import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen, Briefcase } from "lucide-react";
+import { ShieldCheck, Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen, Briefcase } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
 import { themePreference } from "../_lib/theme";
@@ -92,6 +92,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     : 0;
   const godsEye = await executiveAccess(db, session.staffId);
   const icOfficer = roles.includes("INVOICE_CONFIRMATION_OFFICER");
+  const insDesk = roles.includes("INSURANCE_DESK_OFFICER") || roles.includes("SUPER_ADMIN");
+  const insCount = insDesk ? await import("@/server/domain/insurance").then((m) => m.insuranceDeskQueue(db)).then((r) => r.length).catch(() => 0) : 0;
   const isDh = roles.includes("DIVISIONAL_HEAD");
   const teamEditor = roles.includes("TEAM_LEAD") && (await isDesignatedEditor(db, session.staffId));
   const isCad = roles.includes("DISBURSEMENT_OFFICER_1") || roles.includes("DISBURSEMENT_OFFICER_2");
@@ -181,8 +183,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             )}
           </NavGroup>
         )}
-        {(icOfficer || isApprover || isDh || isCad || teamEditor || (showTracker && !altWs) || roles.includes("VENDOR_MANAGER")) && (
-          <NavGroup title="Operations" base={["/bouquets", "/team", "/disbursements", "/invoice-confirmation", "/exceptions", "/repayments", "/vendors"]}>
+        {(icOfficer || insDesk || isApprover || isDh || isCad || teamEditor || (showTracker && !altWs) || roles.includes("VENDOR_MANAGER")) && (
+          <NavGroup title="Operations" base={["/bouquets", "/team", "/disbursements", "/invoice-confirmation", "/insurance-desk", "/exceptions", "/repayments", "/vendors"]}>
             {isDh && (
               <NavLink href="/bouquets" icon={<Landmark {...ic} />}>
                 Concurrence
@@ -201,6 +203,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {icOfficer && (
               <NavLink href="/invoice-confirmation" count={icCount} icon={<FileCheck2 {...ic} />}>
                 Invoice confirmation
+              </NavLink>
+            )}
+            {insDesk && (
+              <NavLink href="/insurance-desk" count={insCount} icon={<ShieldCheck {...ic} />}>
+                Insurance desk
               </NavLink>
             )}
             {isApprover && (

@@ -343,9 +343,10 @@ describe("two-level disbursement", () => {
     expect(stages.slice(stages.indexOf("OFFER_PREPARATION"))).toEqual(["OFFER_PREPARATION", "PRE_DISBURSEMENT_REVIEW", "DISBURSEMENT_CHECK"]);
     expect(await pdoConfirmsInvoice(db, id)).toBe(true);
     expect(await invoiceConfirmationBlocker(db, id)).toBeNull();
-    // The PDO holds the separate evidence of insurance Credit Officer 3 used to.
-    const ins = (await db.query("SELECT uploaded_role FROM documents WHERE application_id = $1 AND category = 'INSURANCE_EVIDENCE' AND superseded_at IS NULL", [id])).rows;
-    expect(ins).toEqual([{ uploaded_role: "PRE_DISBURSEMENT_OFFICER" }]);
+    // One office handles insurance: the Insurance desk's confirmation stands in for the separate evidence the PDO
+    // (and Credit Officer 3 before it) used to upload.
+    const ins = (await db.query("SELECT uploaded_role FROM documents WHERE application_id = $1 AND category IN ('INSURANCE_EVIDENCE','INSURANCE_SIGNED','INSURANCE_PAYMENT_EVIDENCE') AND superseded_at IS NULL ORDER BY category", [id])).rows;
+    expect(ins.map((r) => r.uploaded_role)).toEqual(["INSURANCE_DESK_OFFICER", "INSURANCE_DESK_OFFICER"]);
   });
 
   it("declared public holidays are skipped for the cut-off and the RM's due time", () => {

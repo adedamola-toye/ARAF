@@ -1,4 +1,4 @@
-import { actAs } from "@/server/demo/scenario";
+import { actAs, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { beforeEach, describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import { db } from "@/server/db";
@@ -149,9 +149,7 @@ describe("scheduled emails", () => {
     const { preparePack } = await import("@/server/demo/scenario");
     await preparePack(id, disbAt);
     await act(id, "SUBMIT_PACK", {}, disbAt);
-    const { uploadDocument } = await import("@/server/domain/documents");
-    const { makePdf } = await import("@/server/demo/scenario");
-    await uploadDocument(await ctxFor("co3@altbank.ng", disbAt), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "i.pdf", data: makePdf("i") });
+    await co3InsuranceEvidence(await ctxFor("co3@altbank.ng", disbAt), id);
     await act(id, "FORWARD", {}, disbAt);
     await act(id, "OKAY", { crmsLogged: true }, disbAt);
     await act(id, "DISBURSED", {
