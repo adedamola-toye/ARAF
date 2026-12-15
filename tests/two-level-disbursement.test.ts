@@ -9,7 +9,7 @@ import { resetDb } from "./helpers";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
 import { TestBureau } from "@/server/demo/altphones-scenario";
 import { act, ctxFor, makePdf, openTaskOf } from "@/server/demo/scenario";
-import { applyConfig, approveRetailTemplates, createRetailCase, driveBusinessReview, driveCredit, driveToDisbursementCheck, syntheticConfig } from "@/server/demo/retail-scenario";
+import { applyConfig, approveRetailTemplates, createRetailCase, driveBusinessReview, driveCredit, drivePreDisbursement, driveToDisbursementCheck, syntheticConfig } from "@/server/demo/retail-scenario";
 import { generateClosingDocuments } from "@/server/domain/closing-docs";
 import { uploadDocument } from "@/server/domain/documents";
 import { addDaysToDateString, lagosDate } from "@/server/time";
@@ -356,6 +356,31 @@ describe("two-level disbursement", () => {
     await adminAssignTask(await ctxFor("admin.pdo@altbank.ng"), task.id, adminPdo, "Covering the PDO queue directly.");
     expect((await openTaskOf(id)).email).toBe("admin.pdo@altbank.ng");
     expect((await app(id)).pdo_id).toBe(adminPdo);
+  });
+
+  it("returns to the PDO who originally handled the request when the routing rule is gone", async () => {
+    const originalPdo = (await db.query("SELECT id FROM staff WHERE email = 'pdo@altbank.ng'")).rows[0].id as string;
+    const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
+    await approveRetailTemplates();
+    await driveBusinessReview(id);
+    await driveCredit(id);
+    await generateClosingDocuments(id);
+    await driveToDisbursementCheck(id, new Date(), { stopAtPdo: true });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PRE_DISBURSEMENT_REVIEW", email: "pdo@altbank.ng" });
+    // Another PDO sorts first and has fewer open tasks; the rules are removed before the request returns.
+    await addStaff("aaa.pdo@altbank.ng", "AAA Another PDO", "PRE_DISBURSEMENT_OFFICER", null);
+    await db.query("UPDATE pdo_routing_rules SET active = false WHERE active");
+    await act(id, "RETURN", { reason: "The signed GSI form is missing a page." });
+    await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PRE_DISBURSEMENT_REVIEW", assignee_id: originalPdo });
+
+    await drivePreDisbursement(id);
+    await act(id, "OKAY", DO1_INIT);
+    const do2 = await openTaskOf(id);
+    await upload(id, do2.email!, "INITIAL_DISBURSEMENT_EVIDENCE");
+    await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341PDO", valueDate: today() } });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", assignee_id: originalPdo });
+    expect((await app(id)).pdo_id).toBe(originalPdo);
   });
 
   it("the PDO replaces Credit Officer 3's pack review and the Invoice Confirmation Officer", async () => {

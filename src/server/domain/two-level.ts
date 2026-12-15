@@ -219,9 +219,11 @@ export async function submitPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task
   await recordDecision(tx, ctx, app, task, "SUBMIT_POST_DISBURSEMENT", remarks || null);
   await completeTask(tx, ctx, task, "SUBMIT_POST_DISBURSEMENT", { documents: files, response: remarks || null });
   await audit(tx, ctx, { action: "POST_DISBURSEMENT_SUBMITTED", applicationId: app.id, stage: task.stage, reason: remarks || null, details: { documents: files, resubmission: !!returned } });
-  const chosen = await chooseAssignee(tx, app, "PDO_REVIEW");
-  app.pdo_id = chosen.staffId;
-  await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
+  const chosen = await chooseAssignee(tx, app, "PDO_REVIEW", { preferred: app.pdo_id ?? null });
+  if (chosen.staffId) {
+    app.pdo_id = chosen.staffId;
+    await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
+  }
   await moveTo(tx, ctx, app, "PDO_REVIEW", chosen, returned ? `Resubmitted after rework: ${remarks}` : remarks || undefined);
   return chosen.staffId
     ? `Submitted for Pre-disbursement Officer review (${who(chosen, "PDO")}).`
@@ -330,7 +332,11 @@ export async function initiateFinalBooking(tx: Tx, ctx: Ctx, app: AppRow, task: 
     await recordDecision(tx, ctx, app, task, "RETURN", reason);
     await completeTask(tx, ctx, task, "RETURN");
     await tx.query("UPDATE post_disbursement_submissions SET outcome = NULL, reviewed_by = NULL, reviewed_at = NULL WHERE id = (SELECT id FROM post_disbursement_submissions WHERE application_id = $1 ORDER BY submitted_at DESC LIMIT 1)", [app.id]);
-    const chosen = await chooseAssignee(tx, app, "PDO_REVIEW");
+    const chosen = await chooseAssignee(tx, app, "PDO_REVIEW", { preferred: app.pdo_id ?? null });
+    if (chosen.staffId) {
+      app.pdo_id = chosen.staffId;
+      await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
+    }
     await moveTo(tx, ctx, app, "PDO_REVIEW", chosen, `Returned to the Pre-disbursement Officer: ${reason}`);
     return "Returned to the Pre-disbursement Officer.";
   }
