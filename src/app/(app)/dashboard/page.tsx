@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
-import { BREAKDOWN_DIMENSIONS, retailBreakdown, retailDashboard, retailScope, type BreakdownDimension } from "@/server/retail-reports";
+import { BREAKDOWN_DIMENSIONS, retailBreakdown, retailDashboard, retailMetricCases, retailScope, type BreakdownDimension, type RetailMetricCase } from "@/server/retail-reports";
 import { listProducts, PROFILE_LABELS, type CustomerProfile } from "@/server/domain/products";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
@@ -23,15 +23,23 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     redirect("/forbidden");
   }
   const sp = await searchParams;
+  const show = ["requested", "approved", "booked", "disbursed"].includes(sp.show ?? "") ? (sp.show as RetailMetricCase) : null;
   const now = new Date();
   const products = await listProducts(db, { retailOnly: true });
   const f = { from: sp.from ?? null, to: sp.to ?? null, product: sp.product ?? null };
   const d = await retailDashboard(db, scope, f, now);
   const by = (Object.keys(BREAKDOWN_DIMENSIONS) as BreakdownDimension[]).includes(sp.by as BreakdownDimension) ? (sp.by as BreakdownDimension) : "location";
   const bd = await retailBreakdown(db, scope, f, by);
+  const cases = show ? await retailMetricCases(db, scope, f, show) : [];
   const a = d.amounts;
   const n = (s: string) => Number(s);
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString();
+  const metricHref = (kind: RetailMetricCase) => {
+    const p = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]);
+    p.set("show", kind);
+    return `/dashboard?${p.toString()}#h-cases`;
+  };
+  const caseTitle: Record<RetailMetricCase, string> = { requested: "Requested (submitted) cases", approved: "Approved (credit) cases", booked: "Booked facilities", disbursed: "Disbursed cases" };
   const byProduct = new Map<string, number>();
   const byStage = new Map<string, number>();
   const byChannel = new Map<string, number>();
@@ -62,12 +70,43 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <section aria-labelledby="h-amounts">
         <h2 id="h-amounts" className="section-title">Amounts</h2>
         <div className="metric-grid">
-          <div className="metric"><div className="k">Requested (submitted)</div><div className="v tnum">{formatKobo(a.requested)}</div><div className="small muted">{a.submitted} submitted</div></div>
-          <div className="metric"><div className="k">Approved (credit)</div><div className="v tnum">{formatKobo(a.approved)}</div><div className="small muted">{a.credit_approved} fully approved</div></div>
-          <div className="metric"><div className="k">Booked</div><div className="v tnum">{formatKobo(a.booked)}</div><div className="small muted">{a.booked_n} facilities</div></div>
-          <div className="metric"><div className="k">Successfully disbursed</div><div className="v tnum">{formatKobo(a.disbursed)}</div><div className="small muted">{a.disbursed_n} reconciled payments</div></div>
+          <Link className="metric" href={metricHref("requested")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Requested (submitted)</div><div className="v tnum">{formatKobo(a.requested)}</div><div className="small muted">{a.submitted} submitted</div></Link>
+          <Link className="metric" href={metricHref("approved")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Approved (credit)</div><div className="v tnum">{formatKobo(a.approved)}</div><div className="small muted">{a.credit_approved} fully approved</div></Link>
+          <Link className="metric" href={metricHref("booked")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Booked</div><div className="v tnum">{formatKobo(a.booked)}</div><div className="small muted">{a.booked_n} facilities</div></Link>
+          <Link className="metric" href={metricHref("disbursed")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Successfully disbursed</div><div className="v tnum">{formatKobo(a.disbursed)}</div><div className="small muted">{a.disbursed_n} reconciled payments</div></Link>
         </div>
       </section>
+
+      {show && (
+        <section className="card" id="h-cases" aria-labelledby="h-cases-title" style={{ marginTop: "var(--space-4)" }}>
+          <div className="card-head">
+            <h2 id="h-cases-title">{caseTitle[show]}</h2>
+            <Link className="small" href={`/dashboard${qs ? `?${qs}` : ""}`}>Clear</Link>
+          </div>
+          {cases.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No cases match this metric in the selected scope and period.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="data small">
+                <thead><tr><th scope="col">Request</th><th scope="col">Customer</th><th scope="col">Product</th><th scope="col" className="num">Requested</th><th scope="col">Stage</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  {cases.map((c) => (
+                    <tr key={c.id}>
+                      <td><Link className="mono" href={`/requests/${c.id}`}>{c.ref}</Link></td>
+                      <td>{c.customer_name ?? "—"}</td>
+                      <td>{c.product}</td>
+                      <td className="num">{formatKobo(Number(c.requested_kobo))}</td>
+                      <td className="small">{STAGE_LABELS[c.stage as Stage] ?? c.stage}</td>
+                      <td className="small">{c.status.toLowerCase().replace(/_/g, " ")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {cases.length === 500 && <p className="small muted">Showing the latest 500 cases. Narrow the dates to see more.</p>}
+        </section>
+      )}
 
       <section aria-labelledby="h-conv">
         <h2 id="h-conv" className="section-title">Conversion</h2>

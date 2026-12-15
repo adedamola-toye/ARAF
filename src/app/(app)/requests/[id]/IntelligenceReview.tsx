@@ -92,7 +92,7 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
               Statement risk<b>{reading("STATEMENT_RISK")}</b>Periculum
             </div>
             <div>
-              DSR<b>{reading("DSR")}</b>
+              Calculator DSR<b>{reading("DSR")}</b>
               {review.checks.find((c) => c.key === "DSR")?.expected || "—"}
             </div>
             <div>

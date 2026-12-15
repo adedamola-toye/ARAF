@@ -271,9 +271,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </NavLink>
             )}
             {showCxActivity && (
-              <NavLink href="/reports/cx-reviewer-activity" icon={<Radar {...ic} />}>
-                CX reviewer activity
-              </NavLink>
+              <>
+                <NavLink href="/reports/cx-reviewer-activity" icon={<Radar {...ic} />}>
+                  CX reviewer activity
+                </NavLink>
+                <NavLink href="/reports/disbursement-officer-activity" icon={<BadgeCent {...ic} />}>
+                  Disbursement Officer activity
+                </NavLink>
+              </>
             )}
             {canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN") && (
               <>

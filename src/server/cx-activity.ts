@@ -21,11 +21,14 @@ export type CxAction = (typeof CX_ACTIONS)[number];
 const POSITIVE = ["RECOMMEND", "APPROVE", "ENDORSE", "PROCEED"];
 const CORRECTIONS = ["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"];
 
+export type ActivityOutcome = "positive" | "corrections" | "declined";
+
 export interface CxActivityFilter {
   from?: string | null;
   to?: string | null;
   reviewer?: string | null;
   action?: string | null;
+  outcome?: ActivityOutcome | null;
 }
 
 export interface CxActivityRow {
@@ -55,18 +58,41 @@ export interface CxReviewerSummary {
   positive: number;
   corrections: number;
   declines: number;
+  actions: number;
   avg_hours: string | null;
+}
+
+export interface CxOpenTask {
+  task_id: string;
+  application_id: string;
+  ref: string;
+  customer_name: string | null;
+  product_label: string | null;
+  product_code: string | null;
+  stage: string;
+  assignee_name: string | null;
+  entered_at: Date;
+}
+
+export interface CxStageTat {
+  stage: string;
+  reviews: number;
+  avg_hours: string | null;
+  max_hours: string | null;
 }
 
 export interface CxActivity {
   rows: CxActivityRow[];
   reviewers: CxReviewerSummary[];
   reviewerOptions: { id: string; name: string }[];
+  openTasks: CxOpenTask[];
+  stageTat: CxStageTat[];
   summary: {
     total: number;
     positive: number;
     corrections: number;
     declines: number;
+    actions: number;
     reviewers: number;
     open_now: number;
     avg_hours: string | null;
@@ -105,6 +131,11 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
     params.push(filter.action);
     where.push(`d.action = $${params.length}`);
   }
+  if (filter.outcome === "positive" || filter.outcome === "corrections" || filter.outcome === "declined") {
+    const actions = filter.outcome === "positive" ? POSITIVE : filter.outcome === "corrections" ? CORRECTIONS : ["REJECT"];
+    params.push(actions);
+    where.push(`d.action = ANY($${params.length}::text[])`);
+  }
   const clause = where.join(" AND ");
 
   const rows = (
@@ -128,10 +159,11 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
   const reviewers = (
     await q.query<CxReviewerSummary>(
       `SELECT d.actor_id AS reviewer_id, s.full_name AS reviewer_name, s.email AS reviewer_email,
-              count(*)::int AS total,
-              count(*) FILTER (WHERE d.action = ANY($${params.length + 1}::text[]))::int AS positive,
-              count(*) FILTER (WHERE d.action = ANY($${params.length + 2}::text[]))::int AS corrections,
-              count(*) FILTER (WHERE d.action = 'REJECT')::int AS declines,
+              count(DISTINCT d.application_id)::int AS total,
+              count(DISTINCT d.application_id) FILTER (WHERE d.action = ANY($${params.length + 1}::text[]))::int AS positive,
+              count(DISTINCT d.application_id) FILTER (WHERE d.action = ANY($${params.length + 2}::text[]))::int AS corrections,
+              count(DISTINCT d.application_id) FILTER (WHERE d.action = 'REJECT')::int AS declines,
+              count(*)::int AS actions,
               round(avg(extract(epoch FROM (d.created_at - t.entered_at)) / 3600)::numeric, 1)::text AS avg_hours
          FROM decisions d
          JOIN staff s ON s.id = d.actor_id
@@ -153,14 +185,34 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
     )
   ).rows;
 
-  const open = (
-    await q.query<{ n: number }>("SELECT count(*)::int AS n FROM tasks WHERE status = 'OPEN' AND assignee_role = 'CX_CREDIT_REVIEWER'")
-  ).rows[0];
+  const openTasks = (
+    await q.query<CxOpenTask>(
+      `SELECT t.id AS task_id, t.application_id, a.ref, a.customer_name, a.product_label, a.product_code, t.stage,
+              s.full_name AS assignee_name, t.entered_at
+         FROM tasks t JOIN applications a ON a.id = t.application_id LEFT JOIN staff s ON s.id = t.assignee_id
+        WHERE t.status = 'OPEN' AND t.assignee_role = 'CX_CREDIT_REVIEWER'
+        ORDER BY t.entered_at LIMIT 200`,
+    )
+  ).rows;
 
-  const total = rows.length;
-  const positive = rows.filter((r) => POSITIVE.includes(r.action)).length;
-  const corrections = rows.filter((r) => CORRECTIONS.includes(r.action)).length;
-  const declines = rows.filter((r) => r.action === "REJECT").length;
+  const reviewStages = ["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
+  const stageTat = (
+    await q.query<CxStageTat>(
+      `SELECT t.stage, count(*)::int AS reviews,
+              round(avg(extract(epoch FROM (t.completed_at - t.entered_at)) / 3600)::numeric, 1)::text AS avg_hours,
+              round(max(extract(epoch FROM (t.completed_at - t.entered_at)) / 3600)::numeric, 1)::text AS max_hours
+         FROM tasks t JOIN applications a ON a.id = t.application_id
+        WHERE t.status = 'COMPLETED' AND t.completed_at >= $1 AND t.completed_at < $2 AND t.stage = ANY($3::text[])
+        GROUP BY t.stage ORDER BY array_position($3::text[], t.stage)`,
+      [start, end, reviewStages],
+    )
+  ).rows;
+
+  const distinct = (pred?: (r: CxActivityRow) => boolean) => new Set(rows.filter(pred ?? (() => true)).map((r) => r.application_id)).size;
+  const total = distinct();
+  const positive = distinct((r) => POSITIVE.includes(r.action));
+  const corrections = distinct((r) => CORRECTIONS.includes(r.action));
+  const declines = distinct((r) => r.action === "REJECT");
   const turnarounds = rows.map((r) => Number(r.turnaround_ms)).filter((n) => Number.isFinite(n) && n >= 0);
   const avgHours = turnarounds.length ? (turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length / 3_600_000).toFixed(1) : null;
 
@@ -168,13 +220,16 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
     rows,
     reviewers,
     reviewerOptions,
+    openTasks,
+    stageTat,
     summary: {
       total,
       positive,
       corrections,
       declines,
+      actions: rows.length,
       reviewers: new Set(rows.map((r) => r.reviewer_id)).size,
-      open_now: open?.n ?? 0,
+      open_now: openTasks.length,
       avg_hours: avgHours,
     },
     from,

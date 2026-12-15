@@ -226,6 +226,47 @@ export async function retailBreakdown(q: Db, scope: RetailScope, f: RetailFilter
   };
 }
 
+export type RetailMetricCase = "requested" | "approved" | "booked" | "disbursed";
+
+export interface RetailMetricCaseRow {
+  id: string;
+  ref: string;
+  customer_name: string | null;
+  product: string;
+  stage: string;
+  status: string;
+  requested_kobo: string;
+  approved: boolean;
+  booked: boolean;
+  disbursed: boolean;
+}
+
+/** Requests behind each Retail dashboard metric card, in the viewer's scope and filters. */
+export async function retailMetricCases(q: Db, scope: RetailScope, f: RetailFilters, metric: RetailMetricCase): Promise<RetailMetricCaseRow[]> {
+  const { sql, params } = where(scope, f);
+  const condition =
+    metric === "approved"
+      ? "EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL)"
+      : metric === "booked"
+        ? "EXISTS (SELECT 1 FROM facilities fa WHERE fa.application_id = a.id)"
+        : metric === "disbursed"
+          ? "EXISTS (SELECT 1 FROM disbursements di WHERE di.application_id = a.id)"
+          : "a.submitted_at IS NOT NULL";
+  return (
+    await q.query<RetailMetricCaseRow>(
+      `SELECT a.id, a.ref, a.customer_name, coalesce(a.product_label, a.product_code, '—') AS product, a.stage, a.status,
+              coalesce(a.requested_amount_kobo, 0)::text AS requested_kobo,
+              EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL) AS approved,
+              EXISTS (SELECT 1 FROM facilities fa WHERE fa.application_id = a.id) AS booked,
+              EXISTS (SELECT 1 FROM disbursements di WHERE di.application_id = a.id) AS disbursed
+         FROM applications a
+        WHERE ${sql} AND ${condition}
+        ORDER BY a.updated_at DESC, a.ref LIMIT 500`,
+      params,
+    )
+  ).rows;
+}
+
 export const DPD_BUCKETS = ["Current", "1–30 days", "31–60 days", "61–90 days", "Over 90 days"] as const;
 const bucketOf = (dpd: number) => (dpd <= 0 ? 0 : dpd <= 30 ? 1 : dpd <= 60 ? 2 : dpd <= 90 ? 3 : 4);
 
