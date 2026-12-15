@@ -241,7 +241,10 @@ export async function approveRetailTemplates() {
 }
 
 /** Upload every required document on the request's closing checklist that is not on file yet. */
-async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
+/** While the insurance instruction is on, the Insurance desk handles every insurance document. */
+const byDesk = async (id: string) => (await (await import("../domain/insurance")).deskInsuranceState(db, id)).byDesk;
+
+export async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: string) {
   const current = (await db.query("SELECT workflow, product_code, customer_profile FROM applications WHERE id = $1", [id])).rows[0];
   const items = await checklistItems(db, checklistKey(current));
   const have = new Set(
@@ -249,6 +252,7 @@ async function uploadRequiredPack(ctx: Awaited<ReturnType<typeof ctxFor>>, id: s
   );
   for (const item of items) {
     if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    if (item.code === "INSURANCE_SIGNED" && (await byDesk(id))) continue; // the Insurance desk uploads it
     await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
   }
 }
@@ -264,7 +268,7 @@ export async function driveToDisbursementCheck(id: string, now = new Date(), opt
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
   if (co3.stage === "CO3_PACK_REVIEW") {
-    await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+    if (!(await byDesk(id))) await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
     await act(id, "FORWARD", {}, now);
   }
   // Two-level requests go to the Pre-disbursement Officer instead of Credit Officer 3: insurance evidence, invoice
@@ -279,7 +283,7 @@ export async function drivePreDisbursement(id: string, now = new Date()) {
   const ctx = await ctxFor(t.email!, now);
   const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
   const how = await invoiceMethod(db, app);
-  await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  if (!(await byDesk(id))) await uploadDocument(ctx, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   if (how.method !== "NOT_REQUIRED") await recordInvoiceConfirmation(ctx, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed (synthetic).", emailed: true });
   await uploadDocument(ctx, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged (synthetic)") });
   await recordCrms(ctx, id);
@@ -297,12 +301,13 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   );
   for (const item of items) {
     if (!item.required || isConfirmation(item.code) || item.code === "GENERATED_OFFER" || have.has(item.code)) continue;
+    if (item.code === "INSURANCE_SIGNED" && (await byDesk(id))) continue; // the Insurance desk uploads it
     await uploadDocument(ctx, { applicationId: id, category: item.code, filename: `${item.code.toLowerCase()}.pdf`, data: makePdf(item.code) });
   }
   await confirmClosing(ctx, id);
   await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true }, now);
   const co3 = await openTaskOf(id);
-  await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+  if (!(await byDesk(id))) await uploadDocument(await ctxFor(co3.email!, now), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
   await act(id, "FORWARD", {}, now);
   const do1 = await openTaskOf(id);
   await uploadDocument(await ctxFor(do1.email!, now), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("crms") });
@@ -315,8 +320,10 @@ export async function driveToBooking(id: string, now = new Date(), bookingRef = 
   return bookingRef;
 }
 
+/** Earlier flow only: confirm and reconcile the payment. Booking now records the disbursement, so this does nothing then. */
 export async function payAndReconcile(id: string, now = new Date(), ref = `PAY${Date.now()}${Math.floor(Math.random() * 1e4)}`) {
   const t = await openTaskOf(id);
+  if (t?.stage !== "PAYMENT_RECONCILIATION") return null;
   const ctx = await ctxFor(t.email!, now);
   const ev = await uploadDocument(ctx, { applicationId: id, category: "PAYMENT_EVIDENCE", filename: "payment.pdf", data: makePdf("payment advice") });
   const fac = (await db.query("SELECT principal_kobo FROM facilities WHERE application_id = $1", [id])).rows[0];
@@ -326,18 +333,25 @@ export async function payAndReconcile(id: string, now = new Date(), ref = `PAY${
   return ref;
 }
 
+/** After booking, to Completed: the RM's post-disbursement documents, the credit reviewer, then DO1 and DO2. */
 export async function completeAll(id: string, now = new Date()) {
-  await act(id, "COMPLETE_PROCESS", {}, now);
-  const t = await openTaskOf(id);
-  const ctx = await ctxFor(t.email!, now);
-  // RM disbursement confirmation needs evidence of delivery / acquisition.
-  await uploadDocument(ctx, { applicationId: id, category: "FULFILMENT_EVIDENCE", filename: "delivery-note.pdf", data: makePdf("delivery note") });
-  const tasks = (await db.query("SELECT kind FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [id])).rows;
-  for (const k of tasks) {
-    const ev = await uploadDocument(ctx, { applicationId: id, category: "FULFILMENT_EVIDENCE", filename: `${k.kind}.pdf`, data: makePdf(k.kind) });
-    await recordFulfilmentTask(ctx, id, k.kind, { evidenceDocumentIds: [ev.id], note: `Synthetic ${k.kind} completed` });
+  for (let i = 0; i < 8; i++) {
+    const t = await openTaskOf(id);
+    if (!t) return;
+    if (t.stage === "FULFILMENT" || t.stage === "VENDOR_CONFIRMATION") {
+      const ctx = await ctxFor(t.email!, now);
+      // RM disbursement confirmation needs evidence of delivery / acquisition.
+      await uploadDocument(ctx, { applicationId: id, category: "FULFILMENT_EVIDENCE", filename: "delivery-note.pdf", data: makePdf("delivery note") });
+      const tasks = (await db.query("SELECT kind FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [id])).rows;
+      for (const k of tasks) {
+        const ev = await uploadDocument(ctx, { applicationId: id, category: "FULFILMENT_EVIDENCE", filename: `${k.kind}.pdf`, data: makePdf(k.kind) });
+        await recordFulfilmentTask(ctx, id, k.kind, { evidenceDocumentIds: [ev.id], note: `Synthetic ${k.kind} completed` });
+      }
+      await act(id, "COMPLETE_FULFILMENT", {}, now);
+    } else if (t.stage === "COMPLETION") await act(id, "COMPLETE_PROCESS", {}, now);
+    else if (t.stage === "DISBURSEMENT_CONFIRMATION" || t.stage === "DISBURSEMENT_CLOSURE") await act(id, "APPROVE", {}, now);
+    else return;
   }
-  await act(id, "COMPLETE_FULFILMENT", {}, now);
 }
 
 export { act, openTaskOf, performTaskAction };

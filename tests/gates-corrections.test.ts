@@ -1,3 +1,4 @@
+import { setClosingConfirmation } from "@/server/domain/closing-checklist";
 import { actAs } from "@/server/demo/scenario";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
@@ -77,16 +78,21 @@ describe("first credit review gates (server enforced)", () => {
 });
 
 describe("offer pack, CO3 and CRMS gates", () => {
-  it("pack must be complete; CO3 must upload separate insurance evidence; DO1 must toggle Logged CRMS", async () => {
+  it("pack must be complete; CO3 waits for the Insurance desk's confirmation; DO1 must toggle Logged CRMS", async () => {
     const id = await createSubmittedCase({ initiator: "ANM_SOUTH", amountKobo: NAIRA(2_000_000) });
     await driveToOffer(id);
     await expect(act(id, "SUBMIT_PACK")).rejects.toThrow(/offer pack is incomplete.*Offer letter/);
     await preparePack(id);
     await act(id, "SUBMIT_PACK");
     expect((await openTaskOf(id)).email).toBe("co3@altbank.ng");
-    await expect(act(id, "FORWARD")).rejects.toThrow(/evidence of insurance/);
+    // The Insurance desk handles insurance: without its confirmation Credit Officer 3 cannot forward, and cannot
+    // upload insurance evidence of its own.
+    const desk = await ctxFor("insurance.desk@altbank.ng");
+    await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", false);
+    await expect(act(id, "FORWARD")).rejects.toThrow(/Insurance desk has not yet confirmed/);
     const co3 = await ctxFor("co3@altbank.ng");
-    await uploadDocument(co3, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") });
+    await expect(uploadDocument(co3, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") })).rejects.toThrow();
+    await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
     await act(id, "FORWARD");
     await expect(act(id, "OKAY")).rejects.toThrow(/Logged CRMS/);
     // DO1 sends for correction -> directly back to CO3 -> resubmits to the same DO1

@@ -2,8 +2,8 @@ import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-check
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
 import { OtherDocuments } from "@/components/OtherDocuments";
-import { InsuranceCard } from "./InsuranceCard";
-import { insuranceInstruction } from "@/server/domain/insurance";
+import { InsuranceNotice } from "./InsuranceCard";
+import { deskInsuranceState, insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
 import { ExceptionAckForm, ExceptionBanner } from "@/components/CreditException";
@@ -53,9 +53,9 @@ export const RETAIL_MILESTONES: { label: string; stages: Stage[] }[] = [
   { label: "Initiation", stages: ["DRAFT", "INITIATOR_CORRECTION"] },
   { label: "Business review", stages: ["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL"] },
   { label: "Credit", stages: ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "AMOUNT_CONFIRMATION"] },
-  { label: "Offer & contract", stages: ["OFFER_PREPARATION"] },
-  { label: "Pre-disbursement & booking", stages: ["DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING"] },
-  { label: "Post-disbursement", stages: ["FULFILMENT", "COMPLETION", "DISBURSEMENT_CONFIRMATION", "DISBURSEMENT_CLOSURE"] },
+  { label: "Offer & contract", stages: ["OFFER_PREPARATION", "CO3_PACK_REVIEW"] },
+  { label: "Pre-disbursement & booking", stages: ["PRE_DISBURSEMENT_REVIEW", "DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING", "INITIAL_DISBURSEMENT_APPROVAL", "PAYMENT_RECONCILIATION"] },
+  { label: "Post-disbursement", stages: ["FULFILMENT", "POST_DISBURSEMENT_DOCS", "PDO_REVIEW", "FINAL_BOOKING_INITIATION", "FINAL_BOOKING_APPROVAL", "COMPLETION", "DISBURSEMENT_CONFIRMATION", "DISBURSEMENT_CLOSURE", "VENDOR_CONFIRMATION"] },
   { label: "Completed", stages: ["COMPLETED"] },
 ];
 
@@ -697,8 +697,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       break;
     }
     case "INITIATOR_CORRECTION":
-      body.push(<p key="t" className="small" style={{ margin: 0 }}>Correct the application and resubmit. It goes straight back to the person who returned it; any change to the amount, tenor, structure, vendor or beneficiary is shown to them.</p>);
-      body.push(<Link key="l" className="btn btn-primary" href={`/requests/${app.id}/edit`}>Edit and resubmit</Link>);
+      {
+        const back = openCorrection?.from_stage ? stageLabel(openCorrection.from_stage as Stage, app.approval_policy) : null;
+        body.push(<p key="t" className="small" style={{ margin: 0 }}>Make the changes asked for and send it back. It goes straight back to {back ? <strong>{openCorrection?.requested_by_name ?? "the reviewer"} at {back}</strong> : "the person who returned it"}, not to the start of the process; any change to the amount, tenor, structure, vendor or beneficiary is shown to them.</p>);
+        body.push(<Link key="l" className="btn btn-primary" href={`/requests/${app.id}/edit`}>{back ? `Edit and send back to ${back}` : "Edit and resubmit"}</Link>);
+      }
       break;
     case "OFFER_PREPARATION": {
       const tpl = app.product_code ? await retailTemplate(db as never, app.product_code, app.financing_structure) : null;
@@ -717,9 +720,11 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
       const ins = await insuranceInstruction(db, app.id);
-      if (ins) body.unshift(<InsuranceCard key="ins" ins={ins} canConfirm />);
+      if (ins) body.unshift(<InsuranceNotice key="ins" ins={ins} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
+      // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
+      const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
       body.push(
         <DocTiles
           key="tiles"
@@ -727,7 +732,14 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
           title="Documents for the offer pack"
           intro="Upload each one on its own card. Signed copies the customer returns online appear here automatically."
           items={[
-            ...docsList.map((i) => ({ code: i.code, label: i.label, required: i.required, onFile: i.onFile, readOnly: i.code === "GENERATED_OFFER" })),
+            ...docsList.map((i) => ({
+              code: i.code,
+              label: i.label,
+              required: i.required,
+              onFile: i.onFile,
+              readOnly: i.code === "GENERATED_OFFER" || (byDesk && i.code === "INSURANCE_SIGNED"),
+              note: byDesk && i.code === "INSURANCE_SIGNED" ? (i.onFile ? "Uploaded by the Insurance desk" : "The Insurance desk uploads this; nothing for you to do") : undefined,
+            })),
           ]}
         />,
       );
@@ -743,7 +755,13 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       );
       if (missing.length) body.push(<Blocked key="miss">Missing: {missing.map((m) => CHECKLIST_LABELS[m] ?? CATEGORY_LABEL[m]).join(", ")}.</Blocked>);
       if (!accountReady) body.push(<Blocked key="acct">Save the customer&apos;s account number and the disbursement ledger account before submitting.</Blocked>);
-      body.push(<SubmitPack key="sp" hidden={hidden} doneHref={doneHref} disabled={missing.length > 0 || contracting.length > 0 || !accountReady} sequence={seq} />);
+      {
+        // Where the pack goes: back to whoever returned it; otherwise the Pre-disbursement Officer (two-level) or Credit Officer 3.
+        const returnedBy = openCorrection && !openCorrection.resolved_at && openCorrection.to_stage === "OFFER_PREPARATION" ? stageLabel(openCorrection.from_stage as Stage, app.approval_policy) : null;
+        const twoLevel = app.disbursement_flow === "TWO_LEVEL" || (!app.disbursement_flow && !!(await db.query<{ on: boolean }>("SELECT two_level_enabled AS on FROM disbursement_settings WHERE id = 1")).rows[0]?.on);
+        const to = returnedBy ? `Send the pack back to ${returnedBy}` : twoLevel ? "Submit pack to the Pre-disbursement Officer" : "Submit pack to Credit Officer 3";
+        body.push(<SubmitPack key="sp" hidden={hidden} doneHref={doneHref} disabled={missing.length > 0 || contracting.length > 0 || !accountReady} sequence={seq} label={to} />);
+      }
       break;
     }
     case "DISBURSEMENT_CHECK": {
@@ -780,7 +798,12 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     case "PRE_DISBURSEMENT_REVIEW": {
       const steps = await preSteps(db, app as never);
       body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
-      body.push(<UploadPanel key="cu" compact applicationId={app.id} title="Upload the insurance and CRMS evidence" categories={["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"].map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      {
+        // While the Insurance desk handles insurance, the PDO does not upload insurance evidence: the desk's confirmation stands.
+        const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
+        const cats = byDesk ? ["CRMS_EVIDENCE", "SUPPORTING"] : ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"];
+        body.push(<UploadPanel key="cu" compact applicationId={app.id} title={byDesk ? "Upload the CRMS evidence" : "Upload the insurance and CRMS evidence"} categories={cats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      }
       body.push(<p key="desk" className="small" style={{ margin: 0 }}>Record the invoice confirmation and CRMS, then send to Disbursement Officer 1, from <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
       secondary.push(["RETURN", "Return to the RM for correction", false]);
       break;
@@ -1007,8 +1030,8 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
   );
 }
 
-function SubmitPack({ hidden, doneHref, disabled, sequence }: { hidden: Record<string, string>; doneHref: string; disabled: boolean; sequence: string[] }) {
-  return sequence.length ? <ContractSubmit hidden={hidden} doneHref={doneHref} disabled={disabled} /> : <TaskButton hidden={hidden} action="SUBMIT_PACK" label="Submit pack to Disbursement Officer 1" disabled={disabled} doneHref={doneHref} />;
+function SubmitPack({ hidden, doneHref, disabled, sequence, label }: { hidden: Record<string, string>; doneHref: string; disabled: boolean; sequence: string[]; label: string }) {
+  return sequence.length ? <ContractSubmit hidden={hidden} doneHref={doneHref} disabled={disabled} label={label} /> : <TaskButton hidden={hidden} action="SUBMIT_PACK" label={label} disabled={disabled} doneHref={doneHref} />;
 }
 
 /** Side tools: withdraw (initiator), suspend/resume (Super Admin / HRS), exception decisions, facility servicing. */

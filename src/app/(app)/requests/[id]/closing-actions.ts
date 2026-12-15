@@ -64,6 +64,7 @@ export async function setClosingConfirmationAction(_p: ActionState, fd: FormData
   try {
     const { setClosingConfirmation } = await import("@/server/domain/closing-checklist");
     await setClosingConfirmation(ctx, appId, s(fd, "code"), confirmed);
+    revalidatePath("/insurance-desk", "layout");
     revalidatePath(`/requests/${appId}`);
     return { ok: true, message: confirmed ? "Confirmation recorded." : "Confirmation withdrawn.", nonce: Date.now() };
   } catch (e) {
@@ -94,6 +95,48 @@ export async function resendOfferAction(_p: ActionState, fd: FormData): Promise<
     await resendOffer(ctx, appId);
     revalidatePath(`/requests/${appId}`);
     return { ok: true, message: "The same offer letter was sent to the customer again with a new link.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+/** From the start of a request: the originator confirms they told the customer to fund their AltBank account. */
+export async function confirmFundingAdviceAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  const appId = s(fd, "applicationId");
+  try {
+    const { confirmCustomerFundingAdvice } = await import("@/server/domain/insurance");
+    await confirmCustomerFundingAdvice(ctx, appId);
+    revalidatePath(`/requests/${appId}/edit`);
+    return { ok: true, message: "Thank you. Recorded that you told the customer.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+/** The Insurance desk found no money to debit: the request is stepped down until the customer funds it. */
+export async function insuranceNoFundsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  const appId = s(fd, "applicationId");
+  try {
+    const { recordInsuranceNoFunds } = await import("@/server/domain/insurance");
+    await recordInsuranceNoFunds(ctx, appId, s(fd, "note"));
+    revalidatePath("/insurance-desk", "layout");
+    revalidatePath(`/requests/${appId}`);
+    return { ok: true, message: "Stepped down. The RM has been told to get the customer to fund the account.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+/** The RM tells the Insurance desk the customer has funded their account. */
+export async function customerFundedAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  const appId = s(fd, "applicationId");
+  try {
+    const { notifyDeskCustomerFunded } = await import("@/server/domain/insurance");
+    await notifyDeskCustomerFunded(ctx, appId);
+    return { ok: true, message: "The Insurance desk has been told. The request resumes once they confirm the insurance.", nonce: Date.now() };
   } catch (e) {
     return toActionError(e);
   }

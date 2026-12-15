@@ -9,8 +9,7 @@ import { actionQueue } from "@/server/domain/views";
 import { icQueue } from "@/server/domain/invoice-confirmation";
 import { PRIORITY_ORDER, priorityClassifier } from "@/server/domain/queue-priority";
 import { isInitiatorRole } from "@/server/domain/roles";
-import { insuranceInstruction } from "@/server/domain/insurance";
-import { InsuranceCard } from "../requests/[id]/InsuranceCard";
+import { insuranceDeskQueue } from "@/server/domain/insurance";
 import { STAGE_LABELS, STAGES, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, lagosParts, fromLagos } from "@/server/time";
 
@@ -50,21 +49,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const stageIdx = (st: string) => { const i = (STAGES as readonly string[]).indexOf(st); return i < 0 ? 999 : i; };
   const pipeline = initiator ? (await myPipeline(db, session.staffId)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
   const times = initiator ? (await myStageTimes(db, session.staffId, period, now)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
-  // Takaful insurance the initiator must process and confirm after final approval.
-  const insuranceDue = initiator
-    ? (
-        await Promise.all(
-          (
-            await db.query<{ id: string }>(
-              `SELECT a.id FROM applications a WHERE a.initiator_id = $1 AND a.stage IN ('OFFER_PREPARATION','DISBURSEMENT_CORRECTION')
-                 AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')
-               ORDER BY a.updated_at`,
-              [session.staffId],
-            )
-          ).rows.map((r) => insuranceInstruction(db, r.id)),
-        )
-      ).filter((x): x is NonNullable<typeof x> => !!x)
-    : [];
+  // The Insurance desk's waiting requests (the RM does not process insurance).
+  const insuranceDue = roles.includes("INSURANCE_DESK_OFFICER") ? await insuranceDeskQueue(db) : [];
   const next = ranked[0] ?? null;
   const icOfficer = roles.includes("INVOICE_CONFIRMATION_OFFICER");
   const icPending = icOfficer ? await icQueue(db, session.staffId, roles.includes("SUPER_ADMIN"), ["PENDING"]) : [];
@@ -104,10 +90,14 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </div>
 
       {insuranceDue.length > 0 && (
-        <section aria-label="Insurance to process" style={{ marginBottom: "var(--space-4)" }}>
-          {insuranceDue.map((ins) => (
-            <InsuranceCard key={ins.applicationId} ins={ins} canConfirm showRequestLink />
-          ))}
+        <section aria-label="Insurance desk" className="card" style={{ marginBottom: "var(--space-4)" }}>
+          <p className="eyebrow" style={{ margin: 0 }}>Insurance desk</p>
+          <p style={{ margin: "4px 0 8px" }}>
+            <strong>{insuranceDue.length}</strong> approved request{insuranceDue.length === 1 ? " is" : "s are"} waiting for the Takaful insurance to be processed. Oldest: {insuranceDue[0].ref}, approved {formatLagos(insuranceDue[0].queued_at)}.
+          </p>
+          <Link className="btn btn-primary" href="/insurance-desk">
+            Open the Insurance desk
+          </Link>
         </section>
       )}
 

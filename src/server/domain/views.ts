@@ -117,7 +117,8 @@ export async function initiatorRequests(q: Db, staffId: string) {
   return (
     await q.query(
       `SELECT a.id, a.ref, a.customer_name, a.requested_amount_kobo, a.stage, a.status, a.route, a.applicant_type, a.created_at, a.submitted_at, a.updated_at, a.product_label, a.workflow,
-              t.id AS task_id, t.assigned_at, t.entered_at, s.full_name AS owner_name, t.assignee_role AS owner_role, t.assignee_id AS owner_id
+              t.id AS task_id, t.assigned_at, t.entered_at, s.full_name AS owner_name, t.assignee_role AS owner_role, t.assignee_id AS owner_id,
+              (SELECT c.from_stage FROM corrections c WHERE c.id = a.active_correction_id) AS returned_from
          FROM applications a
          LEFT JOIN tasks t ON t.application_id = a.id AND t.status = 'OPEN'
          LEFT JOIN staff s ON s.id = t.assignee_id

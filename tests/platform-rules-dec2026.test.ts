@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { db } from "@/server/db";
 import { resetDb } from "./helpers";
-import { act, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, preparePack } from "@/server/demo/scenario";
+import { act, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, preparePack, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
 import { uploadDocument } from "@/server/domain/documents";
 import { retailReadiness } from "@/server/domain/retail";
@@ -74,7 +74,7 @@ describe("CRMS: evidence that the code was logged", () => {
     await preparePack(id);
     await act(id, "SUBMIT_PACK");
     const t = await openTaskOf(id);
-    await uploadDocument(await ctxFor(t.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
+    await co3InsuranceEvidence(await ctxFor(t.email!), id);
     await act(id, "FORWARD");
     expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_CHECK");
     await expect(act(id, "OKAY", { crmsLogged: true, withEvidence: false })).rejects.toThrow(/CRMS code was logged/);

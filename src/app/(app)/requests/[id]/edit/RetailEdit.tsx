@@ -8,13 +8,14 @@ import { listLocations, rmOriginationLocations, OUTLET_TYPE_LABELS } from "@/ser
 import { maskWithLast4 } from "@/server/mask";
 import { koboToNairaString } from "@/server/money";
 import { formatLagos } from "@/server/time";
-import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
+import { STAGE_LABELS, stageLabel, type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
 import { UploadPanel } from "@/components/UploadPanel";
 import { OtherDocuments } from "@/components/OtherDocuments";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
 import { insuranceSettings } from "@/server/domain/insurance";
+import { InsuranceStartBanner } from "../InsuranceCard";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 import { reviewView } from "@/server/domain/intelligence-review";
 import { JustifyForm, RequestExceptionForm } from "../IntelligenceForms";
@@ -200,12 +201,16 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const lowScores = await currentLowScores(db, app.id, now);
   const openExc = await openCreditException(db, app.id);
   const ins = await insuranceSettings(db);
+  // The RM tells the customer about insurance funding once; a resubmission does not ask again.
+  const advisedRow = (await db.query<{ by: string; at: Date }>("SELECT coalesce(s.full_name, 'the originator') AS by, e.occurred_at AS at FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 AND e.action = 'INSURANCE_FUNDING_ADVISED' ORDER BY e.id LIMIT 1", [app.id])).rows[0] ?? null;
+  const insuranceAdvised = !!advisedRow;
   return (
     <>
       {header}
       {intelCard}
+      {ins?.enabled && <InsuranceStartBanner applicationId={app.id} pct={String(ins.total_bp / 100)} amountKobo={app.requested_amount_kobo ? Number(app.requested_amount_kobo) : null} advised={advisedRow} />}
       <RetailDraftForm
-        insuranceBp={ins?.enabled ? ins.total_bp : null}
+        insuranceBp={ins?.enabled && (app.stage === "DRAFT" || !insuranceAdvised) ? ins.total_bp : null}
         applicationId={app.id}
         taskId={myTask?.id ?? ""}
         ref_={app.ref}
@@ -215,6 +220,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         applicantType={app.applicant_type}
         initiatorRole={app.initiator_role}
         isCorrection={!!myTask}
+        sendBackTo={myTask && openCorrection ? stageLabel(openCorrection.from_stage as Stage, app.approval_policy) : null}
         correction={openCorrection ? { by: openCorrection.requested_by_name, reason: openCorrection.reason, at: formatLagos(openCorrection.created_at), stage: STAGE_LABELS[openCorrection.from_stage as Stage] } : null}
         lockVersion={app.lock_version}
         savedAt={formatLagos(app.updated_at)}

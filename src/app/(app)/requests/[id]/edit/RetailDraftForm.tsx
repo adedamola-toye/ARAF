@@ -20,6 +20,8 @@ export interface RetailFormProps {
   applicantType: "INDIVIDUAL" | "ENTERPRISE" | "LIMITED";
   initiatorRole: string;
   isCorrection: boolean;
+  /** On a correction: the step it goes straight back to (e.g. "Disbursement check (DO1)"). */
+  sendBackTo?: string | null;
   correction: { by: string; reason: string; at: string; stage: string } | null;
   lockVersion: number;
   savedAt: string;
@@ -101,11 +103,11 @@ interface InsurancePrompt {
   requestedKobo: number;
 }
 
-function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
+function Buttons({ isCorrection, sendBackTo, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; sendBackTo?: string | null; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
   const { pending } = useFormStatus();
   const dialog = useRef<HTMLDialogElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const label = pending ? "Submitting…" : isCorrection ? "Save and resubmit" : "Save and submit application";
+  const label = pending ? "Submitting…" : isCorrection ? (sendBackTo ? `Save and send back to ${sendBackTo}` : "Save and resubmit") : "Save and submit application";
   return (
     <div className="row">
       <button type="submit" className="btn" disabled={pending} onClick={() => setIntent("save")}>
@@ -120,10 +122,13 @@ function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isC
           <dialog ref={dialog} className="modal ins-modal" aria-labelledby="ins-t" aria-describedby="ins-d">
             <div className="modal-body">
               <h2 id="ins-t" className="ins-modal-title">
-                <ShieldAlert className="icon" aria-hidden="true" /> Insurance: tell your customer now
+                <ShieldAlert className="icon" aria-hidden="true" /> Insurance: one thing to tell your customer
               </h2>
               <p id="ins-d" style={{ marginTop: 0 }}>
-                Ask the customer to credit their <strong>AltBank account</strong> with the insurance amount below. The bank debits it after final approval; if the money is not there, disbursement is delayed.
+                <strong>Do not process the insurance.</strong> You do not debit, transfer or confirm anything: the Insurance desk does all of that after final approval.
+              </p>
+              <p style={{ marginTop: 0 }}>
+                <strong>All you need to do</strong> so the request goes through as fast as possible: tell the customer to credit their <strong>Alternative Bank account</strong> with the insurance amount below (<strong>{insurance.pct}%</strong> of the amount requested). If the money is not in the account when the Insurance desk debits it, disbursement is delayed.
               </p>
               <div className="ins-modal-amount" data-testid="insurance-funding-amount">
                 <span className="small muted">Amount to fund (Takaful, {insurance.pct}%)</span>
@@ -134,7 +139,10 @@ function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isC
               </div>
               <ul className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
                 <li>If a lower amount is approved, the debit is lower; ARAF shows the final figure after approval.</li>
-                <li>Do not collect insurance in cash or into any other account.</li>
+                <li>The money stays in the customer&apos;s own Alternative Bank account. Do not collect insurance in cash, by transfer to you, or into any other account.</li>
+                <li>
+                  <strong>Once the request is approved, if the Insurance desk finds no money in the account to debit, the request is automatically stepped down and will not be treated until the customer funds it.</strong>
+                </li>
               </ul>
             </div>
             <div className="modal-actions">
@@ -899,7 +907,7 @@ export function RetailDraftForm(props: RetailFormProps) {
             </div>
           )}
           {dirty && <p className="small muted">You have unsaved changes; saving refreshes the checklist.</p>}
-          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
+          <Buttons isCorrection={props.isCorrection} sendBackTo={props.sendBackTo} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
         </section>
       </form>
     </div>

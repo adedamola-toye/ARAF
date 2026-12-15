@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { audits, resetDb } from "./helpers";
-import { act, createSubmittedCase, ctxFor, openTaskOf } from "@/server/demo/scenario";
+import { act, createSubmittedCase, ctxFor, openTaskOf, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setOrgLink } from "@/server/domain/org";
 import { visibleProducts, originationSettings } from "@/app/(app)/requests/new/catalogue";
@@ -127,14 +127,12 @@ describe("Acquisition evidence at RM disbursement confirmation", () => {
   it("origination and approval never ask for it; the RM cannot confirm without it (server-enforced); uploading it enables confirmation", async () => {
     const { driveToOffer, preparePack, appRow } = await import("@/server/demo/scenario");
     const { lagosDate, addDaysToDateString } = await import("@/server/time");
-    const { uploadDocument } = await import("@/server/domain/documents");
-    const { makePdf } = await import("@/server/demo/scenario");
     const id = await createSubmittedCase({ initiator: "MERCHANT_OFFICER", amountKobo: N(1_000_000) });
     await driveToOffer(id); // business review, credit and approvals: no acquisition evidence involved
     await preparePack(id);
     await act(id, "SUBMIT_PACK"); // the pack does not need contract / acquisition evidence
     const co3 = await openTaskOf(id);
-    await uploadDocument(await ctxFor(co3.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") });
+    await co3InsuranceEvidence(await ctxFor(co3.email!), id);
     await act(id, "FORWARD");
     await act(id, "OKAY", { crmsLogged: true }); // authorised disbursement readiness does not need it either
     const a = await appRow(id);

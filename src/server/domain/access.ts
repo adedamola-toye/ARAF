@@ -100,6 +100,13 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
     [staffId, appId],
   );
   if (ico.rowCount) capacities.push("INVOICE_CONFIRMATION");
+  // The Insurance desk sees every request from final approval on (it processes the Takaful insurance for all of them).
+  const insDesk = await q.query(
+    `SELECT 1 FROM applications a WHERE a.id = $2 AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')
+        AND EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.staff_id = $1 AND ra.role = 'INSURANCE_DESK_OFFICER' AND ra.active)`,
+    [staffId, appId],
+  );
+  if (insDesk.rowCount) capacities.push("INSURANCE_DESK");
   // Anyone who reviewed or approved the request, or was ever assigned it (even if later reassigned), and the RBE /
   // Unit Head designated as its approver, can follow it to disbursement and beyond. Nothing needs configuring.
   const approver = await q.query(

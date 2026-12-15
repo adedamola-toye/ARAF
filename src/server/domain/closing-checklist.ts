@@ -69,7 +69,7 @@ export const CHECKLIST_LABELS: Record<string, string> = {
   RM_MONITORING_PLEDGE: "RM pledge to monitor facility performance",
   ALTMALL_LINE_OF_BUSINESS: "Customer's line of business confirmed on Altmall",
   REPAYMENT_UNDERTAKING: "Customer's undertaking to ensure timely repayment",
-  INSURANCE_TRANSACTIONS: "Takaful insurance debited and transferred",
+  INSURANCE_TRANSACTIONS: "Takaful insurance confirmed by the Insurance desk",
 };
 
 /** Checklist key: product and customer category for retail (e.g. ALT_POWER:SALARY_EARNER); WAKEELBOOST otherwise. */
@@ -159,14 +159,25 @@ export async function setClosingConfirmation(ctx: Ctx, appId: string, code: stri
   await withTx(async (tx) => {
     const app = (await tx.query<{ initiator_id: string; stage: string }>("SELECT initiator_id, stage FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
     if (!app) throw forbidden();
-    if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
-    if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
+    if (code === "INSURANCE_TRANSACTIONS") {
+      // The Insurance desk processes and confirms insurance (a Super Admin can cover); the RM never does.
+      const desk = (await holdsRole(tx, actor.staffId, "INSURANCE_DESK_OFFICER")) || (await holdsRole(tx, actor.staffId, "SUPER_ADMIN"));
+      if (!desk) throw forbidden("The Insurance desk processes and confirms the Takaful insurance. You do not need to do anything except tell the customer to fund their AltBank account.");
+      const { onInsuranceDesk } = await import("./insurance");
+      if (confirmed && !(await onInsuranceDesk(tx, appId))) throw invalid("This request is not waiting on the Insurance desk.");
+      if (!confirmed && ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(app.stage)) throw invalid("This request is finished; its insurance confirmation can no longer change.");
+    } else {
+      if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
+      if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
+    }
     if (confirmed && code === "INSURANCE_TRANSACTIONS") {
       const ev = await tx.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'INSURANCE_PAYMENT_EVIDENCE' AND superseded_at IS NULL AND scan_status <> 'REJECTED' AND purged_at IS NULL", [appId]);
       if (!ev.rowCount) throw invalid("Upload the evidence of the Takaful insurance payment before you confirm.");
     }
     if (confirmed) {
       await tx.query("INSERT INTO closing_confirmations (application_id, code, confirmed_by, confirmed_at) VALUES ($1,$2,$3,$4) ON CONFLICT (application_id, code) DO NOTHING", [appId, code, actor.staffId, ctx.now]);
+      // Insurance confirmed: a request stepped down for missing funds resumes by itself.
+      if (code === "INSURANCE_TRANSACTIONS") await (await import("./insurance")).liftInsuranceHold(tx, ctx, appId);
     } else {
       await tx.query("DELETE FROM closing_confirmations WHERE application_id = $1 AND code = $2", [appId, code]);
     }

@@ -141,7 +141,7 @@ export default async function Progress() {
                     </Link>
                   </span>
                   <span className="mid">
-                    {ended ? <StageChip stage={r.stage as Stage} status={r.status} /> : <Steps steps={[...JOURNEY]} current={journeyStep(r.stage)} />}
+                    {ended ? <StageChip stage={r.stage as Stage} status={r.status} /> : <Steps steps={[...JOURNEY]} current={journeyStep(r.stage, r.returned_from)} />}
                     <span className="sub owner-line">
                       {r.owner_name ? (
                         <>

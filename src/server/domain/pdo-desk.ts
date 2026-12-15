@@ -82,10 +82,14 @@ export async function preSteps(q: Db, app: AppRow): Promise<PreStep[]> {
   const crms = checks.find((c) => c.item === "CRMS_LOGGED");
   const how = await invoiceMethod(q, app);
   const insurance = (await currentCleanDocuments(q, app.id)).some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "PRE_DISBURSEMENT_OFFICER");
+  const desk = await (await import("./insurance")).deskInsuranceState(q, app.id);
   return [
     { key: "PACK", label: "Signed offer pack", done: true, note: app.pack_co3_id ? "Reviewed and forwarded by Credit Officer 3" : "Submitted complete by the RM: review it before sending on" },
-    // Credit Officer 3 used to hold separate evidence of insurance; the PDO now does (older requests already have it).
-    { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!app.pack_co3_id, note: insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
+    // The Insurance desk handles insurance while the instruction is on: its confirmation is the evidence. Otherwise
+    // the PDO uploads it (Credit Officer 3 held it on older requests).
+    desk.byDesk
+      ? { key: "INSURANCE", label: "Insurance confirmed by the Insurance desk", done: !!desk.confirmed, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : "Waiting for the Insurance desk" }
+      : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!app.pack_co3_id, note: insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
     {
       key: "INVOICE",
       label: "Invoice confirmed with the vendor",

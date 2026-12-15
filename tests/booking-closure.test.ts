@@ -1,13 +1,12 @@
-import { actAs } from "@/server/demo/scenario";
+import { actAs, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { NAIRA } from "@/server/money";
-import { uploadDocument } from "@/server/domain/documents";
 import { caseAccess } from "@/server/domain/access";
 import { processOutbox, retryOutbox } from "@/server/jobs/outbox";
 import { setMailTransportForTests } from "@/server/notify/transport";
 import { bookedRequests, repaymentPrompts } from "@/server/domain/views";
-import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, preparePack } from "@/server/demo/scenario";
+import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, openTaskOf, preparePack } from "@/server/demo/scenario";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { key, outbox, resetDb, staffId } from "./helpers";
 
@@ -21,7 +20,7 @@ async function atBooking() {
   await driveToOffer(id);
   await preparePack(id);
   await act(id, "SUBMIT_PACK");
-  await uploadDocument(await ctxFor("co3@altbank.ng"), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") });
+  await co3InsuranceEvidence(await ctxFor("co3@altbank.ng"), id);
   await act(id, "FORWARD");
   await act(id, "OKAY", { crmsLogged: true });
   return id;

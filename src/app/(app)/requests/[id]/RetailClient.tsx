@@ -583,7 +583,7 @@ export function ServicingForms({ facilityId, evidence, canClose, restructurePend
 }
 
 /** Submit the offer pack after confirming the structure's contractual steps were completed in order. */
-export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden; doneHref: string; disabled: boolean }) {
+export function ContractSubmit({ hidden, doneHref, disabled, label = "Submit pack" }: { hidden: Hidden; doneHref: string; disabled: boolean; label?: string }) {
   return (
     <ActionForm action={taskActionAction} doneHref={doneHref}>
       <Hiddens h={{ ...hidden, action: "SUBMIT_PACK" }} />
@@ -592,7 +592,7 @@ export function ContractSubmit({ hidden, doneHref, disabled }: { hidden: Hidden;
         <span>I confirm the contractual steps above were completed in order and the evidence is uploaded.</span>
       </label>
       <div>
-        <SubmitButton disabled={disabled}>Submit pack to Disbursement Officer 1</SubmitButton>
+        <SubmitButton disabled={disabled}>{label}</SubmitButton>
       </div>
     </ActionForm>
   );

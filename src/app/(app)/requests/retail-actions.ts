@@ -120,6 +120,8 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
     let insurance: Awaited<ReturnType<typeof insuranceFundingQuote>> = null;
     if (intent === "submit") {
       insurance = await insuranceFundingQuote(db, appId);
+      // Asked once per request: a resubmission after a return does not ask the RM again.
+      if (insurance && (await db.query("SELECT 1 FROM audit_events WHERE application_id = $1 AND action = 'INSURANCE_FUNDING_ADVISED' LIMIT 1", [appId])).rowCount) insurance = null;
       if (insurance && str(fd, "insuranceAdvised") !== "1") throw invalid("Confirm that you have told the customer to fund their AltBank account for insurance, then submit.");
       const taskId = str(fd, "taskId");
       if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey"), reworkNote: str(fd, "reworkNote") || null });

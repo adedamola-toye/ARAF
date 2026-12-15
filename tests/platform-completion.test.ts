@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { db } from "@/server/db";
 import { audits, resetDb } from "./helpers";
-import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf, confirmClosing } from "@/server/demo/scenario";
+import { act, confirmInvoiceIfNeeded, createSubmittedCase, ctxFor, DEMO_INVOICE_OFFICER, driveToOffer, makePdf, openTaskOf, confirmClosing, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { CREDIT_PERSON, TestBureau } from "@/server/demo/altphones-scenario";
 import { applyConfig, approveRetailTemplates, completeAll, createRetailCase, driveBusinessReview, driveCredit, driveToBooking, passRetailCreditChecks, payAndReconcile, syntheticConfig } from "@/server/demo/retail-scenario";
 import { setCreditBureauForTests } from "@/server/altphones/integrations";
@@ -38,7 +38,8 @@ afterEach(() => setCreditBureauForTests(undefined));
 
 const app = async (id: string) => (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
 const vendorDocs = () =>
-  VENDOR_FINANCING_CHECKLIST.filter((i) => i.required && !isConfirmation(i.code) && i.code !== "GENERATED_OFFER").map((i) => i.code);
+  // The Noor Takaful certificate is the Insurance desk's (confirmClosing has the desk upload it).
+  VENDOR_FINANCING_CHECKLIST.filter((i) => i.required && !isConfirmation(i.code) && i.code !== "GENERATED_OFFER" && i.code !== "INSURANCE_SIGNED").map((i) => i.code);
 const vf = (o: Partial<Parameters<typeof createRetailCase>[0]> = {}) =>
   createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000), ...o });
 async function fails(p: Promise<unknown>, code?: string) {
@@ -394,7 +395,7 @@ describe("18–19. Closing checklist and disbursement readiness", () => {
     await confirmClosing(rm, id);
     await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
     const co3 = await openTaskOf(id);
-    await uploadDocument(await ctxFor(co3.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("insurance") });
+    await co3InsuranceEvidence(await ctxFor(co3.email!), id);
     await act(id, "FORWARD");
     const do1 = await openTaskOf(id);
     await uploadDocument(await ctxFor(do1.email!), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("crms") });

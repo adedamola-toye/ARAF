@@ -51,6 +51,9 @@ export const ROLES = [
   "EXECUTIVE_VIEW",
   // Confirms supplier / vehicle invoices with the issuer after final approval (one queue, all products)
   "INVOICE_CONFIRMATION_OFFICER",
+  // Processes the Takaful insurance of every request after final approval (one queue, all products). The RM only
+  // tells the customer to fund their AltBank account.
+  "INSURANCE_DESK_OFFICER",
   // CRM: organisation-wide complaint oversight, analytics and reports (no Super Admin or financing authority)
   "CX_HEAD",
   // CRM only: lets staff who have no other ARAF role sign in to work complaints (no financing or admin rights)
@@ -116,6 +119,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   CX_GROUP_HEAD: "Group Head, Customer Experience (retail CX oversight)",
   EXECUTIVE_VIEW: "Executive View (God's Eye, read-only)",
   INVOICE_CONFIRMATION_OFFICER: "Invoice Confirmation Officer",
+  INSURANCE_DESK_OFFICER: "Insurance Desk Officer",
   CX_HEAD: "CX Head (complaints oversight)",
   CRM_AGENT: "CRM team member (complaints only)",
   SALARY_REGISTER_ADMIN: "Salary Register Administrator",
