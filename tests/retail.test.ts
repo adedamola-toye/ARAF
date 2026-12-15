@@ -222,6 +222,21 @@ describe("business review routing", () => {
     await expect(adminAssignTask(admin, t.id, outside, "Covering the Lagos queue from Abuja")).rejects.toThrow(/not eligible/);
   });
 
+  it("a Super Admin may reroute a Team Lead review to a lead in the request's state on another team", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const id = await vfCase();
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    // The automatic route used the matching-team lead; a same-state lead on another team is still a valid reroute.
+    const other = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: other, role: "TEAM_LEAD", region: "LAGOS", team: "RETAIL-LAGOS-2" });
+    const options = await rerouteOptionsForTask(t.id);
+    expect(options.some((o) => o.staff_id === other)).toBe(true);
+    await adminAssignTask(admin, t.id, other, "Covering the Lagos Team Lead from another team.");
+    expect((await openTaskOf(id)).email).toBe("do.ife@altbank.ng");
+  });
+
   it("routes a draft to the initiator's current state after their role assignment moves", async () => {
     await vf();
     const admin = await ctxFor("superadmin@altbank.ng");

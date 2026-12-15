@@ -7,6 +7,8 @@ import { decideIntelligenceException, requestIntelligenceException, submitJustif
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 const done = (appId: string, message: string): ActionState => {
   revalidatePath(`/requests/${appId}`);
+  // The RM can answer a flagged point on the edit page too; refresh it so the resubmit is unblocked there.
+  revalidatePath(`/requests/${appId}/edit`);
   return { ok: true, message, nonce: Date.now() };
 };
 

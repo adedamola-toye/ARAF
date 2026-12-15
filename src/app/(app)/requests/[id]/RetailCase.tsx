@@ -441,7 +441,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     );
   }
   const openExc = await openCreditException(db, app.id);
-  if (openExc && ackSlot(openExc, stage)) {
+  if (openExc && ackSlot(openExc, stage, task.entered_at)) {
     body.push(
       <div key="exc" className="stack">
         <ExceptionBanner e={exceptionView(openExc)} heading={stage === "TEAM_LEAD_REVIEW" ? "CREDIT SCORE EXCEPTION — SEEDFI LOW SCORE" : "CREDIT SCORE EXCEPTION — REQUIRES ATTENTION"} />

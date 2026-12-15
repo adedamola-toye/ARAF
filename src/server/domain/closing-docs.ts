@@ -85,6 +85,33 @@ export async function generateClosingDocuments(appId: string, now = new Date()):
   return done;
 }
 
+/** Re-render a held offer letter after the record or template is corrected (case page action). */
+export async function regenerateHeldOffer(ctx: Ctx, appId: string): Promise<void> {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const app = (await db.query<Record<string, any>>("SELECT * FROM applications WHERE id = $1", [appId])).rows[0];
+  if (!app) throw invalid("Request not found.");
+  const allowed = actor.staffId === app.initiator_id || actor.staffId === app.assigned_rm_id || (await holdsRole(db, actor.staffId, "SUPER_ADMIN"));
+  if (!allowed) throw forbidden("Only the request's RM or a Super Admin can regenerate a held offer letter.");
+  const issuance = await currentIssuance(db, appId);
+  if (!issuance || issuance.check_status !== "HELD") throw invalid("Only a held offer letter can be regenerated.");
+  await withTx(async (tx) => {
+    await tx.query(
+      "UPDATE documents SET superseded_at = $2 WHERE application_id = $1 AND category = 'GENERATED_OFFER' AND app_version_id = $3 AND superseded_at IS NULL",
+      [appId, ctx.now, app.current_version_id],
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const fresh = (await tx.query<Record<string, any>>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
+    const documentId = await produceOffer(tx, ctx, fresh);
+    // The closing-documents list and the customer pack use this row, so point it at the regenerated letter.
+    await tx.query(
+      "UPDATE document_generation SET document_id = $3, status = 'GENERATED', detail = NULL, updated_at = $4 WHERE application_id = $1 AND kind = 'OFFER' AND version_id = $2",
+      [appId, app.current_version_id, documentId, ctx.now],
+    );
+  });
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -334,9 +361,14 @@ async function produceOffer(tx: Tx, ctx: Ctx, app: Record<string, any>): Promise
     )
   ).rows[0];
   if (existing) {
-    const d = (await tx.query<{ version_no: number; template_id: string | null; template_version: number | null }>("SELECT version_no, template_id, template_version FROM documents WHERE id = $1", [existing.id])).rows[0];
-    await recordIssuance(tx, ctx, app, { id: existing.id, version: d.version_no, templateId: d.template_id, templateVersion: d.template_version });
-    return existing.id;
+    const current = (await tx.query<{ check_status: string }>("SELECT check_status FROM offer_issuances WHERE application_id = $1 AND version_id = $2 AND superseded_at IS NULL", [app.id, app.current_version_id])).rows[0];
+    if (current?.check_status !== "HELD") {
+      const d = (await tx.query<{ version_no: number; template_id: string | null; template_version: number | null }>("SELECT version_no, template_id, template_version FROM documents WHERE id = $1", [existing.id])).rows[0];
+      await recordIssuance(tx, ctx, app, { id: existing.id, version: d.version_no, templateId: d.template_id, templateVersion: d.template_version });
+      return existing.id;
+    }
+    // A held letter is stale: prepare a fresh one from the corrected record/template.
+    await tx.query("UPDATE documents SET superseded_at = $2 WHERE id = $1", [existing.id, ctx.now]);
   }
   if (app.workflow === "RETAIL") {
     const tpl = await retailTemplate(tx, app.product_code, app.financing_structure);

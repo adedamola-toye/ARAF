@@ -4,7 +4,7 @@ import { resetDb } from "./helpers";
 import { ctxFor } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, driveBusinessReview, syntheticConfig } from "@/server/demo/retail-scenario";
 import { activeWorkflow, publishWorkflow, workflowHistory } from "@/server/domain/approval-workflows";
-import { DEFAULT_CREDIT_BANDS, defaultDefinition, initialDefinition, normalizeDefinition, planRoute, validateDefinition, type RouteStage, type WorkflowDefinition } from "@/lib/approval-workflow";
+import { DEFAULT_CREDIT_BANDS, defaultDefinition, initialDefinition, normalizeDefinition, planRoute, routeFor, validateDefinition, type RouteStage, type WorkflowDefinition } from "@/lib/approval-workflow";
 import { act, openTaskOf } from "@/server/demo/scenario";
 import { approvedRetailAssessment } from "@/server/domain/retail";
 import { nextSaleStatus, saleRoute } from "@/server/altphones/route";
@@ -134,6 +134,32 @@ describe("Test G: governance", () => {
     const refused = await db.query("SELECT outcome FROM audit_events WHERE action = 'APPROVAL_WORKFLOW_PUBLISH_REFUSED'");
     expect(refused.rows.map((r) => r.outcome)).toContain("DENIED");
     expect(refused.rowCount).toBe(5);
+  });
+});
+
+describe("The Merchant Officer line is reviewed by its Head (fixed by nature)", () => {
+  const withoutHead = (): WorkflowDefinition => {
+    const d = initialDefinition("RETAIL");
+    d.routes.cx = d.routes.cx!.filter((s) => s.stage !== "MO_HEAD_REVIEW");
+    return d;
+  };
+
+  it("adds the Merchant Officer Head stage when a published route omits it", () => {
+    const r = routeFor(withoutHead(), { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER_LEAD", policy: "RETAIL_CX_V1" });
+    expect(r.all[0]).toBe("MO_HEAD_REVIEW");
+    expect(r.stages[0]).toBe("MO_HEAD_REVIEW");
+  });
+
+  it("never sends a Head's own request back to the Head", () => {
+    const r = routeFor(withoutHead(), { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER_HEAD", policy: "RETAIL_CX_V1" });
+    expect(r.stages).not.toContain("MO_HEAD_REVIEW");
+    expect(r.skipped.some((s) => s.stage === "MO_HEAD_REVIEW")).toBe(true);
+  });
+
+  it("does not add the stage for RM requests", () => {
+    const r = routeFor(withoutHead(), { amountKobo: N(1_000_000), initiatorRole: "RM", policy: "RETAIL_CX_V1" });
+    expect(r.stages).not.toContain("MO_HEAD_REVIEW");
+    expect(r.stages[0]).toBe("TEAM_LEAD_REVIEW");
   });
 });
 

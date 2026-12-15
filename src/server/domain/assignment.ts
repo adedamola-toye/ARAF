@@ -158,6 +158,8 @@ export const STAGE_REVIEWER_COLUMN: Partial<Record<Stage, string>> = {
   CO3_PACK_REVIEW: "pack_co3_id",
   DISBURSEMENT_CORRECTION: "pack_co3_id",
   COMPLETION: "pack_co3_id",
+  PDO_REVIEW: "pdo_id",
+  PRE_DISBURSEMENT_REVIEW: "pdo_id",
   DISBURSEMENT_CHECK: "do1_id",
   DISBURSEMENT_BOOKING: "do2_id",
   DISBURSEMENT_CONFIRMATION: "do1_id",
@@ -386,7 +388,7 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "PDO_REVIEW":
       return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.do1_id, app.do2_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
     case "PRE_DISBURSEMENT_REVIEW":
-      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.pack_co3_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: base, scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
     case "FINAL_BOOKING_INITIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
     case "FINAL_BOOKING_APPROVAL":

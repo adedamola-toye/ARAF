@@ -19,6 +19,7 @@ import { invoiceConfirmationBlocker, pdoConfirmsInvoice } from "@/server/domain/
 import { processingDay } from "@/server/domain/cutoff";
 import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
 import { addPdoRule, createZone, endPdoRule, renameZone, retireZone, routingOverview, setCentralOfficer, setOfficerZone, setTwoLevelEnabled, setZoneStates } from "@/server/domain/disbursement-routing";
+import { adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
 
 const N = (n: number) => n * 100;
 const today = () => lagosDate(new Date());
@@ -336,6 +337,27 @@ describe("two-level disbursement", () => {
     expect(slaChip(at(50), now)).toEqual({ timer: "50m · due soon", tone: "amber" });
     expect(slaChip(at(78), now)).toEqual({ timer: "1h 18m · over SLA", tone: "red" });
   });
+  it("a PDO who was the CX credit reviewer or pack reviewer can be routed back to the PDO stage, including a Super Admin who also holds the PDO role", async () => {
+    const pdoCx = await addStaff("pdo.cx@altbank.ng", "PDO and CX reviewer", "PRE_DISBURSEMENT_OFFICER", null);
+    await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1,'CX_CREDIT_REVIEWER',true)", [pdoCx]);
+    const adminPdo = await addStaff("admin.pdo@altbank.ng", "Super Admin PDO", "PRE_DISBURSEMENT_OFFICER", null);
+    await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1,'SUPER_ADMIN',true)", [adminPdo]);
+    const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
+    await approveRetailTemplates();
+    await driveBusinessReview(id);
+    await driveCredit(id);
+    await generateClosingDocuments(id);
+    await driveToDisbursementCheck(id, new Date(), { stopAtPdo: true });
+    await db.query("UPDATE applications SET pack_co3_id = $2, first_reviewer_id = $2 WHERE id = $1", [id, pdoCx]);
+    const task = (await db.query("SELECT id, stage FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [id])).rows[0];
+    expect(task.stage).toBe("PRE_DISBURSEMENT_REVIEW");
+    const options = (await rerouteOptionsForTask(task.id)).map((o) => o.email);
+    expect(options).toEqual(expect.arrayContaining(["pdo.cx@altbank.ng", "admin.pdo@altbank.ng"]));
+    await adminAssignTask(await ctxFor("admin.pdo@altbank.ng"), task.id, adminPdo, "Covering the PDO queue directly.");
+    expect((await openTaskOf(id)).email).toBe("admin.pdo@altbank.ng");
+    expect((await app(id)).pdo_id).toBe(adminPdo);
+  });
+
   it("the PDO replaces Credit Officer 3's pack review and the Invoice Confirmation Officer", async () => {
     const id = await atDo1();
     const stages = (await db.query("SELECT stage FROM tasks WHERE application_id = $1 ORDER BY seq", [id])).rows.map((r) => r.stage);

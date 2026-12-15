@@ -141,6 +141,23 @@ describe("SeedFi Proceed with Reason for Fair and Fail", () => {
     expect((await app(id)).stage).not.toBe("TEAM_LEAD_REVIEW");
   });
 
+  it("a stale concurrence from an earlier cycle does not block the reviewer: they decide again", async () => {
+    const id = await submittedWith(500);
+    const t = await openTaskOf(id);
+    // Simulate an acknowledgement left behind by a return made before the reopen-on-return fix.
+    const old = new Date(new Date(t.assigned_at).getTime() - 86_400_000);
+    await db.query(
+      "UPDATE credit_exceptions SET tl_ack_by = $2, tl_ack_at = $3, tl_recommendation = 'RETURN', tl_remarks = 'Earlier cycle' WHERE application_id = $1",
+      [id, (await db.query("SELECT id FROM staff WHERE email = $1", [t.email])).rows[0].id, old],
+    );
+    // It is treated as not recorded: the reviewer is told to acknowledge it, then records a fresh decision.
+    await expect(act(id, "RECOMMEND", TL_DECISION)).rejects.toThrow(/acknowledge/i);
+    await acknowledgeCreditException(await ctxFor(t.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Fresh review of the current submission; arrears were settled." });
+    await act(id, "RECOMMEND", TL_DECISION);
+    expect((await app(id)).stage).not.toBe("TEAM_LEAD_REVIEW");
+    expect((await creditExceptionFor(db, id))?.tl_recommendation).toBe("PROCEED");
+  });
+
   it("a non-concurring decline cannot be approved either", async () => {
     const id = await submittedWith(500);
     const t = await openTaskOf(id);
