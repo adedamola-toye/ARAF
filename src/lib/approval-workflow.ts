@@ -319,6 +319,12 @@ export function routeFor(def: WorkflowDefinition, i: RouteInput): ResolvedRoute 
   // merchant-line request skip the Head: place it after business endorsement, or first when the route has none.
   if (MO_LINE.includes(i.initiatorRole)) {
     list = list.filter((s) => s.stage !== "MO_HEAD_REVIEW");
+    // A Merchant Officer's request is endorsed by their Lead before it goes to the Head. Enforce both
+    // stages even when a published route omits them or moves them.
+    if (i.initiatorRole === "MERCHANT_OFFICER") {
+      list = list.filter((s) => s.stage !== "BUSINESS_ENDORSEMENT");
+      list = [{ stage: "BUSINESS_ENDORSEMENT", minKobo: null, maxKobo: null }, ...list];
+    }
     const after = list.findIndex((s) => s.stage === "BUSINESS_ENDORSEMENT");
     list = [...list.slice(0, after + 1), { stage: "MO_HEAD_REVIEW", minKobo: null, maxKobo: null }, ...list.slice(after + 1)];
   }

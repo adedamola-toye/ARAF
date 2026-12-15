@@ -162,6 +162,13 @@ describe("The Merchant Officer line is reviewed by its Head (fixed by nature)", 
     expect(r.stages[0]).toBe("TEAM_LEAD_REVIEW");
   });
 
+  it("forces Merchant Officer requests through the Merchant Lead before the Merchant Head", () => {
+    const d = initialDefinition("RETAIL");
+    d.routes.cx = d.routes.cx!.filter((s) => s.stage !== "BUSINESS_ENDORSEMENT");
+    const r = routeFor(d, { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER", policy: "RETAIL_CX_V1" });
+    expect(r.stages.slice(0, 2)).toEqual(["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW"]);
+  });
+
   it("forces the Head stage with no amount condition and before Unit Head even if the route conditions or moves it", () => {
     const conditioned = initialDefinition("RETAIL");
     const head = conditioned.routes.cx!.find((s) => s.stage === "MO_HEAD_REVIEW")!;
