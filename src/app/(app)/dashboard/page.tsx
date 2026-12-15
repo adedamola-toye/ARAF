@@ -16,9 +16,12 @@ export const metadata = { title: "Retail dashboard" };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { session } = await requireUser();
+  const { session, roles } = await requireUser();
   const scope = await retailScope(db, session.staffId);
-  if (!scope) redirect("/forbidden");
+  if (!scope) {
+    if (roles.includes("MERCHANT_OFFICER_HEAD")) redirect("/merchant-head");
+    redirect("/forbidden");
+  }
   const sp = await searchParams;
   const now = new Date();
   const products = await listProducts(db, { retailOnly: true });

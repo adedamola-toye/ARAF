@@ -140,6 +140,24 @@ export async function supervision(q: Db, staffId: string): Promise<Supervision> 
       ids.add(lead);
       (await rows("SELECT staff_id AS id FROM org_links WHERE manager_id = $1 AND relation = 'MO_LEAD'", [lead])).forEach((x) => ids.add(x));
     }
+    // The Head oversees the whole Merchant Officer line even where individual MO_LEAD links have not been set:
+    // include every active Merchant Officer / Lead unless they are explicitly mapped to a different Head.
+    (
+      await rows(
+        `SELECT DISTINCT ra.staff_id AS id
+           FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id AND s.status = 'ACTIVE'
+          WHERE ra.active AND ra.role IN ('MERCHANT_OFFICER','MERCHANT_OFFICER_LEAD')
+            AND NOT EXISTS (
+              SELECT 1 FROM org_links l
+               WHERE l.staff_id = ra.staff_id
+                 AND ((l.relation = 'MO_HEAD' AND l.manager_id <> $1)
+                   OR (l.relation = 'MO_LEAD' AND EXISTS (
+                         SELECT 1 FROM org_links h
+                          WHERE h.staff_id = l.manager_id AND h.relation = 'MO_HEAD' AND h.manager_id <> $1)))
+            )`,
+        [staffId],
+      )
+    ).forEach((x) => ids.add(x));
     labels.push("the Merchant Officer business line");
   }
   // Everyone on the teams in scope.

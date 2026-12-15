@@ -106,6 +106,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
   const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
   const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
+  const merchantHead = roles.includes("MERCHANT_OFFICER_HEAD");
   // Mobile bottom navigation: four destinations for the person's main job, plus More (the full menu).
   const approverOnly = !isInitiatorWs && roles.some((r) => APPROVER_NAV_ROLES.includes(r));
   const bottom: BottomItem[] = [
@@ -237,6 +238,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {(showReports || showPerformance || showOutstanding) && (
               <NavLink href="/portfolio" icon={<Wallet {...ic} />}>
                 Portfolio
+              </NavLink>
+            )}
+            {merchantHead && (
+              <NavLink href="/merchant-head" icon={<Gauge {...ic} />}>
+                Merchant Head dashboard
               </NavLink>
             )}
             {showReports && (
