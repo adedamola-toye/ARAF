@@ -163,7 +163,7 @@ describe("business checks in the Credit Risk Report", () => {
     writeFileSync(f, buf);
     return execFileSync("pdftotext", ["-layout", f, "-"]).toString();
   };
-  it("carries a Business checks section, names Indicina, and is regenerated when the checks settle and when a reason is recorded", async () => {
+  it("carries an ARAF business checks section (the vendor is never named) and is regenerated when the checks settle and when a reason is recorded", async () => {
     const before = process.env.INDICINA_ENABLED;
     process.env.INDICINA_ENABLED = "true";
     resetIndicinaFixtures();
@@ -175,8 +175,9 @@ describe("business checks in the Credit Risk Report", () => {
       const docs = await reports(c.id);
       expect(docs.length).toBe(v1 + 1); // one new version once every check has settled, not one per check
       const text = pdfText(await objectStore().get(docs.at(-1)!.storage_key));
-      expect(text).toMatch(/Business checks/);
-      expect(text).toMatch(/Business checks: simulated Indicina/);
+      expect(text).toMatch(/ARAF business checks/);
+      expect(text).toMatch(/ARAF business checks \(simulated\)/);
+      expect(text).not.toMatch(/Indicina/); // the vendor is never named to staff
       expect(text).toMatch(/CAC registration/);
       expect(text).toMatch(/Registered at CAC as/);
       expect(text).toMatch(/Credit bureau/);

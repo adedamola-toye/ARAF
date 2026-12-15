@@ -89,7 +89,7 @@ interface Ids {
 async function accessToken(ids: Ids, force = false): Promise<IndicinaResult<string>> {
   const now = Date.now();
   const c = await connection();
-  if (!c) return { ok: false, outcome: "FAILED", status: null, message: "Indicina credentials are not configured.", category: "NOT_CONFIGURED" };
+  if (!c) return { ok: false, outcome: "FAILED", status: null, message: "The business checks service is not configured.", category: "NOT_CONFIGURED" };
   if (!force && token && token.fingerprint === c.fingerprint && token.expiresAt - REFRESH_MARGIN_MS > now) return { ok: true, data: token.value, status: 200 };
   const r = await send(ids, "TOKEN", `${c.baseUrl}/api/v3/client/api/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: c.clientId, client_secret: c.clientSecret }) }, false);
   if (!r.ok) return r;
@@ -113,7 +113,7 @@ async function logCall(ids: Ids, operation: string, status: number | null, outco
 
 async function invalidResponse(ids: Ids, operation: string): Promise<IndicinaResult<never>> {
   await logCall(ids, `${operation}_VALIDATION`, null, "FAILED", Date.now(), "INVALID_RESPONSE", false);
-  return { ok: false, outcome: "FAILED", status: null, message: "Indicina returned a response ARAF could not read.", category: "INVALID_RESPONSE" };
+  return { ok: false, outcome: "FAILED", status: null, message: "The business checks service returned a response ARAF could not read.", category: "INVALID_RESPONSE" };
 }
 
 function vendorMessage(body: unknown): string | null {
@@ -165,7 +165,7 @@ async function send(ids: Ids, operation: string, url: string, init: RequestInit,
     const category = timedOut ? "TIMEOUT" : "NETWORK";
     // Safe to retry: the same Idempotency-Key replays the original answer instead of running the check again.
     await logCall(ids, operation, null, "RETRY", started, category, billable);
-    return { ok: false, outcome: "RETRY", status: null, message: timedOut ? "Indicina did not respond in time." : "Indicina could not be reached.", category };
+    return { ok: false, outcome: "RETRY", status: null, message: timedOut ? "The business checks service did not respond in time." : "The business checks service could not be reached.", category };
   }
   clearTimeout(timer);
   const text = await res.text().catch(() => "");
@@ -181,7 +181,7 @@ async function send(ids: Ids, operation: string, url: string, init: RequestInit,
   }
   const { outcome, category } = classifyIndicina(res.status);
   await logCall(ids, operation, res.status, outcome, started, category, billable && outcome !== "REJECTED");
-  return { ok: false, outcome, status: res.status, message: vendorMessage(body) ?? `Indicina returned HTTP ${res.status}.`, category };
+  return { ok: false, outcome, status: res.status, message: vendorMessage(body) ?? `The business checks service returned HTTP ${res.status}.`, category };
 }
 
 /** Authenticated call; a 401 refreshes the token once. */

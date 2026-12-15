@@ -238,7 +238,7 @@ function cover(d: Doc, r: ReportData) {
   d.text(d.fit(`${r.product} · ${r.customerType} · ${r.ref}${r.daoCode ? ` · ${r.daoCode}` : ""}`, 10, CW), X, y, 10, d.f, C.charcoalSoft);
   y -= 15;
   d.text(
-    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${r.analysis.vendor_environment})`}${r.businessChecks?.rows.length ? ` · Business checks: ${bcTestOf(r) ? "simulated Indicina" : "Indicina"}` : ""} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
+    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${r.analysis.vendor_environment})`}${r.businessChecks?.rows.length ? ` · ARAF business checks${bcTestOf(r) ? " (simulated)" : ""}` : ""} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
     X,
     y,
     8,
@@ -250,7 +250,7 @@ function cover(d: Doc, r: ReportData) {
   const bcTest = bcTestOf(r);
   if (bcTest && r.analysis.source !== "FIXTURE") {
     d.round(X, d.y - 20, CW, 20, 5, LEVEL.HIGH.bg);
-    d.text("TEST DATA: the business checks come from ARAF's simulated Indicina service, not from Indicina.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
+    d.text("TEST DATA: the ARAF business checks come from a simulated service, not from live records.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
     d.y -= 30;
   }
   if (r.analysis.source === "FIXTURE") {
@@ -411,7 +411,7 @@ const bcTestOf = (r: ReportData) => !!r.businessChecks?.rows.some((x) => x.sourc
 function businessChecksSection(d: Doc, bc: NonNullable<ReportData["businessChecks"]>) {
   const flagged = bc.rows.filter((r) => (r.findings ?? []).some((f) => f.level === "HIGH")).length;
   const open = bc.rows.filter((r) => r.status !== "COMPLETED" && r.status !== "SKIPPED").length;
-  d.section("Business checks", `Indicina · ${bc.rows.length} check${bc.rows.length === 1 ? "" : "s"} · ${flagged} flagged${open ? ` · ${open} not complete` : ""}`);
+  d.section("ARAF business checks", `${bc.rows.length} check${bc.rows.length === 1 ? "" : "s"} · ${flagged} flagged${open ? ` · ${open} not complete` : ""}`);
   const groups = new Map<string, typeof bc.rows>();
   for (const r of bc.rows) groups.set(r.subject_label, [...(groups.get(r.subject_label) ?? []), r]);
   const RANK = { HIGH: 3, WATCH: 2, LOW: 1 } as const;
@@ -591,7 +591,7 @@ export async function buildFinancialReportPdf(r: ReportData): Promise<Buffer> {
 
   d.section("Limitations");
   d.para(
-    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "Periculum Insights"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields Periculum did not return are shown as not reported, never as clean.${r.businessChecks?.rows.length ? ` Business checks (CAC, TIN, BVN identity, credit bureau) come from ${bcTestOf(r) ? "ARAF's simulated Indicina service (test data)" : "Indicina"} and are read with fixed rules; a field Indicina did not return is flagged for review.` : ""} Account numbers are masked. Viewing this report does not call Periculum. Generated ${formatLagos(r.generatedAt)}.`,
+    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "Periculum Insights"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields Periculum did not return are shown as not reported, never as clean.${r.businessChecks?.rows.length ? ` ARAF business checks (CAC, TIN, BVN identity, credit bureau)${bcTestOf(r) ? " come from a simulated service (test data) and" : ""} are read with fixed rules; a field the checks service did not return is flagged for review.` : ""} Account numbers are masked. Viewing this report does not call Periculum. Generated ${formatLagos(r.generatedAt)}.`,
     8,
     C.muted,
   );

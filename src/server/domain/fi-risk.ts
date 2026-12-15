@@ -50,7 +50,7 @@ export interface RiskIndicator {
   level: RiskLevel;
   value: string;
   evidence: string;
-  source: "Periculum" | "ARAF" | "SeedFi" | "Periculum Blacklist Search" | "Indicina";
+  source: "Periculum" | "ARAF" | "SeedFi" | "Periculum Blacklist Search" | "ARAF business checks";
 }
 
 export interface RiskProfile {
@@ -310,7 +310,7 @@ export function assessRisk(p: {
     add({ key: `BUREAU_${b.label}`, category: "EXTERNAL", label: `Credit bureau: ${b.label}`, level: d > 0 ? "HIGH" : "LOW", value: d ? `${d} delinquent facilit${d === 1 ? "y" : "ies"}` : "No delinquency", evidence: `Reported ${b.summary.reportDate ?? "date not stated"}.`, source: "Periculum Blacklist Search" });
   }
 
-  for (const b of p.businessChecks ?? []) add({ ...b, source: "Indicina" });
+  for (const b of p.businessChecks ?? []) add({ ...b, source: "ARAF business checks" });
 
   // ---- grade
   const high = out.filter((i) => i.level === "HIGH");

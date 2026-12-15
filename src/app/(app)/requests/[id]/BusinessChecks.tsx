@@ -48,9 +48,9 @@ export async function BusinessChecks({ appId, canAct, isSuperAdmin }: { appId: s
           <ShieldCheck className="icon" />
         </span>
         <div>
-          <h2 id="bc-h">Business checks</h2>
+          <h2 id="bc-h">ARAF business checks</h2>
           <p className="small muted">
-            Indicina · {flagged ? `${flagged} flagged` : "nothing flagged"}
+            {flagged ? `${flagged} flagged` : "Nothing flagged"}
             {running ? ` · ${running} running` : ""}
             {test ? " · labelled test data" : ""}
           </p>
@@ -70,7 +70,7 @@ export async function BusinessChecks({ appId, canAct, isSuperAdmin }: { appId: s
               </div>
               {r.status === "PENDING" ? (
                 <p className="small muted bc-note">
-                  <Clock3 className="icon" aria-hidden="true" /> Waiting for Indicina{r.attempts > 1 && r.error_message ? `: ${r.error_message}` : ""}.
+                  <Clock3 className="icon" aria-hidden="true" /> Waiting for the result{r.attempts > 1 && r.error_message ? `: ${r.error_message}` : ""}.
                 </p>
               ) : r.status === "COMPLETED" ? (
                 <ul className="bc-list">{(r.findings ?? []).map((f, i) => <Line key={i} f={f} />)}</ul>

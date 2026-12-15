@@ -141,7 +141,7 @@ export function evaluateCac(report: Record<string, unknown> | null, expected: { 
 export function evaluateTin(report: Record<string, unknown> | null, capturedTin: string | null): { summary: Record<string, unknown>; findings: Finding[] } {
   const tin = str(pick(report, ["tin", "TIN", "taxIdentificationNumber", "tax_identification_number", "firsTin", "firs_tin"]));
   const norm = (t: string) => t.replace(/[^0-9]/g, "");
-  if (!tin) return { summary: { found: true, matches: null }, findings: [{ level: "WATCH", text: "Indicina did not report a TIN for this RC number; check the full report." }] };
+  if (!tin) return { summary: { found: true, matches: null }, findings: [{ level: "WATCH", text: "No TIN was reported for this RC number; check the full report." }] };
   if (!capturedTin) return { summary: { found: true, matches: null, tinLast4: tin.slice(-4) }, findings: [{ level: "LOW", text: `TIN on record ends ${tin.slice(-4)}; none was captured on the request.` }] };
   const same = norm(tin) === norm(capturedTin);
   return { summary: { found: true, matches: same, tinLast4: tin.slice(-4) }, findings: [same ? { level: "LOW", text: "The TIN on the request matches the one registered to the RC number." } : { level: "HIGH", text: `The TIN registered to the RC number ends ${tin.slice(-4)}; the request has one ending ${capturedTin.slice(-4)}.` }] };
@@ -326,9 +326,9 @@ async function runOne(c: DueRow, now: Date) {
     }
     const msg =
       r.category === "INSUFFICIENT_BALANCE"
-        ? "The bank's Indicina balance does not cover this check. Top up on the Decide dashboard, then run it again."
+        ? "The bank's balance with the business checks service does not cover this check. A Super Admin tops it up, then the check can be run again."
         : r.category === "INVALID_INPUT"
-          ? `Indicina rejected the ${c.check_type === "CAC" || c.check_type === "TIN" ? "RC number" : "BVN"}: ${r.message}`
+          ? `The business checks service rejected the ${c.check_type === "CAC" || c.check_type === "TIN" ? "RC number" : "BVN"}: ${r.message}`
           : r.message;
     await finish(c, now, { status: "FAILED", error_category: r.category, error_message: msg, completed_at: now, next_attempt_at: null }, "BUSINESS_CHECK_FAILED", { category: r.category });
   };
@@ -377,7 +377,7 @@ async function runOne(c: DueRow, now: Date) {
       {
         status: "NEEDS_CUSTOMER",
         error_category: "OTP_REQUIRED",
-        error_message: "Indicina asked for an OTP from the customer. For bank-assisted requests the Spool application must be set to skip the BVN OTP; ask Indicina, then run the check again.",
+        error_message: "The BVN check asked for an OTP from the customer. For bank-assisted requests the service must be set to skip the BVN OTP; a Super Admin arranges this, then the check can be run again.",
         completed_at: now,
         next_attempt_at: null,
       },
