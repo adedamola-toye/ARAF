@@ -808,7 +808,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       const desk = await (await import("./insurance")).deskInsuranceState(tx, app.id);
       if (desk.byDesk) {
         if (!desk.confirmed) throw gate("The Insurance desk has not yet confirmed the Takaful insurance. The pack can go forward once it does.");
-      } else {
+      } else if (!desk.confirmed) {
         const evidence = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
         if (!evidence.length) throw gate("Upload separate evidence of insurance before forwarding the pack.");
       }

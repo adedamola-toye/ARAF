@@ -1116,7 +1116,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       // document list; the lien on the financed goods is an ARAF vendor-financing requirement).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
       const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
-      const ins = await insuranceInstruction(db, app.id);
+      const ins = (await deskInsuranceState(db, app.id)).byDesk ? await insuranceInstruction(db, app.id) : null;
       if (ins) body.push(<InsuranceNotice key="ins" ins={ins} />);
       const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
       const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
@@ -1170,7 +1170,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
     case "CO3_PACK_REVIEW": {
       // One office handles insurance: while the instruction is on, the Insurance desk's confirmation is the evidence.
       const desk = await deskInsuranceState(db, app.id);
-      const evidence = desk.byDesk ? !!desk.confirmed : docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
+      const evidence = desk.byDesk || desk.confirmed ? !!desk.confirmed : docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
       body.push(
         <ul key="cl" className="checklist">
           <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee ({desk.byDesk ? "from the Insurance desk" : "from initiator"})</Check>

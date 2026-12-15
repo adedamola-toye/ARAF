@@ -89,7 +89,7 @@ export async function preSteps(q: Db, app: AppRow): Promise<PreStep[]> {
     // the PDO uploads it (Credit Officer 3 held it on older requests).
     desk.byDesk
       ? { key: "INSURANCE", label: "Insurance confirmed by the Insurance desk", done: !!desk.confirmed, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : "Waiting for the Insurance desk" }
-      : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!app.pack_co3_id, note: insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
+      : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!desk.confirmed || !!app.pack_co3_id, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
     {
       key: "INVOICE",
       label: "Invoice confirmed with the vendor",

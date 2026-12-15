@@ -26,6 +26,8 @@ export interface InsuranceSettings {
   partner_account_no: string;
   remainder_account_no: string;
   narration_prefix: string;
+  /** Insurance desk applies only to requests that reach offer preparation at or after this instant. */
+  desk_start_at: Date;
 }
 
 export async function insuranceSettings(
@@ -182,6 +184,25 @@ export async function insuranceInstruction(
 /** Stages that end a request without disbursement: nothing is left for the Insurance desk. */
 const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED"];
 
+/** First time the request reached the insurance stage (offer preparation). */
+export async function insuranceStageEnteredAt(q: Db, appId: string): Promise<Date | null> {
+  const r = (
+    await q.query<{ at: Date | null }>(
+      "SELECT min(entered_at) AS at FROM tasks WHERE application_id = $1 AND stage = 'OFFER_PREPARATION'",
+      [appId],
+    )
+  ).rows[0];
+  return r?.at ?? null;
+}
+
+/** Whether the Insurance desk handles this request: the instruction is on and it reached insurance at/after cutover. */
+export async function insuranceDeskApplies(q: Db, appId: string, s?: InsuranceSettings | null): Promise<boolean> {
+  const settings = s === undefined ? await insuranceSettings(q) : s;
+  if (!settings?.enabled) return false;
+  const entered = await insuranceStageEnteredAt(q, appId);
+  return !!entered && new Date(entered).getTime() >= new Date(settings.desk_start_at).getTime();
+}
+
 /**
  * The Insurance desk: every request that has had final approval (it reached offer preparation), was not stopped,
  * and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
@@ -211,10 +232,10 @@ export async function insuranceDeskQueue(
          LEFT JOIN staff i ON i.id = a.initiator_id
          LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
          LEFT JOIN staff cs ON cs.id = c.confirmed_by
-        WHERE a.stage <> ALL($1::text[]) AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
+        WHERE a.stage <> ALL($1::text[]) AND q.queued_at >= $3::timestamptz AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
         ORDER BY ${opts.done ? "c.confirmed_at DESC" : "q.queued_at ASC"}
         LIMIT $2`,
-      [STOPPED, opts.limit ?? 200],
+      [STOPPED, opts.limit ?? 200, s.desk_start_at],
     )
   ).rows;
 }
@@ -243,8 +264,8 @@ export async function insuranceDeskEntry(q: Db, appId: string) {
            LEFT JOIN staff i ON i.id = a.initiator_id
            LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
            LEFT JOIN staff cs ON cs.id = c.confirmed_by
-          WHERE a.id = $1`,
-        [appId],
+          WHERE a.id = $1 AND q.queued_at >= $2::timestamptz`,
+        [appId, s.desk_start_at],
       )
     ).rows[0] ?? null
   );
@@ -257,8 +278,9 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
   const r = await q.query(
     `SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage <> ALL($2::text[])
         AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')
+        AND (SELECT min(t.entered_at) FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION') >= $3::timestamptz
         AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')`,
-    [appId, STOPPED],
+    [appId, STOPPED, s.desk_start_at],
   );
   return !!r.rowCount;
 }
@@ -272,6 +294,10 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
   const s = await insuranceSettings(tx);
   if (!s?.enabled) return;
+  // A request that reached offer preparation before the cutover stays on the old flow, even if reopened later.
+  const entered = await insuranceStageEnteredAt(tx, appId);
+  const cutover = new Date(s.desk_start_at).getTime();
+  if ((entered ? Math.min(new Date(entered).getTime(), now.getTime()) : now.getTime()) < cutover) return;
   const app = (
     await tx.query<{
       ref: string;
@@ -316,6 +342,7 @@ export async function promptInsurance(tx: Tx, appId: string, now: Date) {
         `Final approval has been given for ${who} (${app.ref}).`,
         `Please process the ${pct(s.total_bp)} Takaful insurance debit (${amount}) and the two transfers. The exact amounts, accounts and narration are on the Insurance desk in ARAF:`,
         `${config.appUrl}${link}`,
+        ...(ins ? ["", "Instruction to copy:", ins.text] : []),
         "",
         "Once the transactions are completed, upload the evidence of payment and confirm on ARAF. The offer pack cannot go forward until the insurance is confirmed.",
         ...(staffed
@@ -805,6 +832,7 @@ export async function deskInsuranceState(
 ): Promise<{ byDesk: boolean; confirmed: { by: string; at: Date } | null }> {
   const s = await insuranceSettings(q);
   if (!s?.enabled) return { byDesk: false, confirmed: null };
+  const byDesk = await insuranceDeskApplies(q, appId, s);
   const c =
     (
       await q.query<{ by: string; at: Date }>(
@@ -812,5 +840,5 @@ export async function deskInsuranceState(
         [appId],
       )
     ).rows[0] ?? null;
-  return { byDesk: true, confirmed: c };
+  return { byDesk, confirmed: c };
 }

@@ -37,8 +37,11 @@ describe("Insurance desk", () => {
     expect(await onInsuranceDesk(db, pending)).toBe(false);
     expect((await insuranceDeskQueue(db)).map((r) => r.id)).toEqual([first, second]);
 
-    // Every Insurance Desk Officer is told; the desk officer can open the request.
+    // Every Insurance Desk Officer is told; the desk officer can open the request. The e-mail carries the instruction to copy.
     expect((await db.query("SELECT 1 FROM notifications n JOIN staff s ON s.id = n.recipient_id WHERE n.kind = 'INSURANCE_TO_CONFIRM' AND n.application_id = $1 AND s.email = $2", [first, DESK])).rowCount).toBe(1);
+    const mail = (await db.query("SELECT body_text FROM notification_outbox WHERE kind = 'INSURANCE_TO_CONFIRM' AND application_id = $1", [first])).rows[0];
+    expect(mail.body_text).toMatch(/Instruction to copy:/);
+    expect(mail.body_text).toMatch(/001NGN2202770007/);
     const access = await caseAccess(db, await staffId(DESK), first);
     expect(access.canView).toBe(true);
     expect(access.capacities).toContain("INSURANCE_DESK");
@@ -53,6 +56,23 @@ describe("Insurance desk", () => {
     // The desk cannot upload once it is confirmed, and a request not on the desk cannot be confirmed.
     await expect(uploadDocument(desk, { applicationId: first, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "again.pdf", data: makePdf("x") })).rejects.toThrow();
     await expect(setClosingConfirmation(desk, pending, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/not waiting on the Insurance desk/);
+  });
+
+  it("only requests that reach insurance from the 15 Dec 2026 00:00 Lagos cutover go on the desk; older cases stay on the old flow", async () => {
+    const { deskInsuranceState } = await import("@/server/domain/insurance");
+    const start = (await db.query("SELECT desk_start_at FROM insurance_settings WHERE id = 1")).rows[0].desk_start_at as Date;
+    const old = await approved();
+    await db.query("UPDATE tasks SET entered_at = $2 WHERE application_id = $1 AND stage = 'OFFER_PREPARATION'", [old, new Date(new Date(start).getTime() - 1000)]);
+    expect(await onInsuranceDesk(db, old)).toBe(false);
+    expect((await deskInsuranceState(db, old)).byDesk).toBe(false);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).not.toContain(old);
+    const oldApp = (await db.query("SELECT * FROM applications WHERE id = $1", [old])).rows[0];
+    expect(await missingRequired(db, oldApp)).not.toContain("Takaful insurance confirmed by the Insurance desk");
+
+    const current = await approved();
+    expect(await onInsuranceDesk(db, current)).toBe(true);
+    expect((await deskInsuranceState(db, current)).byDesk).toBe(true);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).toContain(current);
   });
 
   it("the RM cannot process insurance; a declined request leaves the desk", async () => {

@@ -728,12 +728,12 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else body.push(<GenerateOffer key="g" applicationId={app.id} hasOffer={has("GENERATED_OFFER")} templateLabel={`${tpl.name} v${tpl.version}`} />);
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
-      const ins = await insuranceInstruction(db, app.id);
+      // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
+      const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
+      const ins = byDesk ? await insuranceInstruction(db, app.id) : null;
       if (ins) body.unshift(<InsuranceNotice key="ins" ins={ins} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
-      // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
-      const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
       body.push(
         <DocTiles
           key="tiles"

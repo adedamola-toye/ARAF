@@ -31,6 +31,9 @@ export default async function InsuranceSettingsPage() {
         <p className="small muted" style={{ marginTop: 0 }}>
           Example for an approved amount of {formatKobo(1_000_000_000)}. {s.enabled ? `${pending} request${pending === 1 ? "" : "s"} waiting on the Insurance desk; ${officers ? `${officers} Insurance Desk Officer${officers === 1 ? "" : "s"} assigned.` : "No Insurance Desk Officer assigned yet, so the Super Admin receives the insurance prompts and treats them. Assign the role in Administration → Staff."}` : "The instruction is switched off."}
         </p>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          The Insurance desk starts {formatLagos(s.desk_start_at)} (Lagos). Requests that reached offer preparation before then stay on the previous insurance-evidence flow and do not appear on the desk.
+        </p>
         <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>
           <li>Debit {formatKobo(ex.totalKobo)} ({pct(s.total_bp)}%) from the customer&apos;s AltBank account and credit {s.collections_account_no} – {s.collections_account_name}.</li>
           <li>Transfer {formatKobo(ex.partnerKobo)} ({pct(s.partner_bp)}%) to {s.partner_account_name}, {s.partner_bank}, {s.partner_account_no}.</li>
