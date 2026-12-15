@@ -46,7 +46,6 @@ import {
   alertOperations,
   auditDenied,
   checkLock,
-  creditReadiness,
   currentSettings,
   emailCustomer,
   expectStatus,
@@ -94,10 +93,6 @@ export async function startSale(ctx: Ctx, p: { kind: string; modelId: string }):
     const model = isUuid(p.modelId) ? (await tx.query("SELECT id, name FROM altphones_models WHERE id = $1 AND active", [p.modelId])).rows[0] : null;
     if (!model) throw invalid("Choose a phone from the catalogue.");
     const s = await currentSettings(tx);
-    if (p.kind === "CREDIT") {
-      const missing = creditReadiness(s);
-      if (missing.length) throw gate(`Credit sales are not available yet: ${missing.join(" ")}`);
-    }
     const ref = await nextRef(tx, "altphones_ref_seq", "ALP", ctx.now);
     const app = (
       await tx.query<AltApp>(
@@ -401,9 +396,8 @@ export async function requestPayment(ctx: Ctx, id: string, p: { lockVersion?: nu
         } else {
           if (app.seedfi_outcome !== "PASS" && app.seedfi_outcome !== "FAIR") throw gate("The credit assessment has not passed.");
           if (!app.details_confirmed_at || !app.tenure_months) throw gate("Confirm the customer's accounts and the tenure first.");
-          const missing = creditReadiness(s);
-          if (missing.length) throw gate(`Credit sales are not available: ${missing.join(" ")}`);
-          const t = termsFor(s, app.tenure_months)!;
+          const t = termsFor(s, app.tenure_months);
+          if (!t) throw gate(`The ${app.tenure_months}-month credit terms are not configured. The Altphones Product Manager must complete the credit pricing settings.`);
           if (overPlatformMax(t.financedKobo) || overPlatformMax(t.priceKobo)) throw gate(PLATFORM_MAX_MESSAGE);
           if (atOrOverRetailMax(t.financedKobo)) throw gate(BELOW_MAX_MESSAGE);
           Object.assign(set, {

@@ -49,8 +49,8 @@ export const DOC_CATEGORIES: DocCategory[] = [
   { code: "RBE_CONCURRENCE", label: "RBE concurrence", multiple: false },
   { code: "LIEN_ON_FINANCED_GOODS", label: "Lien documentation on financed goods", multiple: true },
   { code: "INVOICE_CONFIRMATION_RESPONSE", label: "Invoice confirmation response (issuer's reply)", multiple: true },
-  { code: "INSURANCE_SIGNED", label: "Noor Takaful certificate (The Alternative Bank as first-loss payee)", multiple: false },
-  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance (Credit Officer 3 or Pre-disbursement Officer)", multiple: false },
+  { code: "INSURANCE_SIGNED", label: "Noor Takaful certificate (The Alternative Bank as first-loss payee) · Insurance desk", multiple: false },
+  { code: "INSURANCE_EVIDENCE", label: "Evidence of insurance", multiple: false },
   { code: "SUPPORTING", label: "Other supporting document", multiple: true },
   // Retail Asset Factory
   { code: "EMPLOYMENT_CONFIRMATION", label: "Employment and salary confirmation", multiple: false },
@@ -156,10 +156,10 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   HEAD_OF_UNIT_APPROVAL: ["SUPPORTING"],
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
+  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
   DISBURSEMENT_BOOKING: ["SUPPORTING"],
   PAYMENT_RECONCILIATION: ["PAYMENT_EVIDENCE", "SUPPORTING"],
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
@@ -181,11 +181,11 @@ export const UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   INITIATOR_CORRECTION: INITIAL,
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
+  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   // Evidence that the CRMS code was logged (Dec 2026: required for every product before disbursement).
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
   VENDOR_CONFIRMATION: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
 };
 
@@ -344,6 +344,19 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
   let allowed: string[] = [];
   const retail = app.workflow === "RETAIL";
   const byStage = retail ? RETAIL_UPLOADABLE_BY_STAGE : UPLOADABLE_BY_STAGE;
+  const ins = await import("./insurance");
+  if ((ins.DESK_INSURANCE_DOCUMENTS as readonly string[]).includes(category) && (category === "INSURANCE_PAYMENT_EVIDENCE" || (await ins.deskInsuranceState(tx, app.id)).byDesk)) {
+    // One office handles insurance: only the Insurance desk (or a Super Admin covering it) uploads the payment evidence,
+    // the Noor Takaful certificate and the evidence of insurance, from final approval until the request is finished.
+    const desk = await tx.query<{ role: string }>("SELECT role FROM role_assignments WHERE staff_id = $1 AND role IN ('INSURANCE_DESK_OFFICER','SUPER_ADMIN') AND active ORDER BY role = 'INSURANCE_DESK_OFFICER' DESC LIMIT 1", [staffId]);
+    if (!desk.rowCount) return { allowed: [], role: null };
+    if (category === "INSURANCE_PAYMENT_EVIDENCE") return (await ins.onInsuranceDesk(tx, app.id)) ? { allowed: [category], role: desk.rows[0].role } : { allowed: [], role: null };
+    const live = await tx.query(
+      "SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage NOT IN ('REJECTED','WITHDRAWN','EXPIRED','COMPLETED','CLOSED') AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')",
+      [app.id],
+    );
+    return live.rowCount ? { allowed: [category], role: desk.rows[0].role } : { allowed: [], role: null };
+  }
   if (app.stage === "DRAFT" && app.initiator_id === staffId) {
     allowed = byStage.DRAFT!;
     role = app.initiator_role;
@@ -416,7 +429,8 @@ export async function uploadDocument(
     rec = await withTx(async (tx) => {
       const app = (await tx.query("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [input.applicationId])).rows[0];
       if (!app) throw notFound();
-      if (app.suspended_at) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
+      // The Insurance desk still uploads the payment evidence that lifts an insurance step-down.
+      if (app.suspended_at && !(["INSURANCE_PAYMENT_EVIDENCE", "INSURANCE_SIGNED"].includes(input.category) && app.insurance_no_funds_at)) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
       const { allowed, role } = customer ? { allowed: customer.allowed, role: "CUSTOMER" } : await uploadRights(tx, actor!.staffId, app, input.category);
       const retail = app.workflow === "RETAIL";
       if (!allowed.includes(input.category)) {

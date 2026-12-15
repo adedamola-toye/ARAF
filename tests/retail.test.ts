@@ -25,7 +25,7 @@ import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, 
 import { submitApplication } from "@/server/domain/workflow";
 import { docLabel, removeDocument, uploadDocument } from "@/server/domain/documents";
 import { caseAccess } from "@/server/domain/access";
-import { recordPaymentEvent, recordRepayment, closeFacility, facilityPosition, recordServicingAction } from "@/server/domain/retail-ops";
+import { recordRepayment, closeFacility, facilityPosition, recordServicingAction } from "@/server/domain/retail-ops";
 import { walletDay, walletMonth } from "@/server/domain/wallet";
 import { verifyVendorAccount, proposeBeneficiary } from "@/server/domain/vendors";
 import { bvnError, phoneError } from "@/server/domain/retail-data";
@@ -460,15 +460,14 @@ describe("Vendor Financing", () => {
     expect((await db.query("SELECT 1 FROM notification_outbox WHERE kind = 'ASSIGNED_RM' AND application_id = $1", [id])).rowCount).toBe(1);
   });
 
-  it("POS deployment is created only after payment is confirmed and reconciled", async () => {
+  it("POS deployment is created only once the facility is booked and disbursed", async () => {
     await vf();
     await approveRetailTemplates();
     const id = await vfCase();
     await driveBusinessReview(id);
     await driveCredit(id);
-    await driveToBooking(id);
     expect((await db.query("SELECT 1 FROM fulfilment_tasks WHERE application_id = $1", [id])).rowCount).toBe(0);
-    await payAndReconcile(id);
+    await driveToBooking(id);
     const ft = (await db.query("SELECT kind, status FROM fulfilment_tasks WHERE application_id = $1", [id])).rows;
     expect(ft).toEqual([{ kind: "POS_DEPLOYMENT", status: "OPEN" }]);
     // POS was never a pre-disbursement requirement
@@ -695,38 +694,39 @@ describe("booking, payment reconciliation and facility lifecycle", () => {
     expect(ev.retailAssessmentId).toBeTruthy();
   });
 
-  it("duplicate booking and payment retries never double count", async () => {
+  it("booking records the disbursement once; a retried booking never double counts", async () => {
     const id = await toBooking();
     const ref = await driveToBooking(id);
     await expect(driveToBooking(id)).rejects.toThrow();
     expect((await db.query("SELECT count(*)::int AS n FROM facilities WHERE application_id = $1", [id])).rows[0].n).toBe(1);
-    expect((await db.query("SELECT booking_ref FROM facilities WHERE application_id = $1", [id])).rows[0].booking_ref).toBe(ref);
-    const t = await openTaskOf(id);
-    const ctx = await ctxFor(t.email!);
     const fac = (await db.query("SELECT * FROM facilities WHERE application_id = $1", [id])).rows[0];
-    expect(fac.payment_status).toBe("NOT_STARTED");
-    // Booking alone is not a successful payment; reconciliation is blocked.
-    await expect(act(id, "RECONCILE_PAYMENT")).rejects.toThrow(/do not equal/);
-    await recordPaymentEvent(ctx, id, { eventType: "INITIATED", amountKobo: Number(fac.principal_kobo), paymentRef: "PAY-0001", valueDate: null, evidenceDocumentIds: [] });
-    await expect(recordPaymentEvent(ctx, id, { eventType: "INITIATED", amountKobo: Number(fac.principal_kobo), paymentRef: "PAY-0002", valueDate: null, evidenceDocumentIds: [] })).rejects.toThrow(/uncertain payment/);
-    await expect(act(id, "RECONCILE_PAYMENT")).rejects.toThrow(/uncertain outcome/);
-    const ev = await uploadDocument(ctx, { applicationId: id, category: "PAYMENT_EVIDENCE", filename: "advice.pdf", data: makePdf("advice") });
-    await expect(recordPaymentEvent(ctx, id, { eventType: "CONFIRMED", amountKobo: Number(fac.principal_kobo), paymentRef: "PAY-0001", valueDate: lagosDate(new Date()), evidenceDocumentIds: [] })).rejects.toThrow(/evidence/);
-    await recordPaymentEvent(ctx, id, { eventType: "FAILED", amountKobo: Number(fac.principal_kobo), paymentRef: "PAY-0001", valueDate: null, evidenceDocumentIds: [ev.id] });
-    const half = Math.floor(Number(fac.principal_kobo) / 2);
-    await recordPaymentEvent(ctx, id, { eventType: "CONFIRMED", amountKobo: half, paymentRef: "PAY-0002", valueDate: lagosDate(new Date()), evidenceDocumentIds: [ev.id] });
-    const dup = await recordPaymentEvent(ctx, id, { eventType: "CONFIRMED", amountKobo: half, paymentRef: "PAY-0002", valueDate: lagosDate(new Date()), evidenceDocumentIds: [ev.id] });
-    expect(dup.duplicate).toBe(true);
-    expect(dup.position.status).toBe("PARTIAL");
-    await expect(act(id, "RECONCILE_PAYMENT")).rejects.toThrow(/do not equal/);
-    await recordPaymentEvent(ctx, id, { eventType: "REVERSED", amountKobo: half, paymentRef: "PAY-0002", valueDate: lagosDate(new Date()), evidenceDocumentIds: [ev.id] });
-    await recordPaymentEvent(ctx, id, { eventType: "CONFIRMED", amountKobo: Number(fac.principal_kobo), paymentRef: "PAY-0003", valueDate: lagosDate(new Date()), evidenceDocumentIds: [ev.id] });
-    await expect(recordPaymentEvent(ctx, id, { eventType: "CONFIRMED", amountKobo: 1, paymentRef: "PAY-0004", valueDate: lagosDate(new Date()), evidenceDocumentIds: [ev.id] })).rejects.toThrow(/exceed/);
-    await act(id, "RECONCILE_PAYMENT");
+    expect(fac.booking_ref).toBe(ref);
+    // Disbursement Officer 2's booking is the disbursement: one record, for the booked principal.
     const d = (await db.query("SELECT * FROM disbursements WHERE application_id = $1", [id])).rows;
     expect(d).toHaveLength(1);
     expect(Number(d[0].amount_kobo)).toBe(Number(fac.principal_kobo));
-    expect((await db.query("SELECT status, payment_status FROM facilities WHERE application_id = $1", [id])).rows[0]).toEqual({ status: "ACTIVE", payment_status: "RECONCILED" });
+    expect(d[0].transaction_ref).toBe(ref);
+    expect({ status: fac.status, payment_status: fac.payment_status }).toEqual({ status: "ACTIVE", payment_status: "RECONCILED" });
+    expect((await db.query("SELECT count(*)::int AS n FROM repayment_instalments WHERE application_id = $1 AND disbursement_id = $2", [id, d[0].id])).rows[0].n).toBeGreaterThan(0);
+    // No separate reconciliation step: the request is with the RM for the post-disbursement documents.
+    expect((await openTaskOf(id)).stage).toBe("FULFILMENT");
+    await expect(act(id, "RECONCILE_PAYMENT")).rejects.toThrow();
+    expect((await db.query("SELECT count(*)::int AS n FROM disbursements WHERE application_id = $1", [id])).rows[0].n).toBe(1);
+  });
+
+  it("a request already at the old completion step (before its fulfilment) still finishes without looping", async () => {
+    const id = await toBooking();
+    await driveToBooking(id);
+    // As if booked under the earlier flow: reconciled, then waiting for the credit reviewer's completion.
+    const fr = (await app(id)).first_reviewer_id;
+    await db.query("UPDATE tasks SET stage = 'COMPLETION', assignee_id = $2, assignee_role = 'CX_CREDIT_REVIEWER' WHERE application_id = $1 AND status = 'OPEN'", [id, fr]);
+    await db.query("UPDATE applications SET stage = 'COMPLETION' WHERE id = $1", [id]);
+    await act(id, "COMPLETE_PROCESS");
+    expect((await openTaskOf(id)).stage).toBe("FULFILMENT");
+    await completeAll(id);
+    const a = await app(id);
+    expect([a.stage, a.status]).toEqual(["COMPLETED", "COMPLETED"]);
+    expect((await db.query("SELECT count(*)::int AS n FROM tasks WHERE application_id = $1 AND stage = 'COMPLETION'", [id])).rows[0].n).toBe(1);
   });
 
   it("completing the application keeps the facility open until settled; then it can be closed", async () => {

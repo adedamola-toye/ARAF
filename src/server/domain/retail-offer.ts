@@ -11,7 +11,8 @@ import { formatKobo } from "../money";
 import { holdsRole } from "./access";
 import { storeGeneratedDocument } from "./documents";
 import { escapeHtml } from "./offer";
-import { approvedRetailAssessment } from "./retail";
+import { approvedRetailAssessment, teamLeadFor } from "./retail";
+import type { AppRow } from "./assignment";
 import { configGaps, effectiveConfig, gapsBlocking, STRUCTURE_LABELS, type StructureCode } from "./products";
 import { computeAffordability, type AffordabilityInput, type AffordabilityOutput, type AssessmentRules } from "./affordability";
 import { retailDataSchema } from "./retail-data";
@@ -117,6 +118,37 @@ async function letterValues(tx: Tx, app: Record<string, any>, p: { data: ReturnT
       [app.id, app.team_lead_id ?? null],
     )
   ).rows[0];
+  // A Team Lead stage can be skipped (Merchant Officer line, Team Lead/Unit Head originator, route without the
+  // stage), leaving team_lead_id null. Use the Team Lead who actually reviewed it, or the Team Lead covering the
+  // initiator's state/team, so the letter's signatory is never blank.
+  let teamLeadName = people?.tl ?? null;
+  if (!teamLeadName) {
+    const reviewed = await tx.query<{ full_name: string }>(
+      `SELECT s.full_name FROM decisions d JOIN staff s ON s.id = d.actor_id
+        WHERE d.application_id = $1 AND d.stage = 'TEAM_LEAD_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
+        ORDER BY d.created_at DESC LIMIT 1`,
+      [app.id],
+    );
+    teamLeadName = reviewed.rows[0]?.full_name ?? null;
+  }
+  if (!teamLeadName) {
+    const leadId = await teamLeadFor(tx, app as AppRow);
+    if (leadId) {
+      const lead = await tx.query<{ full_name: string }>("SELECT full_name FROM staff WHERE id = $1", [leadId]);
+      teamLeadName = lead.rows[0]?.full_name ?? null;
+    }
+  }
+  const bvn = p.bvnEnc
+    ? decryptField(p.bvnEnc)
+    : app.applicant_type === "LIMITED"
+      ? await (async () => {
+          const director = await tx.query<{ bvn_enc: string | null }>(
+            "SELECT bvn_enc FROM application_directors WHERE version_id = $1 AND bvn_enc IS NOT NULL ORDER BY position LIMIT 1",
+            [app.current_version_id],
+          );
+          return director.rows[0]?.bvn_enc ? decryptField(director.rows[0].bvn_enc) : "";
+        })()
+      : "";
   const apr = financed && tenor ? (2 * 12 * (markup + fees)) / (financed * (tenor + 1)) * 100 : null;
   return {
     product: app.product_label,
@@ -139,7 +171,7 @@ async function letterValues(tx: Tx, app: Record<string, any>, p: { data: ReturnT
     assessment_id: p.approvedId,
     config_version: String(p.configVersion),
     // The bank's letter (Dec 2026).
-    bvn: p.bvnEnc ? decryptField(p.bvnEnc) : "",
+    bvn,
     tin: p.tinEnc ? decryptField(p.tinEnc) : "",
     cost_price: financed ? naira(financed) : "",
     cost_price_words: financed ? nairaInWords(financed) : "",
@@ -167,7 +199,7 @@ async function letterValues(tx: Tx, app: Record<string, any>, p: { data: ReturnT
     takaful_choice_jaiz: "",
     takaful_choice_hilal: "",
     takaful_choice_crown: "",
-    bank_signatory_1_name: people?.tl ?? "",
+    bank_signatory_1_name: teamLeadName ?? "",
     bank_signatory_1_title: "Team Lead",
     bank_signatory_2_name: people?.uh ?? "",
     bank_signatory_2_title: "Unit Head",

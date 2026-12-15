@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { resetDb } from "./helpers";
-import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, makePdf, openTaskOf, preparePack } from "@/server/demo/scenario";
-import { uploadDocument } from "@/server/domain/documents";
+import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, openTaskOf, preparePack, co3InsuranceEvidence } from "@/server/demo/scenario";
 
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { cadOverview, completionRecord, holdDisbursement, preDisbursementChecklist, recordAttempt, releaseHold, resolveAttempt } from "@/server/domain/cad";
@@ -15,7 +14,7 @@ async function toCheck() {
   await preparePack(id);
   await act(id, "SUBMIT_PACK");
   const t = await openTaskOf(id);
-  await uploadDocument(await ctxFor(t.email!), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
+  await co3InsuranceEvidence(await ctxFor(t.email!), id);
   await act(id, "FORWARD");
   expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_CHECK");
   return id;

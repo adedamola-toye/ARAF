@@ -2,7 +2,7 @@ import { db } from "@/server/db";
 import { formatLagos, formatDateOnly } from "@/server/time";
 import { currentIssuance } from "@/server/domain/offer-issuance";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { resendOfferAction } from "./closing-actions";
+import { recheckOfferAction, resendOfferAction } from "./closing-actions";
 
 /** Status of the offer letter issued after final approval: checks, delivery and signature. */
 export function offerStatus(i: NonNullable<Awaited<ReturnType<typeof currentIssuance>>>): { label: string; tone: "green" | "warn" | "red" | "" } {
@@ -33,16 +33,24 @@ export async function OfferIssuance({ appId, canResend }: { appId: string; canRe
         <span className={`badge ${st.tone ? `badge-${st.tone}` : ""}`}>{st.label}</span>
       </div>
       {i.check_status === "HELD" && (
-        <div className="alert alert-error" role="alert" style={{ margin: "8px 0" }}>
-          <span>
-            Not sent, because:
-            <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-              {i.issues.map((x, n) => (
-                <li key={n}>{x.message}</li>
-              ))}
-            </ul>
-          </span>
-        </div>
+        <>
+          <div className="alert alert-error" role="alert" style={{ margin: "8px 0" }}>
+            <span>
+              Not sent, because:
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                {i.issues.map((x, n) => (
+                  <li key={n}>{x.message}</li>
+                ))}
+              </ul>
+            </span>
+          </div>
+          {canResend && (
+            <ActionForm action={recheckOfferAction} className="row">
+              <input type="hidden" name="applicationId" value={appId} />
+              <SubmitButton className="btn btn-sm">Re-check and regenerate the letter</SubmitButton>
+            </ActionForm>
+          )}
+        </>
       )}
       {i.send_status === "FAILED" && i.failure_detail && <p className="small" style={{ color: "var(--danger, #b42318)" }}>{i.failure_detail}</p>}
       <dl className="offer-issue-meta small">

@@ -99,13 +99,7 @@ export default async function AltphonesHome({ searchParams }: { searchParams: Pr
                       <span className="small muted">outright</span>
                     </div>
                     <p className="alt-finance small">
-                      {creditMissing.length ? (
-                        <span className="muted">Financing not available yet</span>
-                      ) : (
-                        <>
-                          <strong>{formatNaira(s.down_payment_kobo)} down</strong>, then {s.tenures.join(", ").replace(/, (\d+)$/, " or $1")} months{lowest ? ` · from ${formatNaira(lowest)}/month` : ""}
-                        </>
-                      )}
+                      <strong>{formatNaira(s.down_payment_kobo)} down</strong>, then {s.tenures.join(", ").replace(/, (\d+)$/, " or $1")} months{lowest ? ` · from ${formatNaira(lowest)}/month` : ""}
                     </p>
                     <p className={`alt-stock small ${available ? "" : "is-out"}`}>{available ? `${available} available across ${st!.locations} location${st!.locations === 1 ? "" : "s"}` : "Out of stock"}</p>
                     <div className="alt-phone-actions">
@@ -119,7 +113,7 @@ export default async function AltphonesHome({ searchParams }: { searchParams: Pr
                       <form action={startSaleAction}>
                         <input type="hidden" name="kind" value="CREDIT" />
                         <input type="hidden" name="modelId" value={m.id} />
-                        <button className="btn btn-primary" disabled={!available || creditMissing.length > 0}>
+                        <button className="btn btn-primary" disabled={!available}>
                           <CreditCard className="icon" aria-hidden="true" /> Buy on Credit
                         </button>
                       </form>
@@ -132,12 +126,15 @@ export default async function AltphonesHome({ searchParams }: { searchParams: Pr
         )}
         {creditMissing.length > 0 && (
           <details className="alt-note">
-            <summary className="small">Why is Buy on Credit unavailable?</summary>
+            <summary className="small">Credit setup still in progress</summary>
             <ul className="small">
               {creditMissing.map((x) => (
                 <li key={x}>{x}</li>
               ))}
             </ul>
+            <p className="small muted" style={{ margin: "4px 0 0" }}>
+              You can start a credit application now; the blocked step will be available once these settings are complete.
+            </p>
           </details>
         )}
       </section>

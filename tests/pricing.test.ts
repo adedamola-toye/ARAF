@@ -1,4 +1,4 @@
-import { actAs } from "@/server/demo/scenario";
+import { actAs, co3InsuranceEvidence } from "@/server/demo/scenario";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { NAIRA, formatKobo } from "@/server/money";
@@ -290,7 +290,7 @@ describe("approved principal and booking", () => {
     await act(id, "APPROVE");
     await preparePack(id);
     await act(id, "SUBMIT_PACK");
-    await uploadDocument(await ctxFor("co3@altbank.ng"), { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "i.pdf", data: makePdf("i") });
+    await co3InsuranceEvidence(await ctxFor("co3@altbank.ng"), id);
     await act(id, "FORWARD");
     await act(id, "OKAY", { crmsLogged: true });
     const t = await openTaskOf(id);
