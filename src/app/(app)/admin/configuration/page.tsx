@@ -26,7 +26,6 @@ export default async function ConfigurationCentre() {
   const briefingOn = !!(await db.query("SELECT enabled FROM schedule_settings WHERE code = 'PERSONAL_BRIEFING'")).rows[0]?.enabled;
   const bouquetOn = await sw("BOUQUET_APPROVALS");
   const periculumSaved = !!(await db.query("SELECT 1 FROM integration_credentials WHERE provider = 'PERICULUM'")).rowCount;
-  const indicinaSaved = !!(await db.query("SELECT 1 FROM integration_credentials WHERE provider = 'INDICINA'")).rowCount;
   const photoOn = await sw("VF_TL_PHOTO_REVIEW");
   const groups: [string, Tile[]][] = [
     [
@@ -35,7 +34,6 @@ export default async function ConfigurationCentre() {
         { href: "/admin/bouquet-settings", title: "Facility Bouquet", body: "Divisional Head concurrence over many approved facilities: eligible products, size, inspections, thresholds.", status: `${bouquetOn ? "On" : "Off"} · ${bq?.eligible_products.length ? bq.eligible_products.join(", ") : "no eligible product"} · max ${bq?.max_size ?? "—"} · inspect ${bq?.min_inspections ?? "—"}` },
         { href: "/admin/feature-controls", title: "Business photograph requirement", body: "Vendor Financing Team Lead photograph (upload, or skip with a reason carried to the Unit Head).", status: photoOn ? "Required" : "Off" },
         { href: "/admin/periculum", title: "Financial Intelligence", body: "Periculum connection (secret stored encrypted, never shown), sign-in test, integration monitoring and usage.", status: periculumSaved ? "Credentials saved" : "Not set" },
-        { href: "/admin/indicina", title: "Business checks (Indicina)", body: "CAC, TIN, BVN identity and credit bureau checks on business requests: Indicina connection, sign-in test and usage.", status: indicinaSaved ? "Credentials saved" : "Not set" },
         { href: "/disbursements", title: "Disbursement controls", body: "CAD workspace: pre-disbursement checklist, holds, failed and uncertain postings. Offer acceptance: no expiry configured." },
         { href: "/admin/profile-editors", title: "Team profile editors", body: "Team Leads allowed to correct the name and business unit of people in their own team (never roles or access)." },
         { href: "/admin/schedules", title: "Weekly Performance Briefing", body: "Sunday reports (Africa/Lagos), personal briefings, preview and test send.", status: `Personal briefings ${briefingOn ? "on" : "off"}` },

@@ -18,13 +18,6 @@ import { buildFinancialReportPdf, REPORT_CATEGORY } from "@/server/domain/fi-rep
 import { decideException, recordFinalAssessment, requestException } from "@/server/domain/retail";
 import { objectStore } from "@/server/storage";
 import { addDaysToDateString, lagosDate } from "@/server/time";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { setIndicinaFetchForTests } from "@/server/integrations/indicina/client";
-import { indicinaFixtureFetch, resetIndicinaFixtures } from "@/server/integrations/indicina/fixtures";
-import { acknowledgeBusinessChecks, processBusinessChecks } from "@/server/domain/business-checks";
 
 const N = (n: number) => n * 100;
 const STATEMENT = (acct: string) => `PERICULUM-FIXTURE bank=Sterling Bank;account=${acct};name=AMINA BELLO;kind=BUSINESS;turnover=2000000;months=6;start=2026-05`;
@@ -153,49 +146,6 @@ describe("automatic report storage and the facility timeline (§22, §23, §29)"
     await savedRecommendation(db, c.a.id);
     await finalOn(c); // confirmation regenerates the report from the saved figures
     expect(await apiCalls()).toBe(before);
-  });
-});
-
-describe("business checks in the Credit Risk Report", () => {
-  const pdfText = (buf: Buffer) => {
-    const dir = mkdtempSync(path.join(tmpdir(), "araf-report-"));
-    const f = path.join(dir, "r.pdf");
-    writeFileSync(f, buf);
-    return execFileSync("pdftotext", ["-layout", f, "-"]).toString();
-  };
-  it("carries an ARAF business checks section (the vendor is never named) and is regenerated when the checks settle and when a reason is recorded", async () => {
-    const before = process.env.INDICINA_ENABLED;
-    process.env.INDICINA_ENABLED = "true";
-    resetIndicinaFixtures();
-    setIndicinaFetchForTests(indicinaFixtureFetch);
-    try {
-      const c = await analysed();
-      const v1 = (await reports(c.id)).length;
-      for (let i = 0; i < 4; i++) await processBusinessChecks(new Date(Date.now() + (10 + i * 30) * 60_000));
-      const docs = await reports(c.id);
-      expect(docs.length).toBe(v1 + 1); // one new version once every check has settled, not one per check
-      const text = pdfText(await objectStore().get(docs.at(-1)!.storage_key));
-      expect(text).toMatch(/ARAF business checks/);
-      expect(text).toMatch(/ARAF business checks \(simulated\)/);
-      expect(text).not.toMatch(/Indicina/); // the vendor is never named to staff
-      expect(text).toMatch(/CAC registration/);
-      expect(text).toMatch(/Registered at CAC as/);
-      expect(text).toMatch(/Credit bureau/);
-      expect(text).toMatch(/TEST DATA/);
-      expect(text).not.toMatch(/01234567890/); // BVNs are never printed, only their last four digits
-      // A reason recorded by the credit reviewer appears in the next version.
-      await db.query("UPDATE business_checks SET findings = '[{\"level\":\"HIGH\",\"text\":\"The BVN is on a watch list.\"}]' WHERE application_id = $1 AND check_type = 'BVN_IDENTITY'", [c.id]);
-      await acknowledgeBusinessChecks(c.analyst, c.id, "Watch-list entry relates to a namesake; cleared by Compliance on file ref C-102.");
-      const after = await reports(c.id);
-      expect(after.length).toBe(docs.length + 1);
-      const t2 = pdfText(await objectStore().get(after.at(-1)!.storage_key));
-      expect(t2).toMatch(/REASONS RECORDED TO MOVE ON/);
-      expect(t2).toMatch(/cleared by Compliance/);
-    } finally {
-      setIndicinaFetchForTests(null);
-      if (before === undefined) delete process.env.INDICINA_ENABLED;
-      else process.env.INDICINA_ENABLED = before;
-    }
   });
 });
 

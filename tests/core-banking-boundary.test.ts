@@ -21,8 +21,7 @@ const src = files(join(ROOT, "src")).map((p) => ({ path: relative(ROOT, p), text
 
 // The only server modules allowed to make outbound network calls, each reviewed: SeedFi and Paystack (AltPhones
 // integrations), Periculum statement analysis, and email delivery. None of them is Core Banking.
-// Indicina: identity, CAC/TIN and credit bureau checks only (no Core Banking, no money movement); addresses limited to *.indicina.co.
-const OUTBOUND_ALLOWLIST = ["src/server/altphones/integrations.ts", "src/server/integrations/indicina/client.ts", "src/server/integrations/periculum/client.ts", "src/server/notify/transport.ts"];
+const OUTBOUND_ALLOWLIST = ["src/server/altphones/integrations.ts", "src/server/integrations/periculum/client.ts", "src/server/notify/transport.ts"];
 
 describe("Core Banking boundary", () => {
   it("no Core Banking client, adapter or vendor SDK exists in the code or dependencies", () => {

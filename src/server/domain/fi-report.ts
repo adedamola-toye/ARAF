@@ -80,11 +80,6 @@ async function reportData(q: Db, a: AnalysisRow, now: Date): Promise<ReportData>
     intelligence: res.intelligence ?? null,
     recommendation: res.recommendation ?? null,
     review: rv ? { kind: rv.kind, actorName: rv.full_name, actorRole: rv.actor_role, at: rv.created_at, reason: rv.reason, adjustments: rv.adjustments } : null,
-    businessChecks: await (async () => {
-      const { businessChecksFor, acknowledgementsFor } = await import("./business-checks");
-      const rows = await businessChecksFor(q, a.application_id);
-      return rows.length ? { rows, acknowledgements: await acknowledgementsFor(q, a.application_id) } : null;
-    })(),
     generatedAt: now,
   };
 }
