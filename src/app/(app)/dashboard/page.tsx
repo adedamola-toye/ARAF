@@ -23,7 +23,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     redirect("/forbidden");
   }
   const sp = await searchParams;
-  const show = ["requested", "approved", "booked", "disbursed"].includes(sp.show ?? "") ? (sp.show as RetailMetricCase) : null;
+  const show = ["requested", "approved", "booked", "disbursed", "declined", "withdrawn"].includes(sp.show ?? "") ? (sp.show as RetailMetricCase) : null;
   const now = new Date();
   const products = await listProducts(db, { retailOnly: true });
   const f = { from: sp.from ?? null, to: sp.to ?? null, product: sp.product ?? null };
@@ -39,7 +39,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     p.set("show", kind);
     return `/dashboard?${p.toString()}#h-cases`;
   };
-  const caseTitle: Record<RetailMetricCase, string> = { requested: "Requested (submitted) cases", approved: "Approved (credit) cases", booked: "Booked facilities", disbursed: "Disbursed cases" };
+  const caseTitle: Record<RetailMetricCase, string> = { requested: "Requested (submitted) cases", approved: "Approved (credit) cases", booked: "Booked facilities", disbursed: "Disbursed cases", declined: "Rejected / declined cases", withdrawn: "Withdrawn cases" };
   const byProduct = new Map<string, number>();
   const byStage = new Map<string, number>();
   const byChannel = new Map<string, number>();
@@ -74,6 +74,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <Link className="metric" href={metricHref("approved")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Approved (credit)</div><div className="v tnum">{formatKobo(a.approved)}</div><div className="small muted">{a.credit_approved} fully approved</div></Link>
           <Link className="metric" href={metricHref("booked")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Booked</div><div className="v tnum">{formatKobo(a.booked)}</div><div className="small muted">{a.booked_n} facilities</div></Link>
           <Link className="metric" href={metricHref("disbursed")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Successfully disbursed</div><div className="v tnum">{formatKobo(a.disbursed)}</div><div className="small muted">{a.disbursed_n} reconciled payments</div></Link>
+          <Link className="metric" href={metricHref("declined")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Rejected / declined</div><div className="v tnum">{a.declined}</div><div className="small muted">{a.withdrawn} withdrawn</div></Link>
         </div>
       </section>
 
@@ -88,16 +89,17 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           ) : (
             <div className="table-wrap">
               <table className="data small">
-                <thead><tr><th scope="col">Request</th><th scope="col">Customer</th><th scope="col">Product</th><th scope="col" className="num">Requested</th><th scope="col">Stage</th><th scope="col">Status</th></tr></thead>
+                <thead><tr><th scope="col">Request</th><th scope="col">Customer</th><th scope="col">Product</th><th scope="col" className="num">Requested</th><th scope="col">Stage</th><th scope="col">Status</th><th scope="col">Rejected by</th></tr></thead>
                 <tbody>
                   {cases.map((c) => (
                     <tr key={c.id}>
                       <td><Link className="mono" href={`/requests/${c.id}`}>{c.ref}</Link></td>
-                      <td>{c.customer_name ?? "�"}</td>
+                      <td>{c.customer_name ?? "—"}</td>
                       <td>{c.product}</td>
                       <td className="num">{formatKobo(Number(c.requested_kobo))}</td>
                       <td className="small">{STAGE_LABELS[c.stage as Stage] ?? c.stage}</td>
                       <td className="small">{c.status.toLowerCase().replace(/_/g, " ")}</td>
+                      <td className="small">{c.rejected_by ? `${c.rejected_by} (${ROLE_LABELS[c.rejected_role as Role] ?? c.rejected_role})` : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -124,7 +126,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               <span className="small">{i === 0 ? "" : pct(v as number, arr[0][1] as number)}</span>
             </div>
           ))}
-          <div className="funnel-step"><span className="small muted">Declined · withdrawn</span><strong>{a.declined} · {a.withdrawn}</strong></div>
+          <div className="funnel-step"><span className="small muted">Declined · withdrawn</span><strong><Link href={metricHref("declined")}>{a.declined}</Link> · <Link href={metricHref("withdrawn")}>{a.withdrawn}</Link></strong></div>
         </div>
       </section>
 

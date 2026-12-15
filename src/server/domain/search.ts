@@ -13,6 +13,7 @@ export interface SearchHit {
   stage: string;
   requested_amount_kobo: string | null;
   updated_at: Date;
+  legacy_ref: string | null;
 }
 
 export async function searchRequests(q: Db, staffId: string, raw: string, limit = 25): Promise<SearchHit[]> {
@@ -21,8 +22,11 @@ export async function searchRequests(q: Db, staffId: string, raw: string, limit 
   const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const candidates = (
     await q.query<SearchHit>(
-      `SELECT id, ref, customer_name, product_label, stage, requested_amount_kobo, updated_at FROM applications
-        WHERE ref ILIKE $1 OR customer_name ILIKE $1 ORDER BY (upper(ref) = upper($2)) DESC, updated_at DESC LIMIT 200`,
+      `SELECT id, ref, customer_name, product_label, stage, requested_amount_kobo, updated_at,
+              originator->>'legacyRef' AS legacy_ref
+         FROM applications
+        WHERE ref ILIKE $1 OR originator->>'legacyRef' ILIKE $1 OR customer_name ILIKE $1
+        ORDER BY (upper(ref) = upper($2)) DESC, updated_at DESC LIMIT 200`,
       [like, term],
     )
   ).rows;

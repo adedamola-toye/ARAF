@@ -195,6 +195,9 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           <div className="case-title">
             <h1>{app.ref}</h1>
             <StageChip stage={app.stage as Stage} status={app.status} />
+            {app.originator?.legacyRef && app.originator.legacyRef !== app.ref && (
+              <span className="badge badge-blue" title={`Imported legacy WakeelBoost case; original reference ${app.originator.legacyRef}`}>Legacy import · original ref {app.originator.legacyRef}</span>
+            )}
             {app.route && <span className="badge badge-blue">Route {app.route}</span>}
             {app.product_label && <span className="badge badge-yellow">{app.product_label}</span>}
             {app.suspended_at && <span className="badge badge-red">Suspended</span>}
