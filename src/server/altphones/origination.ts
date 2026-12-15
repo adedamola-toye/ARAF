@@ -191,7 +191,7 @@ export async function runCreditCheck(ctx: Ctx, id: string, p: CreditCheckInput) 
       checkLock(app, p.lockVersion);
       if (app.seedfi_status === "COMPLETED") throw conflict("The credit assessment for this application is complete. Start a new sale for a different customer.");
       const s = await currentSettings(tx);
-      if (s.score_pass_min === null || s.score_fair_min === null) throw gate("Seed Score bands are not configured. A Super Admin must record them from the approved credit policy.");
+      if (s.score_pass_min === null || s.score_fair_min === null) throw gate("Credit score bands are not configured. A Super Admin must record them from the approved credit policy.");
       app = await transition(tx, ctx, app, {
         action: "CREDIT_CHECK_REQUESTED",
         role: app.originator_role,
@@ -219,12 +219,12 @@ export async function runCreditCheck(ctx: Ctx, id: string, p: CreditCheckInput) 
   const bureau = creditBureau();
   let result: CreditResult | null = null;
   let failure: string | null = null;
-  if (!bureau) failure = "SeedFi is not configured. The credit check cannot be run until the integration is set up.";
+  if (!bureau) failure = "The credit check is not configured. It cannot be run until the integration is set up.";
   else {
     try {
       result = await bureau.assess({ customerId, firstName: v.first, lastName: v.last, bvn, dateOfBirth: v.dob, phone: v.phone, gender: v.gender, loanDurationMonths: pre.app.tenure_months ?? null });
     } catch (e) {
-      failure = e instanceof IntegrationUnavailable ? e.message : "The SeedFi request failed.";
+      failure = e instanceof IntegrationUnavailable ? e.message : "The credit check request failed.";
       if (!(e instanceof IntegrationUnavailable)) console.error("[altphones] SeedFi failure", e);
     }
   }
@@ -254,7 +254,7 @@ export async function runCreditCheck(ctx: Ctx, id: string, p: CreditCheckInput) 
       },
       details: { reference: result.reference, isDummyData: result.isDummyData, reviewedScore: result.score, overallScore: result.overallScore, hasCreditHistory: result.hasCreditHistory, outcome, bands },
     });
-    return { outcome, message: outcome === "FAIL" ? `Seed Score ${result.score}: below the approval threshold. This credit application has been closed.` : `Seed Score ${result.score}: ${outcome === "PASS" ? "Pass" : "Fair"}.`, lockVersion: app.lock_version };
+    return { outcome, message: outcome === "FAIL" ? `Credit score ${result.score}: below the approval threshold. This credit application has been closed.` : `Credit score ${result.score}: ${outcome === "PASS" ? "Pass" : "Fair"}.`, lockVersion: app.lock_version };
   });
 }
 

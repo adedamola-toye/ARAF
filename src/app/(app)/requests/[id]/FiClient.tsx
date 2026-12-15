@@ -39,7 +39,7 @@ function PasswordFields({ docs, prefix }: { docs: Doc[]; prefix: string }) {
             <input id={`${prefix}-${d.id}`} name={`pw_${d.id}`} type="password" autoComplete="off" placeholder="Leave blank if the file is not protected" />
           </div>
         ))}
-        <span className="hint">Passwords are encrypted, sent only to Periculum with the file, and cleared once it is accepted.</span>
+        <span className="hint">Passwords are encrypted, sent only to the statement analysis service with the file, and cleared once it is accepted.</span>
       </div>
     </details>
   );
@@ -141,7 +141,7 @@ export function ManualAssessmentRequest({ applicationId, evidence }: { applicati
       <input type="hidden" name="type" value="MANUAL_ASSESSMENT" />
       <div className="field">
         <label htmlFor="ma-reason">Why the automated assessment cannot be used</label>
-        <textarea id="ma-reason" name="reason" required minLength={10} rows={3} placeholder="e.g. Periculum has been unavailable since 09:00; incident reference …" />
+        <textarea id="ma-reason" name="reason" required minLength={10} rows={3} placeholder="e.g. Statement analysis has been unavailable since 09:00; incident reference …" />
       </div>
       <fieldset className="subfield">
         <legend>Supporting evidence (upload it under Documents first)</legend>

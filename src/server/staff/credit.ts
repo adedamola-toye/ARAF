@@ -1,5 +1,5 @@
 /**
- * SeedFi credit check on the Staff Request route: the applicant enters their BVN and BVN details before
+ * ARAF credit check on the Staff Request route: the applicant enters their BVN and BVN details before
  * submitting. Pass or Fair lets the request be submitted; Fail declines it. A check is valid for 30 days.
  */
 import type { Db } from "../db";
@@ -17,7 +17,7 @@ export async function latestStaffCheck(q: Db, requestId: string): Promise<Credit
 /** Null when the applicant has a current Pass or Fair. */
 export async function staffCreditProblem(q: Db, requestId: string, now: Date): Promise<string | null> {
   const c = await latestStaffCheck(q, requestId);
-  return isCurrentPass(c, c?.bvn_hash ?? null, now) ? null : "Run the SeedFi credit check with your BVN.";
+  return isCurrentPass(c, c?.bvn_hash ?? null, now) ? null : "Run the ARAF credit check with your BVN.";
 }
 
 export async function runStaffCreditCheck(ctx: Ctx, id: string, p: PersonInput & { bvn: string }) {
@@ -42,12 +42,12 @@ export async function runStaffCreditCheck(ctx: Ctx, id: string, p: PersonInput &
     );
     const details = { bvnLast4: v.bvn.slice(-4), outcome: r.outcome, score: r.score, overallScore: r.overallScore, error: r.error };
     if (r.outcome === "FAIL") {
-      await transition(tx, ctx, req, { action: "CREDIT_CHECK_FAILED", to: "DECLINED", role: "STAFF_APPLICANT", outcome: "DECLINED", comments: `SeedFi Seed Score ${r.score} is below the Fair threshold.`, details });
+      await transition(tx, ctx, req, { action: "CREDIT_CHECK_FAILED", to: "DECLINED", role: "STAFF_APPLICANT", outcome: "DECLINED", comments: `Credit score ${r.score} is below the Fair threshold.`, details });
     } else {
       await transition(tx, ctx, req, { action: r.status === "COMPLETED" ? "CREDIT_CHECK_COMPLETED" : "CREDIT_CHECK_UNAVAILABLE", role: "STAFF_APPLICANT", details });
     }
     const message =
-      r.status === "UNAVAILABLE" ? `Integration unavailable — not assessed. ${r.error}` : r.outcome === "FAIL" ? `Seed Score ${r.score}: Fail. This request has been declined.` : `Seed Score ${r.score}: ${r.outcome === "PASS" ? "Pass" : "Fair"}. You can submit your request.`;
+      r.status === "UNAVAILABLE" ? `Integration unavailable — not assessed. ${r.error}` : r.outcome === "FAIL" ? `Credit score ${r.score}: Fail. This request has been declined.` : `Credit score ${r.score}: ${r.outcome === "PASS" ? "Pass" : "Fair"}. You can submit your request.`;
     return { outcome: r.outcome ?? "UNAVAILABLE", message };
   });
 }

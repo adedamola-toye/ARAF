@@ -86,8 +86,8 @@ export default async function PayWithArafCase({ params }: { params: Promise<{ id
               ["Merchant", `${c.partner_name ?? c.partner_code} · order ${c.merchant_order_ref}`],
               ["BVN", txt(cust.verified_bvn)],
               ["Income profile", txt(c.income_profile)],
-              ["SeedFi", seed.reference ? `${txt(seed.band)} band · obligations ${formatNaira(seed.bureau_monthly_obligations_kobo as string)} / month` : "Not provided"],
-              ["Periculum", peri.reference ? `Average inflow ${formatNaira(peri.average_inflow_kobo as string)} · ${txt(peri.statement_quality)}` : "Not provided"],
+              ["Credit check", seed.reference ? `${txt(seed.band)} band · obligations ${formatNaira(seed.bureau_monthly_obligations_kobo as string)} / month` : "Not provided"],
+              ["Statement analysis", peri.reference ? `Average inflow ${formatNaira(peri.average_inflow_kobo as string)} · ${txt(peri.statement_quality)}` : "Not provided"],
               ["Affordability rule", RULES[String(aff.repayment_ceiling)] ?? txt(aff.repayment_ceiling)],
               ["Repayment capacity", formatNaira(aff.capacity_kobo as string)],
             ]}

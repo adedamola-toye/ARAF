@@ -88,7 +88,7 @@ export async function assessmentGate(tx: Tx, appId: string, rules: ProfileRules 
     : latest.status !== "COMPLETED"
       ? `The latest analysis is ${latest.status.toLowerCase().replace(/_/g, " ")}.`
       : "The statements changed after the latest analysis.";
-  throw gate(`A current financial assessment is required for this product before credit approval. ${why} Run Automatic Statement Analysis, or request a Manual Financial Assessment exception if Periculum cannot be used.`);
+  throw gate(`A current financial assessment is required for this product before credit approval. ${why} Run Automatic Statement Analysis, or request a Manual Financial Assessment exception if statement analysis cannot be used.`);
 }
 
 export interface ReviewAdjustment {

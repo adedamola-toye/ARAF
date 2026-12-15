@@ -217,7 +217,7 @@ export async function buildDhReport(q: Db, p: DhPeriod, now: Date) {
   const awaiting = facts.filter((x) => x.awaitingRmConfirmation);
   const controlsTitle = "5. CONTROLS";
   const controlsRows: [string, string, string][] = [
-    ["SeedFi credit-score exceptions raised", String(await count(exSql, p.weekStart)), String(await count(exSql, p.monthStart))],
+    ["Credit-score exceptions raised", String(await count(exSql, p.weekStart)), String(await count(exSql, p.monthStart))],
     ["Invoice confirmations completed", String(await count(icSql, p.weekStart)), String(await count(icSql, p.monthStart))],
     ["Invoice confirmations pending now", String(icPending), ""],
     ["Awaiting RM disbursement confirmation now", `${awaiting.length}${awaiting.filter((x) => x.missingEvidence).length ? ` (${awaiting.filter((x) => x.missingEvidence).length} without evidence)` : ""}`, ""],

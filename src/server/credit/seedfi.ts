@@ -1,5 +1,5 @@
 /**
- * Shared SeedFi credit check (Seed Score) for every route: Altphones (Delight Officer / Smile Associate),
+ * Shared ARAF credit check (Seed Score) for every route: Altphones (Delight Officer / Smile Associate),
  * the Relationship Manager retail route and Staff Request. The bands are the Seed Score bands in the current
  * Altphones settings (set by a Super Admin): Pass, Fair (both continue) or Fail (the request stops).
  */
@@ -61,7 +61,7 @@ export interface SeedfiOutcome {
 /** The current Seed Score bands; refuses when they are not configured. */
 export async function scoreBands(q: Db) {
   const s = await currentSettings(q);
-  if (s.score_pass_min === null || s.score_fair_min === null) throw gate("Seed Score bands are not configured. A Super Admin must record them in Altphones settings → Credit policy and routing.");
+  if (s.score_pass_min === null || s.score_fair_min === null) throw gate("Credit score bands are not configured. A Super Admin must record them in Altphones settings → Credit policy and routing.");
   return { passMin: Number(s.score_pass_min), fairMin: Number(s.score_fair_min), settingsVersion: s.version };
 }
 
@@ -71,7 +71,7 @@ export async function callSeedfi(q: Db, p: { bvn: string; first: string; last: s
   const customerId = seedfiCustomerId(p.bvn);
   const bureau = creditBureau();
   const base = { customerId, bands: null, details: {}, outcome: null, score: null, overallScore: null, hasHistory: null };
-  if (!bureau) return { ...base, status: "UNAVAILABLE", error: "SeedFi is not configured. The credit check cannot be run until the integration is set up." };
+  if (!bureau) return { ...base, status: "UNAVAILABLE", error: "The credit check is not configured. It cannot be run until the integration is set up." };
   try {
     const r = await bureau.assess({ customerId, firstName: p.first, lastName: p.last, bvn: p.bvn, dateOfBirth: p.dob, phone: p.phone, gender: p.gender, loanDurationMonths: p.tenureMonths ?? null });
     const outcome = mapScore(r.score, bands.passMin, bands.fairMin)!;
@@ -88,7 +88,7 @@ export async function callSeedfi(q: Db, p: { bvn: string; first: string; last: s
     };
   } catch (e) {
     if (!(e instanceof IntegrationUnavailable)) console.error("[credit] SeedFi failure", e);
-    return { ...base, status: "UNAVAILABLE", error: e instanceof IntegrationUnavailable ? e.message : "The SeedFi request failed." };
+    return { ...base, status: "UNAVAILABLE", error: e instanceof IntegrationUnavailable ? e.message : "The credit check request failed." };
   }
 }
 

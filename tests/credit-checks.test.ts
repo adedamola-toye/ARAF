@@ -39,8 +39,8 @@ describe("Relationship Manager route — SeedFi credit check", () => {
   it("blocks submission until the initiator runs the check; a Pass continues, a Fair needs Proceed with Reason", async () => {
     const id = await draft();
     const rm = await ctxFor("rm.bola@altbank.ng");
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Run the SeedFi credit check for Amina Bello/);
-    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready|SeedFi credit check/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/Run the ARAF credit check for Amina Bello/);
+    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready|ARAF credit check/);
     await expect(runRetailCreditCheck(await ctxFor("tl.lagos@altbank.ng"), id, "APPLICANT", CREDIT_PERSON)).rejects.toMatchObject({ code: "FORBIDDEN" });
     bureau.score = 560; // Fair (530–619)
     const r = await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
@@ -52,7 +52,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     bureau.score = 700; // Pass (620+), checked a minute later
     expect((await runRetailCreditCheck(await ctxFor("rm.bola@altbank.ng", new Date(rm.now.getTime() + 60_000)), id, "APPLICANT", CREDIT_PERSON)).outcome).toBe("PASS");
     const after = await retailReadiness(db, id, new Date());
-    expect(after.blockers.join(" ")).not.toMatch(/SeedFi/);
+    expect(after.blockers.join(" ")).not.toMatch(/credit check/i);
     await submitApplication(rm, id, randomUUID());
     expect((await appRow(id)).stage).not.toBe("DRAFT");
   });
@@ -62,7 +62,7 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     const rm = await ctxFor("rm.bola@altbank.ng");
     setCreditBureauForTests(null);
     expect((await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON)).outcome).toBe("UNAVAILABLE");
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/SeedFi/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/credit check/i);
     setCreditBureauForTests(new TestBureau(500)); // below 530
     const r = await runRetailCreditCheck(rm, id, "APPLICANT", CREDIT_PERSON);
     expect(r.outcome).toBe("FAIL");
@@ -88,9 +88,9 @@ describe("Relationship Manager route — SeedFi credit check", () => {
     expect(st.every((p) => p.key.startsWith("DIRECTOR:"))).toBe(true);
     const rm = await ctxFor("rm.bola@altbank.ng");
     await runRetailCreditCheck(rm, id, st[0].key, CREDIT_PERSON);
-    if (st.length > 1) expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/SeedFi/);
+    if (st.length > 1) expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).toMatch(/credit check/i);
     for (const p of st.slice(1)) await runRetailCreditCheck(rm, id, p.key, CREDIT_PERSON);
-    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).not.toMatch(/SeedFi/);
+    expect((await retailReadiness(db, id, new Date())).blockers.join(" ")).not.toMatch(/credit check/i);
   });
 });
 

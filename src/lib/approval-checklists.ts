@@ -97,7 +97,7 @@ export const CHECKLISTS = {
     ["WITHIN_AUTHORITY", "This business approval is within my authority (it is not a credit approval)."],
   ]),
   ALT_BPM: c("ALT_BPM", 1, "BPM review (Altphones)", [
-    ["CUSTOMER_REVIEWED", "The customer details and Seed Score result have been reviewed."],
+    ["CUSTOMER_REVIEWED", "The customer details and credit score result have been reviewed."],
     ["PAYMENT_MANDATES", "The down payment and both debit mandates are confirmed."],
     ["LOCATION_DEVICE", "The selling location and the reserved phone are correct."],
   ]),

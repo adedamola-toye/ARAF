@@ -101,7 +101,7 @@ export function FinalAssessmentForm({
       {v && (
         <div className={`alert ${v.testData ? "alert-warn" : "alert-info"}`} role="note">
           <span>
-            {v.testData ? <strong>Test data: not a Periculum result. </strong> : null}
+            {v.testData ? <strong>Test data: not a live analysis result. </strong> : null}
             Pre-filled from Automatic Statement Analysis v{v.version}. Confirm the figures, or change them and give the reason. The verified originals stay on the analysis.
             {v.recommendedPrincipal && Number(principal) !== Number(v.recommendedPrincipal) && (
               <>

@@ -1,5 +1,5 @@
 /**
- * SeedFi credit check on the Relationship Manager retail route. The initiator runs it before submission on the
+ * ARAF credit check on the Relationship Manager retail route. The initiator runs it before submission on the
  * applicant (individual or enterprise proprietor) or, for a limited company, on each director, using the BVN
  * already captured in the draft. Every request goes through SeedFi on ARAF; there is no offline route.
  *   Pass: submitted as normal.
@@ -85,7 +85,7 @@ export async function currentLowScores(q: Db, appId: string, now: Date): Promise
  * Blockers for submission. A current Pass continues; a Fair or Fail needs the RM's recorded reason first.
  *
  * The gate applies to the first submission. A request that was already submitted (for example one returned to the
- * RM for a correction at the offer and contract pack stage) keeps the SeedFi result it went through with: its
+ * RM for a correction at the offer and contract pack stage) keeps the credit check result it went through with: its
  * resubmission is not blocked again by that result or by the 30-day validity. Only a person whose BVN changed in the
  * correction, and so has no completed check for the BVN now on the request, needs a new check.
  */
@@ -98,20 +98,20 @@ export async function retailCreditBlockers(q: Db, appId: string, now: Date): Pro
     if (!p.bvnHash) continue;
     if (submitted) {
       const checked = (await q.query("SELECT 1 FROM credit_checks WHERE application_id = $1 AND person_key = $2 AND bvn_hash = $3 AND status = 'COMPLETED' LIMIT 1", [appId, p.key, p.bvnHash])).rowCount;
-      if (!checked) out.push(`The BVN for ${p.label} changed. Run the SeedFi credit check for the new BVN.`);
+      if (!checked) out.push(`The BVN for ${p.label} changed. Run the ARAF credit check for the new BVN.`);
       continue;
     }
     if (p.needsReason) {
       if (justified) continue;
       out.push(
         p.latest?.outcome === "FAIR"
-          ? `SeedFi returned a Fair result for ${p.label}. Give your justification under Proceed with Reason to submit the request.`
-          : `SeedFi returned a Fail result for ${p.label}. Give your reason under Proceed with Reason to submit the request; each reviewer must concur with it before the request moves forward.`,
+          ? `The credit check returned a Fair result for ${p.label}. Give your justification under Proceed with Reason to submit the request.`
+          : `The credit check returned a Fail result for ${p.label}. Give your reason under Proceed with Reason to submit the request; each reviewer must concur with it before the request moves forward.`,
       );
       continue;
     }
     if (p.current) continue;
-    out.push(`Run the SeedFi credit check for ${p.label}.`);
+    out.push(`Run the ARAF credit check for ${p.label}.`);
   }
   return out;
 }
@@ -156,16 +156,16 @@ export async function runRetailCreditCheck(ctx: Ctx, appId: string, personKey: s
     });
     if (r.outcome === "FAIL" || r.outcome === "FAIR") {
       // Fair or Fail: the request stays open. The RM may Proceed with Reason; the original result is kept as returned.
-      await audit(tx, ctx, { action: "CREDIT_CHECK_LOW_SCORE", actorRole: app.initiator_role, applicationId: app.id, reason: `Seed Score ${r.score} for ${label} is in the ${r.outcome === "FAIR" ? "Fair" : "low-score"} band.`, details: { person: label, score: r.score } });
+      await audit(tx, ctx, { action: "CREDIT_CHECK_LOW_SCORE", actorRole: app.initiator_role, applicationId: app.id, reason: `Credit score ${r.score} for ${label} is in the ${r.outcome === "FAIR" ? "Fair" : "low-score"} band.`, details: { person: label, score: r.score } });
     }
     const message =
       r.status === "UNAVAILABLE"
         ? `Integration unavailable — not assessed. ${r.error}`
         : r.outcome === "FAIL" || r.outcome === "FAIR"
           ? r.outcome === "FAIR"
-            ? `Seed Score ${r.score} for ${label}: Fair. Give your justification under Proceed with Reason, then submit.`
-            : `Seed Score ${r.score} for ${label}: Fail. Give your reason under Proceed with Reason, then submit; each reviewer must concur with it.`
-          : `Seed Score ${r.score} for ${label}: Pass. You can submit your request.`;
+            ? `Credit score ${r.score} for ${label}: Fair. Give your justification under Proceed with Reason, then submit.`
+            : `Credit score ${r.score} for ${label}: Fail. Give your reason under Proceed with Reason, then submit; each reviewer must concur with it.`
+          : `Credit score ${r.score} for ${label}: Pass. You can submit your request.`;
     return { outcome: r.outcome ?? "UNAVAILABLE", message };
   });
 }

@@ -107,7 +107,7 @@ export function parseSeedScore(body: unknown, customerId: string): CreditResult 
   const overall = num(cs.overall_seedfi_score);
   const reviewed = Number.isFinite(num(cs.reviewed_seedfi_score)) ? num(cs.reviewed_seedfi_score) : overall;
   const inRange = (n: number) => Number.isFinite(n) && n >= SEED_SCORE_MIN && n <= SEED_SCORE_MAX;
-  if (!inRange(overall) || !inRange(reviewed)) throw new IntegrationUnavailable("SeedFi", "SeedFi returned a response without a valid Seed Score (280–800).");
+  if (!inRange(overall) || !inRange(reviewed)) throw new IntegrationUnavailable("SeedFi", "The credit check returned a response without a valid credit score (280–800).");
   const components: Record<string, unknown> = {};
   for (const k of ["payment_history", "depth_of_credit", "open_credit", "demographics"]) if (cs[k] && typeof cs[k] === "object") components[k] = cs[k];
   const validity = cs.validity_date ?? data.validity_date;
@@ -128,7 +128,7 @@ export function seedfiPhone(e164: string) {
 }
 
 class SeedfiHttp implements CreditBureau {
-  readonly name = "SeedFi";
+  readonly name = "ARAF credit check";
   async assess(input: CreditInput): Promise<CreditResult> {
     const c = config.seedfi;
     const body: Record<string, unknown> = {
@@ -141,7 +141,7 @@ class SeedfiHttp implements CreditBureau {
       gender: input.gender,
     };
     if (input.loanDurationMonths) body.loan_duration_in_month = input.loanDurationMonths;
-    const res = await call("SeedFi", `${c.baseUrl}${c.assessPath}`, {
+    const res = await call("The credit check service", `${c.baseUrl}${c.assessPath}`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json", "x-api-key": c.apiKey },
       body: JSON.stringify(body),

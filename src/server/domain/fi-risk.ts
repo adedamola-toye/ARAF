@@ -50,7 +50,7 @@ export interface RiskIndicator {
   level: RiskLevel;
   value: string;
   evidence: string;
-  source: "Periculum" | "ARAF" | "SeedFi" | "Periculum Blacklist Search";
+  source: "ARAF Statement Analysis" | "ARAF" | "ARAF credit check" | "ARAF bureau search";
 }
 
 export interface RiskProfile {
@@ -160,7 +160,7 @@ export function assessRisk(p: {
       level: lenders >= T.lendersHigh ? "HIGH" : lenders >= T.lendersWatch ? "WATCH" : "LOW",
       value: lenders ? `${lenders} lender${lenders === 1 ? "" : "s"}` : "None seen",
       evidence: lenders ? `Repayments of ${naira(fi.obligations.detectedMonthlyKobo)} a month to ${fi.obligations.lenders.join(", ")}.` : "No loan repayments identified in the statements.",
-      source: "Periculum",
+      source: "ARAF Statement Analysis",
     });
     add({
       key: "LOAN_PROCEEDS",
@@ -169,13 +169,13 @@ export function assessRisk(p: {
       level: fi.totals.loanProceedsKobo > 0 ? "WATCH" : "LOW",
       value: fi.totals.loanProceedsKobo > 0 ? naira(fi.totals.loanProceedsKobo) : "None",
       evidence: fi.totals.loanProceedsKobo > 0 ? "Loan disbursements were credited; they are excluded from income." : "No loan disbursements identified.",
-      source: "Periculum",
+      source: "ARAF Statement Analysis",
     });
   }
   const lti = reported("loanToInflowPct");
   if (lti.length) {
     const max = Math.max(...lti.map((s) => s.loanToInflowPct!));
-    add({ key: "LOAN_TO_INFLOW", category: "AFFORDABILITY", label: "Loans as a share of inflow", level: max >= 30 ? "HIGH" : max >= 10 ? "WATCH" : "LOW", value: `${max.toFixed(1)}%`, evidence: "Highest loanToInflowRate across the statements.", source: "Periculum" });
+    add({ key: "LOAN_TO_INFLOW", category: "AFFORDABILITY", label: "Loans as a share of inflow", level: max >= 30 ? "HIGH" : max >= 10 ? "WATCH" : "LOW", value: `${max.toFixed(1)}%`, evidence: "Highest loanToInflowRate across the statements.", source: "ARAF Statement Analysis" });
   }
 
   // ---- account conduct
@@ -192,23 +192,23 @@ export function assessRisk(p: {
       level: rate >= T.gamblingRateHighPct ? "HIGH" : n > 0 || rate > 0 || flagged ? "WATCH" : "LOW",
       value: n || rate ? `${n} transaction${n === 1 ? "" : "s"}${rate ? ` · rate ${rate.toFixed(1)}%` : ""}` : "None seen",
       evidence: n || rate ? `Betting activity reported on ${list(S.filter((s) => (s.bettingTransactions ?? 0) > 0 || (s.gamblingRatePct ?? 0) > 0)) || "the statements"}.` : "No betting transactions reported.",
-      source: "Periculum",
+      source: "ARAF Statement Analysis",
     });
-  } else add({ key: "GAMBLING", category: "CONDUCT", label: "Gambling and betting", level: "NOT_REPORTED", value: "Not reported", evidence: "Periculum did not return gambling fields.", source: "Periculum" });
+  } else add({ key: "GAMBLING", category: "CONDUCT", label: "Gambling and betting", level: "NOT_REPORTED", value: "Not reported", evidence: "Statement analysis did not return gambling fields.", source: "ARAF Statement Analysis" });
   const rc = reported("returnedCheques");
   if (rc.length) {
     const n = rc.reduce((t, s) => t + (s.returnedCheques ?? 0), 0);
-    add({ key: "RETURNED_CHEQUES", category: "CONDUCT", label: "Returned cheques", level: n > 0 ? "HIGH" : "LOW", value: String(n), evidence: n ? `Returned cheques on ${list(rc.filter((s) => (s.returnedCheques ?? 0) > 0))}.` : "No returned cheques reported.", source: "Periculum" });
-  } else add({ key: "RETURNED_CHEQUES", category: "CONDUCT", label: "Returned cheques", level: "NOT_REPORTED", value: "Not reported", evidence: "Periculum did not return this field.", source: "Periculum" });
+    add({ key: "RETURNED_CHEQUES", category: "CONDUCT", label: "Returned cheques", level: n > 0 ? "HIGH" : "LOW", value: String(n), evidence: n ? `Returned cheques on ${list(rc.filter((s) => (s.returnedCheques ?? 0) > 0))}.` : "No returned cheques reported.", source: "ARAF Statement Analysis" });
+  } else add({ key: "RETURNED_CHEQUES", category: "CONDUCT", label: "Returned cheques", level: "NOT_REPORTED", value: "Not reported", evidence: "Statement analysis did not return this field.", source: "ARAF Statement Analysis" });
   const sw = reported("accountSweep");
   if (sw.length) {
     const hit = sw.filter((s) => s.accountSweep);
-    add({ key: "SWEEP", category: "CONDUCT", label: "Account sweeping / recycling of funds", level: hit.length ? "WATCH" : "LOW", value: hit.length ? "Seen" : "Not seen", evidence: hit.length ? `Funds appear to be recycled on ${list(hit)}; turnover may overstate real activity.` : "No sweeping pattern reported.", source: "Periculum" });
+    add({ key: "SWEEP", category: "CONDUCT", label: "Account sweeping / recycling of funds", level: hit.length ? "WATCH" : "LOW", value: hit.length ? "Seen" : "Not seen", evidence: hit.length ? `Funds appear to be recycled on ${list(hit)}; turnover may overstate real activity.` : "No sweeping pattern reported.", source: "ARAF Statement Analysis" });
   }
   const lb = reported("lowBalanceDaysPct");
   if (lb.length) {
     const max = Math.max(...lb.map((s) => s.lowBalanceDaysPct!));
-    add({ key: "LOW_BALANCE", category: "CONDUCT", label: "Days with balance under ₦10,000", level: max > T.lowBalanceDaysWatchPct ? "WATCH" : "LOW", value: `${max.toFixed(0)}% of days`, evidence: "Highest share across the statements.", source: "Periculum" });
+    add({ key: "LOW_BALANCE", category: "CONDUCT", label: "Days with balance under ₦10,000", level: max > T.lowBalanceDaysWatchPct ? "WATCH" : "LOW", value: `${max.toFixed(0)}% of days`, evidence: "Highest share across the statements.", source: "ARAF Statement Analysis" });
   }
   if (fi && fi.monthly.netCashFlowKobo !== null)
     add({
@@ -237,7 +237,7 @@ export function assessRisk(p: {
     const irr = reported("inflowIrregularityPct");
     if (irr.length) {
       const max = Math.max(...irr.map((s) => s.inflowIrregularityPct!));
-      add({ key: "IRREGULARITY", category: "STABILITY", label: "Irregular inflows", level: max > T.inflowIrregularityWatchPct ? "WATCH" : "LOW", value: `${max.toFixed(0)}%`, evidence: "Highest percentOfInflowIrregularity across the statements.", source: "Periculum" });
+      add({ key: "IRREGULARITY", category: "STABILITY", label: "Irregular inflows", level: max > T.inflowIrregularityWatchPct ? "WATCH" : "LOW", value: `${max.toFixed(0)}%`, evidence: "Highest percentOfInflowIrregularity across the statements.", source: "ARAF Statement Analysis" });
     }
     if (fi.customerType === "SALARIED")
       add({
@@ -247,7 +247,7 @@ export function assessRisk(p: {
         level: !fi.salary.detected ? "HIGH" : fi.salary.missedMonths.length ? "WATCH" : "LOW",
         value: fi.salary.detected ? `${fi.salary.monthsWithSalary} of ${fi.assessmentMonths.length} months` : "No salary seen",
         evidence: fi.salary.detected ? `${fi.salary.payers.join(", ") || "Employer"}${fi.salary.missedMonths.length ? `; missed ${fi.salary.missedMonths.join(", ")}` : "; paid every month"}.` : "No salary credits identified.",
-        source: "Periculum",
+        source: "ARAF Statement Analysis",
       });
     add({
       key: "COVERAGE",
@@ -274,21 +274,21 @@ export function assessRisk(p: {
       source: "ARAF",
     });
   }
-  if (p.altered?.length) add({ key: "ALTERED", category: "INTEGRITY", label: "Possible alteration flagged by Periculum", level: "HIGH", value: `${p.altered.length} file${p.altered.length === 1 ? "" : "s"}`, evidence: `${p.altered.join(", ")} excluded until verified with the issuing bank.`, source: "Periculum" });
+  if (p.altered?.length) add({ key: "ALTERED", category: "INTEGRITY", label: "Possible alteration flagged by statement analysis", level: "HIGH", value: `${p.altered.length} file${p.altered.length === 1 ? "" : "s"}`, evidence: `${p.altered.join(", ")} excluded until verified with the issuing bank.`, source: "ARAF Statement Analysis" });
   const ed = reported("pdfEditedAfterCreation");
   if (ed.length) {
     const hit = ed.filter((s) => s.pdfEditedAfterCreation);
-    add({ key: "PDF_EDITED", category: "INTEGRITY", label: "PDF modified after it was created", level: hit.length ? "HIGH" : "LOW", value: hit.length ? `${hit.length} file${hit.length === 1 ? "" : "s"}` : "No", evidence: hit.length ? `Check ${list(hit)} with the issuing bank.` : "Creation and modification dates match.", source: "Periculum" });
+    add({ key: "PDF_EDITED", category: "INTEGRITY", label: "PDF modified after it was created", level: hit.length ? "HIGH" : "LOW", value: hit.length ? `${hit.length} file${hit.length === 1 ? "" : "s"}` : "No", evidence: hit.length ? `Check ${list(hit)} with the issuing bank.` : "Creation and modification dates match.", source: "ARAF Statement Analysis" });
   }
   const pc = reported("parsingConfidence");
   if (pc.length) {
     const min = Math.min(...pc.map((s) => s.parsingConfidence!));
-    add({ key: "PARSING", category: "INTEGRITY", label: "Reading confidence", level: min < T.parsingConfidenceHigh ? "HIGH" : min < T.parsingConfidenceWatch ? "WATCH" : "LOW", value: `${Math.round(min * 100)}%`, evidence: "Lowest confidenceOnParsing across the statements.", source: "Periculum" });
+    add({ key: "PARSING", category: "INTEGRITY", label: "Reading confidence", level: min < T.parsingConfidenceHigh ? "HIGH" : min < T.parsingConfidenceWatch ? "WATCH" : "LOW", value: `${Math.round(min * 100)}%`, evidence: "Lowest confidenceOnParsing across the statements.", source: "ARAF Statement Analysis" });
   }
   const mt = reported("missingTransactions");
   if (mt.length) {
     const n = mt.reduce((t, s) => t + (s.missingTransactions ?? 0), 0);
-    add({ key: "MISSING", category: "INTEGRITY", label: "Missing transactions", level: n > 0 ? "WATCH" : "LOW", value: String(n), evidence: n ? `Gaps reported on ${list(mt.filter((s) => (s.missingTransactions ?? 0) > 0))}.` : "No gaps reported.", source: "Periculum" });
+    add({ key: "MISSING", category: "INTEGRITY", label: "Missing transactions", level: n > 0 ? "WATCH" : "LOW", value: String(n), evidence: n ? `Gaps reported on ${list(mt.filter((s) => (s.missingTransactions ?? 0) > 0))}.` : "No gaps reported.", source: "ARAF Statement Analysis" });
   }
 
   // ---- bureau and background
@@ -296,16 +296,16 @@ export function assessRisk(p: {
     add({
       key: "SEEDFI",
       category: "EXTERNAL",
-      label: "SeedFi background check",
+      label: "ARAF credit check",
       level: /fail/i.test(r.seedfi.outcome ?? "") ? "HIGH" : /pass/i.test(r.seedfi.outcome ?? "") ? "LOW" : "WATCH",
       value: `${r.seedfi.outcome ?? "—"}${r.seedfi.score !== null ? ` · score ${r.seedfi.score}` : ""}`,
-      evidence: "Latest SeedFi result on the application.",
-      source: "SeedFi",
+      evidence: "Latest credit check result on the application.",
+      source: "ARAF credit check",
     });
   for (const b of p.bureau) {
     if (b.status !== "COMPLETED" || !b.summary) continue;
     const d = b.summary.totalDelinquent ?? 0;
-    add({ key: `BUREAU_${b.label}`, category: "EXTERNAL", label: `Credit bureau: ${b.label}`, level: d > 0 ? "HIGH" : "LOW", value: d ? `${d} delinquent facilit${d === 1 ? "y" : "ies"}` : "No delinquency", evidence: `Reported ${b.summary.reportDate ?? "date not stated"}.`, source: "Periculum Blacklist Search" });
+    add({ key: `BUREAU_${b.label}`, category: "EXTERNAL", label: `Credit bureau: ${b.label}`, level: d > 0 ? "HIGH" : "LOW", value: d ? `${d} delinquent facilit${d === 1 ? "y" : "ies"}` : "No delinquency", evidence: `Reported ${b.summary.reportDate ?? "date not stated"}.`, source: "ARAF bureau search" });
   }
 
   // ---- grade

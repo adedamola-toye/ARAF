@@ -199,12 +199,12 @@ async function queueAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lo
         } else if (Number(d.size_bytes) > config.periculum.maxFileBytes) {
           status = "REQUIRES_VERIFICATION";
           category = "FILE_LIMIT";
-          message = `The file is larger than Periculum's ${Math.round(config.periculum.maxFileBytes / 1024 / 1024)} MB processing limit. The original is kept; it was not truncated or split.`;
+          message = `The file is larger than the statement analysis ${Math.round(config.periculum.maxFileBytes / 1024 / 1024)} MB processing limit. The original is kept; it was not truncated or split.`;
           counts.flagged++;
         } else if (!/pdf/i.test(d.mime_type) && !/\.pdf$/i.test(d.filename)) {
           status = "REQUIRES_VERIFICATION";
           category = "UNSUPPORTED_FILE";
-          message = "Periculum analyses PDF statements only.";
+          message = "Statement analysis reads PDF statements only.";
           counts.flagged++;
         } else counts.submitted++;
       }
@@ -252,7 +252,7 @@ async function queueAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lo
 /**
  * ARAF Intelligence starts the statement analysis itself when the RM submits (no staff member). Returns PENDING when an
  * analysis is queued or already running, DONE when a completed analysis of the same statements exists, or
- * NOT_AVAILABLE (Periculum is off or there is no bank statement).
+ * NOT_AVAILABLE (statement analysis is off or there is no bank statement).
  */
 export async function autoStartAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lockApp>>): Promise<"PENDING" | "DONE" | "NOT_AVAILABLE"> {
   if (!(await periculumReadiness()).ready) return "NOT_AVAILABLE";
@@ -476,7 +476,7 @@ async function submitOne(s: StatementRow, now: Date) {
       return update(s, now, {
         status: "REQUIRES_VERIFICATION",
         error_category: "SUBMISSION_UNCERTAIN",
-        error_message: `Periculum's response to the submission was not received after ${attempts} attempts. Check the Insights dashboard for "${name}" before retrying.`,
+        error_message: `The statement analysis service's response to the submission was not received after ${attempts} attempts. A Super Admin checks the statement analysis dashboard for "${name}" before retrying.`,
         next_action_at: null,
       });
     return update(s, now, { status: "SUBMISSION_UNCERTAIN", next_action_at: new Date(now.getTime() + backoff(attempts)), error_category: r.category, error_message: r.message });
@@ -487,30 +487,30 @@ async function submitOne(s: StatementRow, now: Date) {
       error_category: wasUncertain ? "SUBMITTED_KEY_UNKNOWN" : "ALREADY_SUBMITTED",
       next_action_at: null,
       error_message: wasUncertain
-        ? `An earlier submission of "${name}" reached Periculum but its reference was not received. Operations must link the statement key from the Insights dashboard; it was not submitted again.`
+        ? `An earlier submission of "${name}" reached the statement analysis service but its reference was not received. Operations must link the statement key from the statement analysis dashboard; it was not submitted again.`
         : r.message,
     });
   }
   if (r.outcome === "REJECTED" && r.category === "UNAUTHORISED")
-    return update(s, now, { status: "FAILED", error_category: "UNAUTHORISED", error_message: "Periculum refused ARAF's credentials.", password_enc: null, next_action_at: null });
+    return update(s, now, { status: "FAILED", error_category: "UNAUTHORISED", error_message: "The statement analysis service refused ARAF's credentials.", password_enc: null, next_action_at: null });
   const verify = ["PASSWORD_REQUIRED", "FILE_LIMIT", "UNSUPPORTED_FILE"].includes(r.category);
   return update(s, now, { status: verify ? "REQUIRES_VERIFICATION" : "FAILED", error_category: r.category, error_message: r.message, next_action_at: null, ...(verify ? {} : { password_enc: null }) });
 }
 
 const TERMINAL_FAILURES: Record<string, string> = {
-  FAILED: "Periculum could not process this statement.",
-  "NO TRANSACTIONS": "Periculum found no transactions in this statement.",
+  FAILED: "Statement analysis could not process this statement.",
+  "NO TRANSACTIONS": "Statement analysis found no transactions in this statement.",
   "NOT ENOUGH TRANSACTIONS": "The statement does not contain enough transactions for analysis.",
-  "NO BALANCE": "Periculum could not read balances from this statement.",
-  "INSUFFIENT BALANCE": "The bank's Periculum account has insufficient credit.",
-  "INSUFFICIENT BALANCE": "The bank's Periculum account has insufficient credit.",
+  "NO BALANCE": "Statement analysis could not read balances from this statement.",
+  "INSUFFIENT BALANCE": "The bank's statement analysis account has insufficient credit.",
+  "INSUFFICIENT BALANCE": "The bank's statement analysis account has insufficient credit.",
 };
 
 async function pollOne(s: StatementRow, now: Date) {
   const key = Number(s.vendor_statement_key);
   const ids = { analysisId: s.analysis_id, statementId: s.id };
   if (s.submitted_at && now.getTime() - new Date(s.submitted_at).getTime() > config.periculum.processingExpiryMs)
-    return update(s, now, { status: "FAILED", error_category: "EXPIRED", error_message: "Periculum did not finish processing in time. Retry the statement.", next_action_at: null });
+    return update(s, now, { status: "FAILED", error_category: "EXPIRED", error_message: "Statement analysis did not finish processing in time. Retry the statement.", next_action_at: null });
   const r = await getStatement(ids, key);
   if (!r.ok) return update(s, now, { next_action_at: new Date(now.getTime() + Math.max(config.periculum.pollIntervalMs, backoff(s.attempts + 1))), error_category: r.category, error_message: r.message });
   const vs = String(r.data.processingStatus ?? "").toUpperCase();
@@ -533,13 +533,13 @@ async function pollOne(s: StatementRow, now: Date) {
         vendor_status: vs,
         processed_at: now,
         error_category: "ALTERED",
-        error_message: "Periculum flagged this statement as possibly altered. It is excluded from the assessment until verified.",
+        error_message: "Statement analysis flagged this statement as possibly altered. It is excluded from the assessment until verified.",
         next_action_at: null,
       });
     return update(s, now, { status: "PROCESSED", vendor_status: vs, processed_at: now, error_category: null, error_message: null, next_action_at: null });
   }
   if (TERMINAL_FAILURES[vs]) return update(s, now, { status: "FAILED", vendor_status: vs, error_category: vs.replace(/\s+/g, "_"), error_message: TERMINAL_FAILURES[vs], next_action_at: null });
-  return update(s, now, { status: "REQUIRES_VERIFICATION", vendor_status: vs || null, error_category: "UNKNOWN_STATUS", error_message: `Periculum returned an unrecognised status "${vs}".`, next_action_at: null });
+  return update(s, now, { status: "REQUIRES_VERIFICATION", vendor_status: vs || null, error_category: "UNKNOWN_STATUS", error_message: `Statement analysis returned an unrecognised status "${vs}".`, next_action_at: null });
 }
 
 /** Worker step: submit within the concurrency limit, then poll what is due. */

@@ -54,15 +54,15 @@ const ITEMS = [
     Icon: FileText,
   },
   {
-    title: "SeedFi credit policy",
-    text: "Seed Score bands shared by WakeelBoost and the other products, with the credit-check result the workflow uses.",
+    title: "Credit check policy",
+    text: "Credit score bands shared by WakeelBoost and the other products, with the credit-check result the workflow uses.",
     href: "/altphones/manage",
     link: "Open credit policy",
     Icon: ShieldCheck,
   },
   {
     title: "Credit score exceptions",
-    text: "Requests submitted with a reason after a low SeedFi score.",
+    text: "Requests submitted with a reason after a low credit score.",
     href: "/reports/credit-exceptions",
     link: "Open credit exceptions",
     Icon: FileWarning,

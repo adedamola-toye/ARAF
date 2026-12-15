@@ -24,10 +24,10 @@ export function StaffSettingsForm({ current, categories, unitHeads }: { current:
             <fieldset className="field">
               <legend>How eligibility is established</legend>
               <label className="check">
-                <input type="radio" name="eligibilityMode" value="MANUAL" defaultChecked={current.eligibilityMode !== "SALARY_REGISTER"} /> Manual: the applicant enters their account and the Product Manager verifies salary (SeedFi check applies)
+                <input type="radio" name="eligibilityMode" value="MANUAL" defaultChecked={current.eligibilityMode !== "SALARY_REGISTER"} /> Manual: the applicant enters their account and the Product Manager verifies salary (the ARAF credit check applies)
               </label>
               <label className="check">
-                <input type="radio" name="eligibilityMode" value="SALARY_REGISTER" defaultChecked={current.eligibilityMode === "SALARY_REGISTER"} /> Automatic from the salary register (no SeedFi check for this product; approvals unchanged)
+                <input type="radio" name="eligibilityMode" value="SALARY_REGISTER" defaultChecked={current.eligibilityMode === "SALARY_REGISTER"} /> Automatic from the salary register (no credit check for this product; approvals unchanged)
               </label>
             </fieldset>
             <div className="grid-2">

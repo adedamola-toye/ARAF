@@ -22,7 +22,7 @@ export default async function CreditExceptions() {
   ];
   return (
     <>
-      <PageHeader eyebrow="Reports" title="Credit score exceptions" intro="Requests submitted with Proceed with Reason after SeedFi returned a low credit score. These are reported separately from standard credit approvals." />
+      <PageHeader eyebrow="Reports" title="Credit score exceptions" intro="Requests submitted with Proceed with Reason after the credit check returned a low credit score. These are reported separately from standard credit approvals." />
       <div className="metric-grid" style={{ marginBottom: "var(--space-4)" }}>
         {tiles.map(([k, v]) => (
           <div key={k} className="metric">
