@@ -156,10 +156,12 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   HEAD_OF_UNIT_APPROVAL: ["SUPPORTING"],
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
+  // INSURANCE_PAYMENT_EVIDENCE: requests approved before the Insurance desk started (the desk's own requests are
+  // decided in uploadRights before these lists are read).
+  OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_BOOKING: ["SUPPORTING"],
   PAYMENT_RECONCILIATION: ["PAYMENT_EVIDENCE", "SUPPORTING"],
   FULFILMENT: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
@@ -181,11 +183,11 @@ export const UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   INITIATOR_CORRECTION: INITIAL,
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "DSR_EXCEPTION_EVIDENCE", "SUPPORTING"],
-  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
+  OFFER_PREPARATION: [...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   // Evidence that the CRMS code was logged (Dec 2026: required for every product before disbursement).
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
-  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "SUPPORTING"],
+  DISBURSEMENT_CORRECTION: ["INSURANCE_EVIDENCE", ...PACK, "REMITA_MANDATE", "SUPPLIER_INVOICE", "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   VENDOR_CONFIRMATION: ["FULFILMENT_EVIDENCE", "SUPPORTING"],
 };
 
@@ -345,7 +347,7 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
   const retail = app.workflow === "RETAIL";
   const byStage = retail ? RETAIL_UPLOADABLE_BY_STAGE : UPLOADABLE_BY_STAGE;
   const ins = await import("./insurance");
-  if ((ins.DESK_INSURANCE_DOCUMENTS as readonly string[]).includes(category) && (category === "INSURANCE_PAYMENT_EVIDENCE" || (await ins.deskInsuranceState(tx, app.id)).byDesk)) {
+  if ((ins.DESK_INSURANCE_DOCUMENTS as readonly string[]).includes(category) && (await ins.handledByDesk(tx, app.id))) {
     // One office handles insurance: only the Insurance desk (or a Super Admin covering it) uploads the payment evidence,
     // the Noor Takaful certificate and the evidence of insurance, from final approval until the request is finished.
     const desk = await tx.query<{ role: string }>("SELECT role FROM role_assignments WHERE staff_id = $1 AND role IN ('INSURANCE_DESK_OFFICER','SUPER_ADMIN') AND active ORDER BY role = 'INSURANCE_DESK_OFFICER' DESC LIMIT 1", [staffId]);

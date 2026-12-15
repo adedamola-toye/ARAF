@@ -2,7 +2,7 @@ import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-check
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
 import { OtherDocuments } from "@/components/OtherDocuments";
-import { InsuranceNotice } from "./InsuranceCard";
+import { InsuranceCard, InsuranceNotice } from "./InsuranceCard";
 import { deskInsuranceState, insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
@@ -720,7 +720,8 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
       const ins = await insuranceInstruction(db, app.id);
-      if (ins) body.unshift(<InsuranceNotice key="ins" ins={ins} />);
+      // Approved before the Insurance desk started: the RM processes the insurance, as before.
+      if (ins) body.unshift((await deskInsuranceState(db, app.id)).byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
       // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.

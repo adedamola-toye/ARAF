@@ -253,7 +253,10 @@ export async function preparePack(appId: string, now = new Date()) {
  */
 export async function confirmClosing(ctx: Ctx, appId: string) {
   for (const code of CONFIRMATION_CODES) if (code !== "INSURANCE_TRANSACTIONS") await setClosingConfirmation(ctx, appId, code, true);
-  await confirmInsuranceDesk(appId, ctx.now);
+  if (await (await import("../domain/insurance")).handledByDesk(db, appId)) return confirmInsuranceDesk(appId, ctx.now);
+  // Approved before the Insurance desk started (or the instruction is off): the initiator, as before.
+  await uploadDocument(ctx, { applicationId: appId, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful-payment.pdf", data: makePdf("insurance payment") });
+  await setClosingConfirmation(ctx, appId, "INSURANCE_TRANSACTIONS", true);
 }
 
 /**

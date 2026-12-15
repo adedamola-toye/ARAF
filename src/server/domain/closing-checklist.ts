@@ -159,7 +159,8 @@ export async function setClosingConfirmation(ctx: Ctx, appId: string, code: stri
   await withTx(async (tx) => {
     const app = (await tx.query<{ initiator_id: string; stage: string }>("SELECT initiator_id, stage FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
     if (!app) throw forbidden();
-    if (code === "INSURANCE_TRANSACTIONS") {
+    const deskInsurance = code === "INSURANCE_TRANSACTIONS" && (await (await import("./insurance")).handledByDesk(tx, appId));
+    if (deskInsurance) {
       // The Insurance desk processes and confirms insurance (a Super Admin can cover); the RM never does.
       const desk = (await holdsRole(tx, actor.staffId, "INSURANCE_DESK_OFFICER")) || (await holdsRole(tx, actor.staffId, "SUPER_ADMIN"));
       if (!desk) throw forbidden("The Insurance desk processes and confirms the Takaful insurance. You do not need to do anything except tell the customer to fund their AltBank account.");
@@ -167,6 +168,7 @@ export async function setClosingConfirmation(ctx: Ctx, appId: string, code: stri
       if (confirmed && !(await onInsuranceDesk(tx, appId))) throw invalid("This request is not waiting on the Insurance desk.");
       if (!confirmed && ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(app.stage)) throw invalid("This request is finished; its insurance confirmation can no longer change.");
     } else {
+      // Other confirmations, and insurance on requests approved before the Insurance desk started: the initiator.
       if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
       if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
     }

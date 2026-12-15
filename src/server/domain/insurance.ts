@@ -183,8 +183,28 @@ export async function insuranceInstruction(
 const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED"];
 
 /**
- * The Insurance desk: every request that has had final approval (it reached offer preparation), was not stopped,
- * and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
+ * The Insurance desk started at 12am (WAT) on 15 December 2026. Only requests whose final approval came on or after
+ * that moment go to the desk; requests approved earlier keep the earlier manual process (the RM uploads the payment
+ * evidence and confirms the insurance at offer preparation). Nothing recorded before the start is deleted.
+ */
+export const INSURANCE_DESK_START = new Date("2026-12-14T23:00:00.000Z");
+
+/** When the request first reached offer preparation (its final approval), or null if it has not yet. */
+async function finalApprovalAt(q: Db, appId: string): Promise<Date | null> {
+  return (await q.query<{ at: Date | null }>("SELECT min(entered_at) AS at FROM tasks WHERE application_id = $1 AND stage = 'OFFER_PREPARATION'", [appId])).rows[0]?.at ?? null;
+}
+
+/** Whether this request's insurance is the Insurance desk's: the instruction is on and final approval came after the start. */
+export async function handledByDesk(q: Db, appId: string): Promise<boolean> {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return false;
+  const at = await finalApprovalAt(q, appId);
+  return !at || at >= INSURANCE_DESK_START;
+}
+
+/**
+ * The Insurance desk: every request that has had final approval (it reached offer preparation) on or after the desk's
+ * start, was not stopped, and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
  */
 export async function insuranceDeskQueue(
   q: Db,
@@ -211,10 +231,10 @@ export async function insuranceDeskQueue(
          LEFT JOIN staff i ON i.id = a.initiator_id
          LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
          LEFT JOIN staff cs ON cs.id = c.confirmed_by
-        WHERE a.stage <> ALL($1::text[]) AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
+        WHERE a.stage <> ALL($1::text[]) AND q.queued_at >= $3 AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
         ORDER BY ${opts.done ? "c.confirmed_at DESC" : "q.queued_at ASC"}
         LIMIT $2`,
-      [STOPPED, opts.limit ?? 200],
+      [STOPPED, opts.limit ?? 200, INSURANCE_DESK_START],
     )
   ).rows;
 }
@@ -243,8 +263,8 @@ export async function insuranceDeskEntry(q: Db, appId: string) {
            LEFT JOIN staff i ON i.id = a.initiator_id
            LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
            LEFT JOIN staff cs ON cs.id = c.confirmed_by
-          WHERE a.id = $1`,
-        [appId],
+          WHERE a.id = $1 AND q.queued_at >= $2`,
+        [appId, INSURANCE_DESK_START],
       )
     ).rows[0] ?? null
   );
@@ -256,9 +276,9 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
   if (!s?.enabled) return false;
   const r = await q.query(
     `SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage <> ALL($2::text[])
-        AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')
+        AND (SELECT min(t.entered_at) FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION') >= $3
         AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')`,
-    [appId, STOPPED],
+    [appId, STOPPED, INSURANCE_DESK_START],
   );
   return !!r.rowCount;
 }
@@ -270,6 +290,8 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
  * receives the prompt and treats it.
  */
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
+  // Requests approved before the desk's start keep the earlier manual process: no desk prompt.
+  if (!(await handledByDesk(tx, appId))) return;
   const s = await insuranceSettings(tx);
   if (!s?.enabled) return;
   const app = (
@@ -803,8 +825,7 @@ export async function deskInsuranceState(
   q: Db,
   appId: string,
 ): Promise<{ byDesk: boolean; confirmed: { by: string; at: Date } | null }> {
-  const s = await insuranceSettings(q);
-  if (!s?.enabled) return { byDesk: false, confirmed: null };
+  if (!(await handledByDesk(q, appId))) return { byDesk: false, confirmed: null };
   const c =
     (
       await q.query<{ by: string; at: Date }>(
