@@ -81,5 +81,8 @@ describe("Unit Head split (WakeelBoost merger)", () => {
     expect((await caseAccess(db, retailUh, id)).capacities).not.toContain("PAYMENTS_COLLECTIONS");
     expect(await wakeelboostAccess(db, pc)).toMatchObject({ oversight: true, reviewer: true });
     expect((await wakeelboostAccess(db, retailUh)).reviewer).toBe(false);
+    // ANM Leads endorse WakeelBoost requests in their zone, so they have the WakeelBoost workspace.
+    expect(await wakeelboostAccess(db, await sid("anm.lead.north@altbank.ng"))).toMatchObject({ reviewer: true, any: true });
+    expect(await wakeelboostAccess(db, await sid("anm.lead.south@altbank.ng"))).toMatchObject({ reviewer: true, any: true });
   });
 });

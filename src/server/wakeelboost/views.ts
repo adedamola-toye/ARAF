@@ -52,6 +52,8 @@ export const WB_CHECKLIST_STAGES: readonly string[] = [
 
 const REVIEWER_ROLES = [
   "RBE",
+  "ANM_LEAD_NORTH",
+  "ANM_LEAD_SOUTH",
   // WakeelBoost merger (Dec 2026): the Unit Head for WakeelBoost is Payments and Collections, not Retail Sales.
   "UNIT_HEAD_PAYMENTS_COLLECTIONS",
   "CREDIT_OFFICER_1",
