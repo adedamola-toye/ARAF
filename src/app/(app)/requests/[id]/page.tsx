@@ -49,6 +49,7 @@ import { IntelligenceReview } from "./IntelligenceReview";
 import { reviewView } from "@/server/domain/intelligence-review";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
+import { BusinessChecks } from "./BusinessChecks";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 
@@ -348,6 +349,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             </div>
           )}
           {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
+          <BusinessChecks appId={app.id} canAct={!!myTask && ["FIRST_CREDIT_REVIEW", "CX_CREDIT_REVIEW", "CREDIT_CORRECTION"].includes(myTask.stage)} isSuperAdmin={roles.includes("SUPER_ADMIN")} />
           <ClosingDocuments appId={app.id} viewerId={session.staffId} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
           <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
           {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}

@@ -840,6 +840,8 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   const wf = await pinWorkflow(tx, app, ctx.now);
   await audit(tx, ctx, { action: "REQUEST_SUBMITTED", actorRole: app.initiator_role, applicationId: app.id, customerId: app.customer_id, stage: "DRAFT", details: { versionId: app.current_version_id, product: app.product_code, configVersion: cfg.version, channel: app.initiator_role, approvalPolicy: app.approval_policy, workflowVersion: wf.version, workflowVersionId: wf.id } });
   const message = await routeFromSubmission(tx, ctx, app);
+  // Indicina business checks (CAC, TIN, BVN identity, credit bureau) start now, in the background.
+  await (await import("./business-checks")).scheduleBusinessChecks(tx, ctx, app.id, app.current_version_id);
   const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "SUBMITTED");
   await persistApp(tx, app, ctx.now);
   return { applicationId: app.id, stage: app.stage, message: intel ? `${message} ${intel.message}` : message };
@@ -875,6 +877,8 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   await completeTask(tx, ctx, task, "RESUBMIT", { material });
   await noteLatestRequestedAmount(tx, app.id, data.requestedAmountKobo);
   await audit(tx, ctx, { action: "REQUEST_RESUBMITTED", applicationId: app.id, stage: task.stage, details: { material, versionId: app.current_version_id } });
+  // A changed RC number or BVN is checked again; unchanged checks are kept.
+  await (await import("./business-checks")).scheduleBusinessChecks(tx, ctx, app.id, app.current_version_id);
   // Resubmission (Dec 2026): always straight back to the person who returned it, whatever changed. A major
   // change is recorded and named on their task; it no longer restarts the approval route.
   let changed: string[] = [];
@@ -1077,6 +1081,8 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       if (ben.length) throw gate(`Beneficiary revalidation required: ${ben.join(" ")}`);
       // Mandatory financial assessment (product rule), enforced here in the workflow engine.
       await assessmentGate(tx, app.id, rules, task.id, ctx.now);
+      // Indicina business checks: open or flagged items need the reviewer's recorded reason.
+      await (await import("./business-checks")).businessChecksGate(tx, app.id);
       await recordDecision(tx, ctx, app, task, a, reason, null, finalRow.id);
       await completeTask(tx, ctx, task, a, { retailAssessmentId: finalRow.id, configVersion: cfg.version, attestedAt: ctx.now.toISOString() });
       return `${isCx(app) ? "CX credit review approved." : "Credit appraisal approved."} ${await advance(tx, ctx, app, "FIRST_CREDIT_REVIEW")}`;

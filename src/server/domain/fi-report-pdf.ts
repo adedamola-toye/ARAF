@@ -16,6 +16,7 @@ import type { FinancialIntelligence } from "./financial-intelligence";
 import type { Recommendation } from "./credit-recommendation";
 import type { ReviewAdjustment } from "./fi-governance";
 import { CATEGORY_LABELS, type RiskLevel, type RiskProfile } from "./fi-risk";
+import { CHECK_LABELS, type Acknowledgement, type BusinessCheckRow } from "./business-checks";
 
 export const REPORT_VERSION = "araf-credit-risk-report@2";
 
@@ -31,6 +32,8 @@ export interface ReportData {
   recommendation: Recommendation | null;
   risk: RiskProfile | null;
   review: { kind: string; actorName: string; actorRole: string; at: Date; reason: string | null; adjustments: ReviewAdjustment[] } | null;
+  /** Indicina business checks on the request (business requests only), with any reasons recorded to move on. */
+  businessChecks?: { rows: Pick<BusinessCheckRow, "check_type" | "subject" | "subject_label" | "input_last4" | "status" | "source" | "findings" | "error_message" | "completed_at">[]; acknowledgements: Acknowledgement[] } | null;
   generatedAt: Date;
 }
 
@@ -235,7 +238,7 @@ function cover(d: Doc, r: ReportData) {
   d.text(d.fit(`${r.product} · ${r.customerType} · ${r.ref}${r.daoCode ? ` · ${r.daoCode}` : ""}`, 10, CW), X, y, 10, d.f, C.charcoalSoft);
   y -= 15;
   d.text(
-    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${r.analysis.vendor_environment})`} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
+    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${r.analysis.vendor_environment})`}${r.businessChecks?.rows.length ? ` · Business checks: ${bcTestOf(r) ? "simulated Indicina" : "Indicina"}` : ""} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
     X,
     y,
     8,
@@ -244,6 +247,12 @@ function cover(d: Doc, r: ReportData) {
   );
   d.y = bandTop - bandH - 16;
 
+  const bcTest = bcTestOf(r);
+  if (bcTest && r.analysis.source !== "FIXTURE") {
+    d.round(X, d.y - 20, CW, 20, 5, LEVEL.HIGH.bg);
+    d.text("TEST DATA: the business checks come from ARAF's simulated Indicina service, not from Indicina.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
+    d.y -= 30;
+  }
   if (r.analysis.source === "FIXTURE") {
     d.round(X, d.y - 20, CW, 20, 5, LEVEL.HIGH.bg);
     d.text("TEST DATA: produced by ARAF's simulated Periculum service, not by Periculum. Not for a credit decision.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
@@ -395,6 +404,51 @@ function riskIndicators(d: Doc, risk: RiskProfile) {
   }
 }
 
+const STATUS_TEXT: Record<BusinessCheckRow["status"], string> = { PENDING: "Running", COMPLETED: "Done", FAILED: "Failed", SKIPPED: "Skipped", NEEDS_CUSTOMER: "Needs the customer" };
+const bcTestOf = (r: ReportData) => !!r.businessChecks?.rows.some((x) => x.source === "FIXTURE");
+
+/** Business checks: CAC and TIN for the business, BVN identity and credit bureau for each person, and any reasons recorded. */
+function businessChecksSection(d: Doc, bc: NonNullable<ReportData["businessChecks"]>) {
+  const flagged = bc.rows.filter((r) => (r.findings ?? []).some((f) => f.level === "HIGH")).length;
+  const open = bc.rows.filter((r) => r.status !== "COMPLETED" && r.status !== "SKIPPED").length;
+  d.section("Business checks", `Indicina · ${bc.rows.length} check${bc.rows.length === 1 ? "" : "s"} · ${flagged} flagged${open ? ` · ${open} not complete` : ""}`);
+  const groups = new Map<string, typeof bc.rows>();
+  for (const r of bc.rows) groups.set(r.subject_label, [...(groups.get(r.subject_label) ?? []), r]);
+  const RANK = { HIGH: 3, WATCH: 2, LOW: 1 } as const;
+  for (const [who, list] of groups) {
+    d.ensure(40);
+    d.text(d.fit(who.toUpperCase(), 7, W), M, d.y - 9, 7, d.b, C.muted, 0.8);
+    d.y -= 16;
+    for (const r of list) {
+      const findings = r.status === "COMPLETED" ? (r.findings ?? []) : [];
+      const worst = [...findings].sort((a, b) => RANK[b.level] - RANK[a.level])[0];
+      const lv = r.status === "COMPLETED" ? LEVEL[worst?.level ?? "NOT_REPORTED"] : r.status === "SKIPPED" ? LEVEL.NOT_REPORTED : LEVEL.WATCH;
+      const lines = (r.status === "COMPLETED" ? findings.map((f) => `${f.level === "HIGH" ? "Flagged" : f.level === "WATCH" ? "Review" : "Clear"}: ${f.text}`) : [r.error_message ?? STATUS_TEXT[r.status]]).flatMap((t) => d.wrap(t, 7.5, W - 76));
+      const h = 24 + lines.length * 9.5;
+      d.ensure(h + 2);
+      d.round(M, d.y - h, W, h, 4, C.white, C.line);
+      d.pill(r.status === "COMPLETED" ? lv.label : STATUS_TEXT[r.status].toUpperCase(), M + 8, d.y - 14, lv.fg, lv.bg, 6.5);
+      d.text(d.fit(`${CHECK_LABELS[r.check_type]}${r.input_last4 ? ` · ending ${r.input_last4}` : ""}`, 9, W - 230, d.b), M + 68, d.y - 14, 9, d.b);
+      if (r.completed_at) d.right(formatLagos(r.completed_at), A4[0] - M - 10, d.y - 14, 7.5, d.f, C.muted);
+      lines.forEach((l, k) => d.text(l, M + 68, d.y - 26 - k * 9.5, 7.5, d.f, l.startsWith("Flagged") ? LEVEL.HIGH.fg : C.muted));
+      d.y -= h + 4;
+    }
+    d.y -= 4;
+  }
+  if (bc.acknowledgements.length) {
+    d.ensure(40);
+    d.text("REASONS RECORDED TO MOVE ON", M, d.y - 9, 7, d.b, C.muted, 0.8);
+    d.y -= 16;
+    for (const a of bc.acknowledgements) {
+      d.ensure(30);
+      d.text(d.fit(`${a.staff_name} · ${a.stage.replace(/_/g, " ").toLowerCase()} · ${formatLagos(a.created_at)}`, 8.5, W, d.b), M, d.y - 10, 8.5, d.b);
+      d.y -= 14;
+      d.para(a.reason, 8.5, C.ink, 8);
+      d.para(`Open at the time: ${a.open_items.join("; ")}`, 7.5, C.muted, 8);
+    }
+  }
+}
+
 function monthlyChart(d: Doc, fi: FinancialIntelligence) {
   const months = fi.months.filter((m) => fi.assessmentMonths.includes(m.month));
   if (months.length < 2) return;
@@ -458,6 +512,7 @@ export async function buildFinancialReportPdf(r: ReportData): Promise<Buffer> {
   const fi = r.intelligence;
   const rec = r.recommendation;
   if (r.risk) riskIndicators(d, r.risk);
+  if (r.businessChecks?.rows.length) businessChecksSection(d, r.businessChecks);
   if (fi) monthlyChart(d, fi);
 
   if (fi) {
@@ -536,7 +591,7 @@ export async function buildFinancialReportPdf(r: ReportData): Promise<Buffer> {
 
   d.section("Limitations");
   d.para(
-    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "Periculum Insights"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields Periculum did not return are shown as not reported, never as clean. Account numbers are masked. Viewing this report does not call Periculum. Generated ${formatLagos(r.generatedAt)}.`,
+    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "Periculum Insights"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields Periculum did not return are shown as not reported, never as clean.${r.businessChecks?.rows.length ? ` Business checks (CAC, TIN, BVN identity, credit bureau) come from ${bcTestOf(r) ? "ARAF's simulated Indicina service (test data)" : "Indicina"} and are read with fixed rules; a field Indicina did not return is flagged for review.` : ""} Account numbers are masked. Viewing this report does not call Periculum. Generated ${formatLagos(r.generatedAt)}.`,
     8,
     C.muted,
   );

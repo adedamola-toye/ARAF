@@ -24,6 +24,7 @@ import { rescanCrmAttachments } from "../crm/attachments";
 import { purgeExpiredUploads } from "../uploads";
 import { processStatementAnalysis } from "../domain/statement-analysis";
 import { processBureauChecks } from "../domain/bureau-check";
+import { processBusinessChecks } from "../domain/business-checks";
 import { runAutopilot } from "../autopilot";
 import { registerAutopilotHandlers } from "../autopilot/handlers";
 import { enqueueJob } from "../autopilot";
@@ -87,6 +88,8 @@ export async function workerTick(now = new Date()) {
   // Periculum statement analysis: submissions within the concurrency limit, status checks, stored results.
   results.statementAnalysis = await processStatementAnalysis(now);
   results.bureauChecks = await processBureauChecks(now);
+  // Indicina business checks (no-op unless INDICINA_ENABLED).
+  results.businessChecks = await processBusinessChecks(now);
   // ARAF Autopilot: dispatch facility events, run due automated tasks, flag facilities without an owner.
   registerAutopilotHandlers();
   results.auditSealed = await sealAuditChain(now);

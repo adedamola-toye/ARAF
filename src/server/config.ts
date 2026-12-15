@@ -180,6 +180,26 @@ export const config = {
       maxFileBytes: int("PERICULUM_MAX_FILE_BYTES", 20 * 1024 * 1024),
     };
   },
+  /**
+   * Indicina (Spool API: CAC, TIN, BVN identity and credit bureau checks for business requests), per
+   * developers.indicina.co. Disabled unless INDICINA_ENABLED=true. INDICINA_MODE=fixture uses clearly labelled test
+   * data (development and tests only; refused in production). Credentials are saved by a Super Admin (Administration →
+   * Indicina) or set here as a fallback. Every check sends personal data (BVN, RC number) to Indicina, so it needs the
+   * bank's approval and a data-sharing agreement before it is switched on.
+   */
+  get indicina() {
+    return {
+      enabled: bool("INDICINA_ENABLED", false),
+      mode: (str("INDICINA_MODE", "live") === "fixture" ? "fixture" : "live") as "live" | "fixture",
+      baseUrl: str("INDICINA_BASE_URL", "https://api.indicina.co").trim().replace(/\/$/, ""),
+      clientId: str("INDICINA_CLIENT_ID", ""),
+      clientSecret: str("INDICINA_CLIENT_SECRET", ""),
+      /** The Spool application (set up in the Decide dashboard) whose flows ARAF runs. */
+      spoolApplicationId: str("INDICINA_SPOOL_APPLICATION_ID", ""),
+      timeoutMs: int("INDICINA_TIMEOUT_MS", 45000),
+      maxAttempts: int("INDICINA_MAX_ATTEMPTS", 4),
+    };
+  },
   /** Paystack (Altphones payments and Direct Debit). Disabled unless PAYSTACK_ENABLED=true and the secret key is set. */
   get paystack() {
     return {

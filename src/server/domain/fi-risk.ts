@@ -50,7 +50,7 @@ export interface RiskIndicator {
   level: RiskLevel;
   value: string;
   evidence: string;
-  source: "Periculum" | "ARAF" | "SeedFi" | "Periculum Blacklist Search";
+  source: "Periculum" | "ARAF" | "SeedFi" | "Periculum Blacklist Search" | "Indicina";
 }
 
 export interface RiskProfile {
@@ -127,6 +127,8 @@ export function assessRisk(p: {
   bureau: { label: string; summary: BureauSummary | null; status: string }[];
   /** Statements Periculum flagged as possibly altered (excluded from the figures). */
   altered?: string[];
+  /** Indicina business checks (CAC, TIN, BVN identity, credit bureau): one indicator per check. */
+  businessChecks?: { key: string; category: RiskCategory; label: string; level: RiskLevel; value: string; evidence: string }[];
 }): RiskProfile {
   const T = RISK_THRESHOLDS;
   const fi = p.intelligence;
@@ -308,6 +310,8 @@ export function assessRisk(p: {
     add({ key: `BUREAU_${b.label}`, category: "EXTERNAL", label: `Credit bureau: ${b.label}`, level: d > 0 ? "HIGH" : "LOW", value: d ? `${d} delinquent facilit${d === 1 ? "y" : "ies"}` : "No delinquency", evidence: `Reported ${b.summary.reportDate ?? "date not stated"}.`, source: "Periculum Blacklist Search" });
   }
 
+  for (const b of p.businessChecks ?? []) add({ ...b, source: "Indicina" });
+
   // ---- grade
   const high = out.filter((i) => i.level === "HIGH");
   const watch = out.filter((i) => i.level === "WATCH");
@@ -372,7 +376,11 @@ export async function riskFor(q: import("../db").Db, analysisId: string): Promis
     signals.push(extractRiskSignals(s.filename, await statementPayload<Record<string, unknown>>(q, s.id, "ANALYTICS").catch(() => null)));
   }
   const bureau = (await bureauChecksFor(q, analysisId)).map((b) => ({ label: b.subject_label, summary: b.summary, status: b.status }));
+  const { businessCheckIndicators } = await import("./business-checks");
+  const appId = (await q.query<{ application_id: string }>("SELECT application_id FROM fi_analyses WHERE id = $1", [analysisId])).rows[0]?.application_id;
+  const businessChecks = appId ? await businessCheckIndicators(q, appId) : [];
   return assessRisk({
+    businessChecks,
     intelligence: row.result?.intelligence ?? null,
     recommendation: row.result?.recommendation ?? null,
     signals,
