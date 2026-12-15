@@ -17,6 +17,7 @@ import { portfolio, portfolioScope } from "@/server/portfolio";
 import { do1Desk, do2Desk, pdoDesk, slaChip } from "@/server/desk";
 import { invoiceConfirmationBlocker, pdoConfirmsInvoice } from "@/server/domain/invoice-confirmation";
 import { processingDay } from "@/server/domain/cutoff";
+import { recordFulfilmentTask } from "@/server/domain/retail-ops";
 import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
 import { addPdoRule, createZone, endPdoRule, renameZone, retireZone, routingOverview, setCentralOfficer, setOfficerZone, setTwoLevelEnabled, setZoneStates } from "@/server/domain/disbursement-routing";
 import { adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
@@ -133,6 +134,21 @@ describe("two-level disbursement", () => {
     // completes it; the delivery form already verified by the PDO counts as the delivery evidence.
     await act(id, "COMPLETE_PROCESS", {});
     expect(await openTaskOf(id)).toMatchObject({ stage: "FULFILMENT", email: "rm.bola@altbank.ng" });
+    const rmCtx = await ctxFor("rm.bola@altbank.ng");
+    const ev = await uploadDocument(rmCtx, { applicationId: id, category: "FULFILMENT_EVIDENCE", filename: "pos.pdf", data: makePdf("POS") });
+    await recordFulfilmentTask(rmCtx, id, "POS_DEPLOYMENT", { evidenceDocumentIds: [ev.id], note: "POS terminal deployed" });
+    await act(id, "COMPLETE_FULFILMENT", {});
+    const confirmTask = await openTaskOf(id);
+    expect(confirmTask).toMatchObject({ stage: "DISBURSEMENT_CONFIRMATION", email: "do1.kano@altbank.ng" });
+    const do1Id = (await db.query("SELECT id FROM staff WHERE email = $1", [confirmTask.email])).rows[0].id as string;
+    expect((await do1Desk(db, do1Id, new Date())).confirmation.map((c) => c.appId)).toContain(id);
+    await act(id, "APPROVE", {});
+    const closeTask = await openTaskOf(id);
+    expect(closeTask).toMatchObject({ stage: "DISBURSEMENT_CLOSURE", email: "do2.kaduna@altbank.ng" });
+    const do2Id = (await db.query("SELECT id FROM staff WHERE email = $1", [closeTask.email])).rows[0].id as string;
+    expect((await do2Desk(db, do2Id, new Date())).closure.map((c) => c.appId)).toContain(id);
+    await act(id, "APPROVE", {});
+    expect((await db.query("SELECT stage, status FROM applications WHERE id = $1", [id])).rows[0]).toEqual({ stage: "COMPLETED", status: "COMPLETED" });
 
     // Reporting counts the initial disbursement once.
     const p = await portfolio(db, await portfolioScope(db, (await db.query("SELECT id FROM staff WHERE email = 'superadmin@altbank.ng'")).rows[0].id), {}, new Date());

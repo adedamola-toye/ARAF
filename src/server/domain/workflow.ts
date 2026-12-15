@@ -1418,23 +1418,17 @@ export async function completeProcess(tx: Tx, ctx: Ctx, app: AppRow, task: TaskR
   await tx.query("UPDATE closure_events SET outbox_id = $2 WHERE id = $1", [ce.rows[0].id, out.id]);
   await audit(tx, ctx, { action: "CLOSURE_PACK_QUEUED", applicationId: app.id, stage: task.stage, details: { mode, documents: docs.length, groups: ["LEGAL", "SHARIAH"], outboxId: out.id } });
   if (app.workflow === "RETAIL") {
-    // Two-level flow: the asset delivery form was verified by the PDO; with no open fulfilment task, it is complete.
-    if (app.disbursement_flow === "TWO_LEVEL" && !(await tx.query("SELECT 1 FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rowCount) {
-      await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
-      await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
-      await moveTo(tx, ctx, app, "COMPLETED", null);
-      return "Process completed. Closure pack queued to Legal and Shariah Compliance. The facility stays active until it is fully repaid.";
-    }
-    // Booking records the disbursement (Dec 2026): the RM's post-disbursement documents come first, then this
-    // confirmation, then Disbursement Officer 1 confirms and Disbursement Officer 2 closes.
-    const fulfilled = (await tx.query("SELECT 1 FROM decisions WHERE application_id = $1 AND action = 'COMPLETE_FULFILMENT' AND invalidated_at IS NULL LIMIT 1", [app.id])).rowCount;
-    if (fulfilled) {
+    const openFulfilment = ((await tx.query("SELECT 1 FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rowCount ?? 0) > 0;
+    const fulfilled = ((await tx.query("SELECT 1 FROM decisions WHERE application_id = $1 AND action = 'COMPLETE_FULFILMENT' AND invalidated_at IS NULL LIMIT 1", [app.id])).rowCount ?? 0) > 0;
+    // After the credit reviewer confirms the post-disbursement documents, Disbursement Officer 1 confirms
+    // and Disbursement Officer 2 closes — including the two-level flow whose asset documents the PDO verified.
+    if (fulfilled || (app.disbursement_flow === "TWO_LEVEL" && !openFulfilment)) {
       const next = await chooseAssignee(tx, app, "DISBURSEMENT_CONFIRMATION", { preferred: app.do1_id });
       if (next.staffId) app.do1_id = next.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_CONFIRMATION", next);
       return "Process completed. Closure pack queued to Legal and Shariah Compliance. Sent to Disbursement Officer 1 to confirm the disbursement.";
     }
-    // A request booked under the earlier flow (payment reconciled first) still has its fulfilment to do.
+    // The RM's post-disbursement / fulfilment tasks come first (two-level POS deployment, or requests booked under the earlier flow).
     const chosen = await chooseAssignee(tx, app, "FULFILMENT");
     await moveTo(tx, ctx, app, "FULFILMENT", chosen);
     return "Process completed. Closure pack queued to Legal and Shariah Compliance; fulfilment tasks are with the initiator.";

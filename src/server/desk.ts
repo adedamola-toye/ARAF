@@ -102,11 +102,16 @@ export async function cutoffStatus(q: Db, now: Date): Promise<{ label: string; p
 // ------------------------------------------------------------------ Disbursement Officer 1
 
 export async function do1Desk(q: Db, staffId: string, now: Date) {
-  const tasks = await myTasks(q, staffId, ["DISBURSEMENT_CHECK", "FINAL_BOOKING_INITIATION"]);
+  const tasks = await myTasks(q, staffId, ["DISBURSEMENT_CHECK", "FINAL_BOOKING_INITIATION", "DISBURSEMENT_CONFIRMATION"]);
   const initial: DeskCard[] = [];
   const final: DeskCard[] = [];
+  const confirmation: DeskCard[] = [];
   const returned: (DeskCard & { reason: string })[] = [];
   for (const t of tasks) {
+    if (t.stage === "DISBURSEMENT_CONFIRMATION") {
+      confirmation.push(await card(q, t, now, "Credit reviewer confirmed · confirm the disbursement"));
+      continue;
+    }
     if (t.stage === "FINAL_BOOKING_INITIATION") {
       final.push(await card(q, t, now, "Documents verified · initiate the final booking"));
       continue;
@@ -135,10 +140,11 @@ export async function do1Desk(q: Db, staffId: string, now: Date) {
   return {
     initial,
     final,
+    confirmation,
     returned,
     waiting,
     readyKobo: all.reduce((s, c) => s + c.amountKobo, 0),
-    overSla: [...all, ...final].filter((c) => c.tone === "red").length,
+    overSla: [...all, ...final, ...confirmation].filter((c) => c.tone === "red").length,
     waitingKobo: 0,
     today: { initiated: today.n, initiatedKobo: Number(today.total ?? 0), approved: today.approved, approvedKobo: Number(today.approved_total ?? 0), finals },
   };
@@ -147,10 +153,15 @@ export async function do1Desk(q: Db, staffId: string, now: Date) {
 // ------------------------------------------------------------------ Disbursement Officer 2
 
 export async function do2Desk(q: Db, staffId: string, now: Date) {
-  const tasks = await myTasks(q, staffId, ["INITIAL_DISBURSEMENT_APPROVAL", "FINAL_BOOKING_APPROVAL"]);
+  const tasks = await myTasks(q, staffId, ["INITIAL_DISBURSEMENT_APPROVAL", "FINAL_BOOKING_APPROVAL", "DISBURSEMENT_CLOSURE"]);
   const initial: DeskCard[] = [];
   const final: DeskCard[] = [];
+  const closure: DeskCard[] = [];
   for (const t of tasks) {
+    if (t.stage === "DISBURSEMENT_CLOSURE") {
+      closure.push(await card(q, t, now, "Final booking booked · close the disbursement"));
+      continue;
+    }
     const level = t.stage === "INITIAL_DISBURSEMENT_APPROVAL" ? 1 : 2;
     const l = (await q.query<{ deal_number: string | null; booking: { bookingRef?: string } | null }>("SELECT deal_number, booking FROM disbursement_legs WHERE application_id = $1 AND level = $2 AND status = 'INITIATED' ORDER BY initiated_at DESC LIMIT 1", [t.app.id, level])).rows[0];
     const ref = level === 1 ? l?.deal_number : l?.booking?.bookingRef;
@@ -175,8 +186,9 @@ export async function do2Desk(q: Db, staffId: string, now: Date) {
   return {
     initial,
     final,
+    closure,
     waitingKobo: initial.reduce((s, c) => s + c.amountKobo, 0),
-    overSla: [...initial, ...final].filter((c) => c.tone === "red").length,
+    overSla: [...initial, ...final, ...closure].filter((c) => c.tone === "red").length,
     today: { approved: stats.approved, approvedKobo: Number(stats.approved_total ?? 0), booked: stats.booked, avgMinutes: stats.avg_min === null ? null : Math.round(stats.avg_min), returned: returnedToday },
     recent: recent.map((r) => ({ appId: r.app_id, ref: r.ref, kind: r.level === 1 ? "Initial" : "Booked", transactionRef: r.transaction_ref })),
   };

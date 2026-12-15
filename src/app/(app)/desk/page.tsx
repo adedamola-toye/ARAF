@@ -93,9 +93,9 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
 
   if (role === "DISBURSEMENT_OFFICER_1") {
     const d = await do1Desk(db, session.staffId, now);
-    const tab = sp.tab === "final" ? "final" : sp.tab === "returned" ? "returned" : "initial";
-    const list = tab === "final" ? d.final : tab === "returned" ? d.returned : d.initial;
-    const oldest = [...d.returned, ...d.initial][0];
+    const tab = sp.tab === "final" ? "final" : sp.tab === "confirmation" ? "confirmation" : sp.tab === "returned" ? "returned" : "initial";
+    const list = tab === "final" ? d.final : tab === "confirmation" ? d.confirmation : tab === "returned" ? d.returned : d.initial;
+    const oldest = [...d.returned, ...d.initial, ...d.confirmation][0];
     return (
       <div className="dk">
         {head}
@@ -105,8 +105,9 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
             <span className="dk-hero-amt">{naira(d.readyKobo)}</span>
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <span className="dk-chip dk-on">
-                {d.initial.length + d.returned.length} request{d.initial.length + d.returned.length === 1 ? "" : "s"}
+                {d.initial.length + d.returned.length + d.confirmation.length} request{d.initial.length + d.returned.length + d.confirmation.length === 1 ? "" : "s"}
               </span>
+              {d.confirmation.length > 0 && <span className="dk-chip dk-green">{d.confirmation.length} to confirm</span>}
               {d.overSla > 0 && <span className="dk-chip dk-red">{d.overSla} past the 1-hour SLA</span>}
             </div>
             {oldest ? (
@@ -131,10 +132,11 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
               <nav className="dk-tabs" aria-label="Queue">
                 <a href={base({ tab: "initial" })} aria-current={tab === "initial" ? "page" : undefined}>Initial · {d.initial.length}</a>
                 <a href={base({ tab: "final" })} aria-current={tab === "final" ? "page" : undefined}>Final booking · {d.final.length}</a>
+                <a href={base({ tab: "confirmation" })} aria-current={tab === "confirmation" ? "page" : undefined}>Confirm · {d.confirmation.length}</a>
                 <a href={base({ tab: "returned" })} aria-current={tab === "returned" ? "page" : undefined}>Returned · {d.returned.length}</a>
               </nav>
             </div>
-            {list.length ? list.map((c, i) => <Card key={c.taskId} c={c} i={i} href={`/requests/${c.appId}`} action={<Link className="dk-go" href={`/requests/${c.appId}`}>{tab === "final" ? "Initiate booking" : "Initiate"}</Link>} />) : <Empty>Nothing here.</Empty>}
+            {list.length ? list.map((c, i) => <Card key={c.taskId} c={c} i={i} href={`/requests/${c.appId}`} action={<Link className="dk-go" href={`/requests/${c.appId}`}>{tab === "final" ? "Initiate booking" : tab === "confirmation" ? "Confirm" : "Initiate"}</Link>} />) : <Empty>Nothing here.</Empty>}
             <p className="dk-sub">Oldest first. Each step has a 1-hour SLA. ARAF records the deal number; the transaction itself is done in Core Banking.</p>
           </section>
           <aside className="dk-side">
@@ -168,8 +170,8 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
 
   if (role === "DISBURSEMENT_OFFICER_2") {
     const d = await do2Desk(db, session.staffId, now);
-    const tab = sp.tab === "final" ? "final" : "initial";
-    const list = tab === "final" ? d.final : d.initial;
+    const tab = sp.tab === "final" ? "final" : sp.tab === "closure" ? "closure" : "initial";
+    const list = tab === "final" ? d.final : tab === "closure" ? d.closure : d.initial;
     return (
       <div className="dk">
         {head}
@@ -179,10 +181,11 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
             <span className="dk-hero-amt">{naira(d.waitingKobo)}</span>
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <span className="dk-chip dk-on">{d.initial.length} initial disbursement{d.initial.length === 1 ? "" : "s"}</span>
+              {d.closure.length > 0 && <span className="dk-chip dk-green">{d.closure.length} to close</span>}
               {d.overSla > 0 && <span className="dk-chip dk-red">{d.overSla} past the 1-hour SLA</span>}
             </div>
-            {d.initial[0] || d.final[0] ? (
-              <Link className="dk-go" href={`/requests/${(d.initial[0] ?? d.final[0]).appId}`} style={{ alignSelf: "flex-start" }}>Review the oldest</Link>
+            {d.initial[0] || d.final[0] || d.closure[0] ? (
+              <Link className="dk-go" href={`/requests/${(d.initial[0] ?? d.final[0] ?? d.closure[0]).appId}`} style={{ alignSelf: "flex-start" }}>Review the oldest</Link>
             ) : (
               <p className="dk-hero-note">Nothing waiting for you right now.</p>
             )}
@@ -201,9 +204,10 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
               <nav className="dk-tabs" aria-label="Queue">
                 <a href={base({ tab: "initial" })} aria-current={tab === "initial" ? "page" : undefined}>Initial · {d.initial.length}</a>
                 <a href={base({ tab: "final" })} aria-current={tab === "final" ? "page" : undefined}>Final booking · {d.final.length}</a>
+                <a href={base({ tab: "closure" })} aria-current={tab === "closure" ? "page" : undefined}>Closure · {d.closure.length}</a>
               </nav>
             </div>
-            {list.length ? list.map((c, i) => <Card key={c.taskId} c={c} i={i} href={`/requests/${c.appId}`} action={<Link className="dk-go" href={`/requests/${c.appId}`}>Review</Link>} />) : <Empty>Nothing here.</Empty>}
+            {list.length ? list.map((c, i) => <Card key={c.taskId} c={c} i={i} href={`/requests/${c.appId}`} action={<Link className="dk-go" href={`/requests/${c.appId}`}>{tab === "closure" ? "Close" : "Review"}</Link>} />) : <Empty>Nothing here.</Empty>}
             <p className="dk-sub">Requests you initiated never appear here. Approving records the disbursement; returning sends it back to Disbursement Officer 1 with your reason.</p>
           </section>
           <aside className="dk-side">

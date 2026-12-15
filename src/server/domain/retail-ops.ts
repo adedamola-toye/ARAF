@@ -419,6 +419,12 @@ export async function completeFulfilment(tx: Tx, ctx: Ctx, app: AppRow, task: Ta
   // A request booked under the earlier flow already had its process completed before fulfilment: it finishes here.
   const done = (await tx.query<{ process_completed_at: Date | null }>("SELECT process_completed_at FROM applications WHERE id = $1", [app.id])).rows[0];
   if (done?.process_completed_at) {
+    if (app.disbursement_flow === "TWO_LEVEL") {
+      const next = await chooseAssignee(tx, app, "DISBURSEMENT_CONFIRMATION", { preferred: app.do1_id });
+      if (next.staffId) app.do1_id = next.staffId;
+      await moveTo(tx, ctx, app, "DISBURSEMENT_CONFIRMATION", next);
+      return "Post-disbursement documents completed. Sent to Disbursement Officer 1 to confirm the disbursement.";
+    }
     await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
     await moveTo(tx, ctx, app, "COMPLETED", null);
     return "Application completed. The facility remains active until it is fully settled and closed.";
