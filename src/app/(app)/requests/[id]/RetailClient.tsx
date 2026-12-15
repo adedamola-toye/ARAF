@@ -94,10 +94,12 @@ export function FinalAssessmentForm({
         .filter(Boolean)
         .join(" ")
     : userNote;
+  const verifiedReason = departReason.trim().length >= 10 ? departReason.trim() : userNote.trim() || departReason.trim();
   return (
     <ActionForm action={finalAssessmentAction}>
       <input type="hidden" name="applicationId" value={applicationId} />
       <input type="hidden" name="adjustmentNote" value={adjustmentNote} />
+      {departed.length > 0 && <input type="hidden" name="verifiedChangeReason" value={verifiedReason} />}
       {v && (
         <div className={`alert ${v.testData ? "alert-warn" : "alert-info"}`} role="note">
           <span>
@@ -199,12 +201,12 @@ export function FinalAssessmentForm({
       {departed.length > 0 && (
         <div className="field">
           <label htmlFor="fa-dep">Reason for changing the verified {departed.join(" and ")}</label>
-          <input id="fa-dep" name="verifiedChangeReason" value={departReason} onChange={(e) => setDepartReason(e.target.value)} required minLength={10} placeholder="Name the evidence relied on instead of the statement analysis" />
+          <input id="fa-dep" value={departReason} onChange={(e) => setDepartReason(e.target.value)} required={!userNote.trim()} minLength={10} placeholder="Name the evidence relied on instead of the statement analysis (or write it in Other notes below)" />
         </div>
       )}
       <div className="field">
         <label htmlFor="fa-adj">{v ? "Other notes" : "Reason for any change from the initiator’s assessment"}</label>
-        <input id="fa-adj" value={userNote} onChange={(e) => setUserNote(e.target.value)} placeholder={v ? "Optional" : "Required if you change inflow, obligations, principal or tenor; name the evidence relied on"} />
+        <input id="fa-adj" value={userNote} onChange={(e) => setUserNote(e.target.value)} placeholder={v ? "Optional — also accepted as the reason if the field above is blank" : "Required if you change inflow, obligations, principal or tenor; name the evidence relied on"} />
       </div>
       <div>
         <SubmitButton className="btn btn-dark">Calculate and save final assessment</SubmitButton>
