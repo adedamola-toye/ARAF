@@ -52,7 +52,7 @@ Where a confirmation is missing, the system keeps today's control in place rathe
 |---|---|---|
 | Web | Next.js App Router, server actions, role workspaces under `src/app/(app)` | `src/app` |
 | Data | PostgreSQL with raw SQL, numbered migrations, immutable config rows, append-only audit trigger | `migrations/`, `src/server/db.ts` |
-| Auth | Email OTP (HMAC-hashed), server sessions, 5-minute idle limit, 12-hour absolute limit; `requireUser`, `requireRole`, `requireSuperAdmin`, `holdsRole`, `caseAccess` | `src/server/auth/*`, `src/app/_lib/auth.ts`, `src/server/domain/access.ts` |
+| Auth | Email OTP (HMAC-hashed), server sessions, 15-minute idle limit, 12-hour absolute limit; `requireUser`, `requireRole`, `requireSuperAdmin`, `holdsRole`, `caseAccess` | `src/server/auth/*`, `src/app/_lib/auth.ts`, `src/server/domain/access.ts` |
 | Workflow | `performTaskAction` → `retailDispatch` → generic dispatch. Idempotency keys, row locks, lock_version, allowed actions per stage, verification checklists | `src/server/domain/workflow.ts:566-747`, `retail.ts:899-1068`, `stages.ts` |
 | Routing | `planRoute` and credit bands; Approval Workflows editor with simulation, versioning, Super Admin publish and pinning (`workflow_version_id`) | `src/lib/approval-workflow.ts`, `src/server/domain/approval-workflows.ts`, `admin/workflows` |
 | Product rules | Versioned `product_configs` (limits, tenor, markup per structure, DSR, documents, statement analysis, approval policy, contract sequence), pinned per application | `src/server/domain/products.ts:105-198`, `product-settings.ts` |

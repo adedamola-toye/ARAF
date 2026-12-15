@@ -614,7 +614,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <Link href="/help" className="btn btn-block btn-ghost">
                 Help &amp; Guides
               </Link>
-              <div className="small muted">Sessions end after 5 minutes of inactivity.</div>
+              <div className="small muted">Sessions end after {Math.round(config.sessionIdleSeconds / 60)} minutes of inactivity.</div>
               <form action={signOutAction}>
                 <button className="btn btn-block">Sign out</button>
               </form>

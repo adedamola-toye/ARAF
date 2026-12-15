@@ -120,7 +120,7 @@ The test suite has 240 tests, including 48 rows recalculated from the bank's APR
 ```
 src/server/domain/   workflow rules (workflow.ts), routing, assignment/eligibility, access, documents,
                      assessment + apr/ (versioned calculators), offer templates, admin, views
-src/server/auth/     OTP (hashed, rate limited, non-enumerating), DB sessions with 5-minute idle timeout
+src/server/auth/     OTP (hashed, rate limited, non-enumerating), DB sessions with 15-minute idle timeout
 src/server/jobs/     outbox delivery with retries, weekly/monthly schedules, worker tick
 src/server/storage/  private object store adapters + upload type sniffing + malware scanner adapters
 src/app/             Next.js pages, server actions and route handlers (thin; call the domain module)
@@ -134,7 +134,7 @@ Key guarantees:
 - **Money and time.** Money is integer kobo (BigInt where multiplied). Timestamps are UTC, displayed in Africa/Lagos.
 - **Sensitive data.** BVN and TIN are AES-256-GCM encrypted and shown masked, with an audited reveal. They never appear in emails, exports or audit payloads.
 - **Documents.** Uploads are validated by content, quarantined and scanned. Every view or download needs a live session and a 5-minute HMAC link bound to user and session, and access is re-checked each time. Versions are never deleted.
-- **Sessions.** The 5-minute inactivity timeout is enforced server-side for every user. Background polling (`/api/session/status`) and worker jobs never extend a session. On timeout the UI is hidden and a new OTP is required.
+- **Sessions.** The 15-minute inactivity timeout is enforced server-side for every user. Background polling (`/api/session/status`) and worker jobs never extend a session. On timeout the UI is hidden and a new OTP is required.
 
 ## Production configuration
 
