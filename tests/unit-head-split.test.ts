@@ -5,7 +5,7 @@ import { act, approveFirstReview, appRow, createSubmittedCase, ctxFor, openTaskO
 import { caseAccess } from "@/server/domain/access";
 import { grantRole } from "@/server/domain/admin";
 import { ROLE_LABELS } from "@/server/domain/roles";
-import { wakeelboostAccess } from "@/server/wakeelboost/views";
+import { wakeelboostAccess, wbCases, wbOpenTasks } from "@/server/wakeelboost/views";
 
 const N = (naira: number) => naira * 100;
 const ADMIN = "superadmin@altbank.ng";
@@ -84,5 +84,17 @@ describe("Unit Head split (WakeelBoost merger)", () => {
     // ANM Leads endorse WakeelBoost requests in their zone, so they have the WakeelBoost workspace.
     expect(await wakeelboostAccess(db, await sid("anm.lead.north@altbank.ng"))).toMatchObject({ reviewer: true, any: true });
     expect(await wakeelboostAccess(db, await sid("anm.lead.south@altbank.ng"))).toMatchObject({ reviewer: true, any: true });
+  });
+
+  it("a request at business endorsement appears in the WakeelBoost workspace for its ANM Lead", async () => {
+    const id = await createSubmittedCase({ initiator: "ANM_NORTH", amountKobo: N(1_000_000) });
+    const ref = (await appRow(id)).ref as string;
+    const north = await sid("anm.lead.north@altbank.ng");
+    const south = await sid("anm.lead.south@altbank.ng");
+    const northAccess = await wakeelboostAccess(db, north);
+    const southAccess = await wakeelboostAccess(db, south);
+    expect((await wbCases(db, north, northAccess, { q: ref })).rows.map((r) => r.id)).toContain(id);
+    expect((await wbCases(db, south, southAccess, { q: ref })).rows.map((r) => r.id)).not.toContain(id);
+    expect((await wbOpenTasks(db, north, northAccess, { mine: true })).map((t) => t.application_id)).toContain(id);
   });
 });

@@ -55,6 +55,7 @@ const REVIEWER_ROLES = [
   "ANM_LEAD_NORTH",
   "ANM_LEAD_SOUTH",
   // WakeelBoost merger (Dec 2026): the Unit Head for WakeelBoost is Payments and Collections, not Retail Sales.
+
   "UNIT_HEAD_PAYMENTS_COLLECTIONS",
   "CREDIT_OFFICER_1",
   "CREDIT_OFFICER_2",
@@ -66,6 +67,7 @@ const REVIEWER_ROLES = [
   "MERCHANT_OFFICER_LEAD",
   "MERCHANT_OFFICER_HEAD",
   "INVOICE_CONFIRMATION_OFFICER",
+
   "INSURANCE_DESK_OFFICER",
   "LEGAL_REVIEWER",
   "SHARIAH_REVIEWER",
@@ -93,8 +95,34 @@ export async function wakeelboostAccess(q: Db, staffId: string): Promise<WbAcces
   const reporting = roles.filter((r) => r.role === "REPORTING_ADMIN");
   const oversight = admin || held.has("DIVISIONAL_HEAD") || held.has("UNIT_HEAD_PAYMENTS_COLLECTIONS") || held.has("EXECUTIVE_VIEW") || reporting.length > 0;
   const regions = reporting.length && reporting.every((r) => !!r.region) ? [...new Set(reporting.map((r) => r.region!))] : null;
-  const initiator = LEGACY_INITIATOR_ROLES.some((r) => held.has(r));
-  const reviewer = REVIEWER_ROLES.some((r) => held.has(r));
+  let initiator = LEGACY_INITIATOR_ROLES.some((r) => held.has(r));
+  let reviewer = REVIEWER_ROLES.some((r) => held.has(r));
+  // A person can hold a legacy WakeelBoost task or decision without one of the roles above (for example a role
+  // renamed in the merger, or a covering officer). The WakeelBoost workspace must still list the requests they
+  // initiated, decided or are assigned, so check for any direct involvement before hiding the section.
+  if (!oversight) {
+    const involved = (
+      await q.query<{ initiated: boolean; involved: boolean }>(
+        `SELECT
+           EXISTS (SELECT 1 FROM applications a WHERE a.workflow = '${WB_WORKFLOW}' AND a.initiator_id = $1) AS initiated,
+           EXISTS (
+             SELECT 1 FROM applications a
+              WHERE a.workflow = '${WB_WORKFLOW}' AND (
+                EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND (t.assignee_id = $1 OR t.completed_by = $1))
+                OR EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.actor_id = $1)
+                OR EXISTS (SELECT 1 FROM assignment_changes ac JOIN tasks tc ON tc.id = ac.task_id WHERE tc.application_id = a.id AND (ac.to_staff_id = $1 OR ac.from_staff_id = $1))
+                OR a.endorser_id = $1 OR a.selected_rbe_id = $1 OR a.routing_unit_head_id = $1 OR a.first_reviewer_id = $1 OR a.second_reviewer_id = $1
+                OR a.pack_co3_id = $1 OR a.do1_id = $1 OR a.do2_id = $1 OR a.pdo_id = $1 OR a.assigned_rm_id = $1
+                OR a.mo_head_id = $1 OR a.cx_reviewer_id = $1 OR a.oss_reviewer_id = $1 OR a.team_lead_id = $1 OR a.hrs_id = $1 OR a.hou_id = $1
+                OR a.vendor_confirmed_by = $1 OR a.process_completed_by = $1
+              )
+           ) AS involved`,
+        [staffId],
+      )
+    ).rows[0];
+    if (involved?.initiated) initiator = true;
+    if (involved?.involved) reviewer = true;
+  }
   return {
     admin,
     oversight,
@@ -130,11 +158,27 @@ export async function scopeWhere(q: Db, staffId: string, access: WbAccess): Prom
   const sv = await supervision(q, staffId);
   const clauses = [
     `a.initiator_id = ${me}`,
-    `EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.assignee_id = ${me})`,
+    `EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND (t.assignee_id = ${me} OR t.completed_by = ${me}))`,
     `EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.actor_id = ${me})`,
     `EXISTS (SELECT 1 FROM assignment_changes ac JOIN tasks tc ON tc.id = ac.task_id WHERE tc.application_id = a.id AND (ac.to_staff_id = ${me} OR ac.from_staff_id = ${me}))`,
     `a.selected_rbe_id = ${me}`,
     `a.routing_unit_head_id = ${me}`,
+    `a.endorser_id = ${me}`,
+    `a.first_reviewer_id = ${me}`,
+    `a.second_reviewer_id = ${me}`,
+    `a.pack_co3_id = ${me}`,
+    `a.do1_id = ${me}`,
+    `a.do2_id = ${me}`,
+    `a.pdo_id = ${me}`,
+    `a.assigned_rm_id = ${me}`,
+    `a.mo_head_id = ${me}`,
+    `a.cx_reviewer_id = ${me}`,
+    `a.oss_reviewer_id = ${me}`,
+    `a.team_lead_id = ${me}`,
+    `a.hrs_id = ${me}`,
+    `a.hou_id = ${me}`,
+    `a.vendor_confirmed_by = ${me}`,
+    `a.process_completed_by = ${me}`,
   ];
   const supervised: string[] = [];
   if (sv.staffIds.length) {

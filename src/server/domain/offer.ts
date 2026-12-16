@@ -14,6 +14,7 @@ import { nairaInWords } from "../words";
 import { docxToPdf, renderDocx } from "./offer-docx";
 import { currentSecondSignatory } from "./signatory";
 import { holdsRole } from "./access";
+import { ROLE_LABELS } from "./roles";
 import { assetCostKobo, type ApplicantType, type DraftData } from "./application-data";
 import { generateRetailOffer } from "./retail-offer";
 
@@ -243,11 +244,46 @@ export async function renderWakeelOffer(tx: Tx, ctx: Ctx, app: Record<string, an
     let main: { id: string; version: number };
     let pdf: { id: string; version: number } | null = null;
     if (tpl.format === "DOCX") {
-      const ppl = (await tx.query("SELECT id, full_name FROM staff WHERE id = ANY($1::uuid[])", [[app.initiator_id, app.endorser_id].filter(Boolean)])).rows;
       const sig = await currentSecondSignatory(tx);
+      // Business endorsement is held under different roles (RBE for RM requests, ANM Lead for ANM requests,
+      // Merchant Officer Lead for Merchant Officer requests). Read the role and the person who actually completed
+      // business endorsement so the Enterprise and Limited letters name the right signatory and title, even on
+      // legacy/migrated cases where the stored endorser is missing or was changed later.
+      const endorsement = (
+        await tx.query<{ assignee_role: string; actor_id: string | null; actor_name: string | null }>(
+          `SELECT t.assignee_role,
+                  coalesce(t.completed_by, d.actor_id, t.assignee_id) AS actor_id,
+                  s.full_name AS actor_name
+             FROM tasks t
+             LEFT JOIN LATERAL (
+               SELECT actor_id FROM decisions WHERE task_id = t.id ORDER BY created_at DESC LIMIT 1
+             ) d ON true
+             LEFT JOIN staff s ON s.id = coalesce(t.completed_by, d.actor_id, t.assignee_id)
+            WHERE t.application_id = $1 AND t.stage = 'BUSINESS_ENDORSEMENT' AND t.status = 'COMPLETED'
+            ORDER BY t.completed_at DESC NULLS LAST LIMIT 1`,
+          [app.id],
+        )
+      ).rows[0];
+      const endorserId = endorsement?.actor_id ?? app.endorser_id ?? null;
+      const ppl = (await tx.query("SELECT id, full_name FROM staff WHERE id = ANY($1::uuid[])", [[app.initiator_id, endorserId].filter(Boolean)])).rows;
       const nameOf = (id: string | null) => ppl.find((p: { id: string }) => p.id === id)?.full_name ?? "";
-      const endorserRole = app.initiator_role === "RM" ? "Regional Business Executive" : app.initiator_role === "MERCHANT_OFFICER" ? "Merchant Officer Lead" : "ANM Lead";
-      const initiatorTitle = app.initiator_role === "RM" ? "Relationship Manager" : app.initiator_role === "ANM" ? "Agent Network Manager" : "Merchant Officer";
+      const roleTitle = (role: string | null | undefined, fallback: string) => {
+        if (!role) return fallback;
+        if (role === "ANM_LEAD_NORTH" || role === "ANM_LEAD_SOUTH") return "ANM Lead";
+        if (role === "MERCHANT_HEAD") return "Merchant Head";
+        return ROLE_LABELS[role as keyof typeof ROLE_LABELS] ?? role.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
+      };
+      const endorserFallback =
+        app.initiator_role === "RM"
+          ? "Regional Business Executive"
+          : app.initiator_role === "MERCHANT_OFFICER"
+            ? "Merchant Officer Lead"
+            : app.initiator_role === "MERCHANT_OFFICER_LEAD" || app.initiator_role === "MERCHANT_OFFICER_HEAD"
+              ? "Merchant Officer Head"
+              : "ANM Lead";
+      const endorserRole = roleTitle(endorsement?.assignee_role, endorserFallback);
+      const initiatorTitle = roleTitle(app.initiator_role, app.initiator_role === "RM" ? "Relationship Manager" : app.initiator_role === "ANM" ? "Agent Network Manager" : "Merchant Officer");
+      const endorserName = nameOf(endorserId) || endorsement?.actor_name || "";
       const { values, loops } = offerDocxValues({
         app: app as OfferData["app"],
         data,
@@ -255,7 +291,7 @@ export async function renderWakeelOffer(tx: Tx, ctx: Ctx, app: Record<string, an
         tin,
         directors: dirs,
         assessment: assessment as unknown as OfferData["assessment"],
-        people: { initiatorName: nameOf(app.initiator_id), initiatorTitle, endorserName: nameOf(app.endorser_id), endorserTitle: endorserRole, secondSignatoryName: sig.name, secondSignatoryTitle: sig.title },
+        people: { initiatorName: nameOf(app.initiator_id), initiatorTitle, endorserName, endorserTitle: endorserRole, secondSignatoryName: sig.name, secondSignatoryTitle: sig.title },
         now: ctx.now,
       });
       const template = await objectStore().get(tpl.storage_key);
