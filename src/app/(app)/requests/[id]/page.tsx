@@ -49,6 +49,7 @@ import { IntelligenceReview } from "./IntelligenceReview";
 import { reviewView } from "@/server/domain/intelligence-review";
 import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
+import { RetailHeader } from "./RetailHeader";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 
@@ -177,6 +178,32 @@ export default async function CasePage({ params, searchParams }: { params: Promi
       : null;
   const canEditAsRm = retail && app.assigned_rm_id === session.staffId && ["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage);
 
+  const headActions = (
+    <>
+          {roles.includes("SUPER_ADMIN") && c.openTask && (
+            <Link className="btn btn-ghost" href={`/admin/exceptions?ref=${encodeURIComponent(app.ref)}`}>
+              Reroute case
+            </Link>
+          )}
+          {app.stage !== "DRAFT" && (
+            <Link className="btn btn-ghost" href={`/crm/new?app=${app.id}`}>
+              Raise a complaint
+            </Link>
+          )}
+          {isInitiator && c.openTask?.assignee_id && c.openTask.assignee_id !== session.staffId && waited > REMINDER_MIN_AGE_MS && <ReminderButton applicationId={app.id} />}
+          {canEditAsRm && (
+            <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
+              Write RM proposal and evidence
+            </Link>
+          )}
+          {isInitiator && (app.stage === "DRAFT" || (myTask && myTask.stage === "INITIATOR_CORRECTION")) && (
+            <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
+              {app.stage === "DRAFT" ? "Continue draft" : sendBackTo ? `Edit and send back to ${sendBackTo}` : "Edit and resubmit"}
+            </Link>
+          )}
+    </>
+  );
+
   return (
     <>
       <nav aria-label="Breadcrumb" className="crumbs" style={{ marginBottom: 8 }}>
@@ -190,6 +217,10 @@ export default async function CasePage({ params, searchParams }: { params: Promi
         )}
         <span aria-current="page">{app.ref}</span>
       </nav>
+      {retail ? (
+        <RetailHeader c={c} myTask={myTask} current={current} stopped={stoppedStage} rejectedAt={rejectedAt} actions={headActions} docsHref={tabHref("documents")} />
+      ) : (
+        <>
       <div className="case-head">
         <div style={{ minWidth: 0 }}>
           <div className="case-title">
@@ -223,27 +254,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
             <span className="v tnum" data-private="">{formatKobo(app.requested_amount_kobo)}</span>
           </div>
           <div className="row">
-          {roles.includes("SUPER_ADMIN") && c.openTask && (
-            <Link className="btn btn-ghost" href={`/admin/exceptions?ref=${encodeURIComponent(app.ref)}`}>
-              Reroute case
-            </Link>
-          )}
-          {app.stage !== "DRAFT" && (
-            <Link className="btn btn-ghost" href={`/crm/new?app=${app.id}`}>
-              Raise a complaint
-            </Link>
-          )}
-          {isInitiator && c.openTask?.assignee_id && c.openTask.assignee_id !== session.staffId && waited > REMINDER_MIN_AGE_MS && <ReminderButton applicationId={app.id} />}
-          {canEditAsRm && (
-            <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
-              Write RM proposal and evidence
-            </Link>
-          )}
-          {isInitiator && (app.stage === "DRAFT" || (myTask && myTask.stage === "INITIATOR_CORRECTION")) && (
-            <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
-              {app.stage === "DRAFT" ? "Continue draft" : sendBackTo ? `Edit and send back to ${sendBackTo}` : "Edit and resubmit"}
-            </Link>
-          )}
+          {headActions}
           </div>
         </div>
       </div>
@@ -259,6 +270,9 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           );
         })}
       </ol>
+
+        </>
+      )}
 
       {timeline && app.stage !== "DRAFT" && <FacilityTimeline s={timeline} />}
 
@@ -295,7 +309,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
 
       <div className={`split ${previewDoc ? "wide-preview" : ""}`}>
         <section aria-label="Request details" style={{ minWidth: 0 }}>
-          <nav className="tabs" aria-label="Request sections">
+          <nav className={`tabs${retail ? " tabs-pill" : ""}`} aria-label="Request sections">
             {TABS.map(([k, label]) => (
               <Link key={k} className="tab" href={tabHref(k)} aria-current={tab === k ? "page" : undefined}>
                 {label}
@@ -350,7 +364,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               </p>
             </div>
           )}
-          {myTask && (retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />)}
+          {myTask && <div id="your-action" className="your-action">{retailPanel ?? <ActionPanel c={c} task={myTask} data={data} doneHref={doneHref} />}</div>}
           <ClosingDocuments appId={app.id} viewerId={session.staffId} canEdit={isInitiator || roles.includes("SUPER_ADMIN")} canSign={!!myTask && ["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(myTask.stage)} link={link} />
           <RecordsCard appId={app.id} recordsStatus={app.records_status ?? null} roles={roles} />
           {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
