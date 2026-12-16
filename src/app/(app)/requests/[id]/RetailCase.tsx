@@ -148,7 +148,7 @@ function AssessmentSummary({ out, title, meta }: { out: AffordabilityOutput; tit
       {out.blockedReasons.length > 0 && <Blocked>{out.blockedReasons.join(" ")}</Blocked>}
       {out.schedule.length > 0 && <p className="small muted">Schedule: {out.schedule.length} instalments of {formatKobo(out.schedule[0].amountKobo)}{out.schedule.at(-1)!.amountKobo !== out.schedule[0].amountKobo ? ` (final ${formatKobo(out.schedule.at(-1)!.amountKobo)})` : ""}.</p>}
       <p className="small muted" style={{ margin: "0 0 4px" }}>{meta}</p>
-      <p className="small muted" style={{ margin: 0 }}>DSR is calculated from the inputs shown here (the submitted or confirmed figures), not from the Periculum statement-analysis income.</p>
+      <p className="small muted" style={{ margin: 0 }}>DSR is calculated from the inputs shown here (the submitted or confirmed figures), not from the ARAF Statement Analysis income.</p>
     </div>
   );
 }
