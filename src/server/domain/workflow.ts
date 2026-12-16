@@ -740,6 +740,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         assessmentId: assessment.id,
         ...(dsrException ? { dsrException: { justification: dsrException, evidenceDocumentIds: docs.filter((d) => d.category === "DSR_EXCEPTION_EVIDENCE").map((d) => d.id) } } : {}),
       });
+      await (await import("./invoice-confirmation")).notifyInvoiceLogged(tx, ctx, app, task.id);
       if (dsrException) {
         await audit(tx, ctx, {
           action: "DSR_EXCEPTION_APPROVED",

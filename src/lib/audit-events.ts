@@ -150,6 +150,7 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   CLOSURE_PACK_QUEUED: ["Closure pack queued for Legal and Shariah", "Records"],
   FACILITY_ARCHIVE_CREATED: ["Facility archive created", "Records"],
   SENT_TO_LEGAL_SHARIAH: ["Sent to Legal and Shariah for review", "Records"],
+  INVOICE_LOGGED_NOTIFIED: ["Invoice logged; Invoice Confirmation Officer notified", "Assessment"],
   INVOICE_CONFIRMATION_DISPATCHED: ["Invoice sent for confirmation", "Assessment"],
   INVOICE_CONFIRMATION_COMPLETED: ["Invoice confirmed with the issuer", "Assessment"],
   INVOICE_CONFIRMATION_RETURNED: ["Invoice confirmation returned", "Assessment"],

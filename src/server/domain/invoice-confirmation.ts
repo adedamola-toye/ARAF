@@ -114,6 +114,43 @@ export async function dispatchForApplication(appId: string, now = new Date()): P
   });
 }
 
+/**
+ * The credit reviewer confirmed the invoice was logged on the invoice portal. Tell the Invoice Confirmation
+ * Officer at once (in-app and email) so they can start the confirmation with the issuer, without waiting for
+ * the request to reach offer preparation. Idempotent per credit review task.
+ */
+export async function notifyInvoiceLogged(
+  tx: Tx,
+  ctx: Ctx,
+  app: { id: string; ref: string; initiator_id: string; customer_name?: string | null },
+  taskId: string,
+): Promise<void> {
+  const officer = await chooseOfficer(tx, app.initiator_id);
+  if (!officer) return;
+  const existing = (await tx.query<{ id: string }>("SELECT id FROM invoice_confirmations WHERE application_id = $1 ORDER BY created_at DESC LIMIT 1", [app.id])).rows[0];
+  const customer = app.customer_name ?? app.ref;
+  const base = config.appUrl.replace(/\/$/, "");
+  const dedupeKey = `ic-logged:${app.id}:${taskId}`;
+  await notify(tx, ctx.now, {
+    recipientId: officer.id,
+    kind: "INVOICE_LOGGED",
+    title: `Invoice logged — ${app.ref}`,
+    body: `The invoice for ${customer} has been logged on the invoice portal. Confirm it with the issuer before disbursement.`,
+    applicationId: app.id,
+    link: existing ? `/invoice-confirmation/${existing.id}` : `/requests/${app.id}?tab=documents`,
+    dedupeKey,
+  });
+  await enqueueEmail(tx, ctx.now, {
+    kind: "INVOICE_LOGGED",
+    dedupeKey,
+    applicationId: app.id,
+    to: [officer.email],
+    subject: `Invoice logged — ${customer} — ${app.ref}`,
+    text: `Dear ${officer.full_name},\n\n${app.ref} for ${customer} has been logged on the invoice portal and will need confirmation with the issuer before disbursement.\n\nOpen the request: ${base}/requests/${app.id}?tab=documents\n\nRegards,\nARAF — Retail Asset Factory\nThe Alternative Bank`,
+  });
+  await audit(tx, ctx, { action: "INVOICE_LOGGED_NOTIFIED", applicationId: app.id, details: { confirmationId: existing?.id ?? null, officerId: officer.id, taskId } });
+}
+
 /** Worker: dispatch anything outstanding (new invoices after approval, retries when no officer was available). */
 export async function runInvoiceDispatch(now = new Date()): Promise<number> {
   const apps = (
