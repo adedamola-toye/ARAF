@@ -203,7 +203,7 @@ async function priorApprovers(tx: Tx, appId: string): Promise<string[]> {
   const r = await tx.query<{ actor_id: string }>(
     // Only approvals count: a reviewer who returned the request gets it back on resubmission (Dec 2026).
     `SELECT DISTINCT actor_id FROM decisions WHERE application_id = $1 AND invalidated_at IS NULL
-       AND action NOT IN ('RETURN','REQUEST_INITIATOR','RESUBMIT')
+       AND action NOT IN ('RETURN','RETURN_TO_UH','REQUEST_INITIATOR','SEND_FOR_CORRECTION','RESUBMIT')
        AND stage IN ('BUSINESS_ENDORSEMENT','MO_HEAD_REVIEW','CX_CREDIT_REVIEW','FIRST_CREDIT_REVIEW','SECOND_CREDIT_REVIEW','UNIT_HEAD_REVIEW','DIVISIONAL_HEAD_REVIEW',
                      'OSS_REVIEW','TEAM_LEAD_REVIEW','HRS_REVIEW','HEAD_OF_UNIT_APPROVAL')`,
     [appId],
@@ -215,8 +215,12 @@ async function priorApprovers(tx: Tx, appId: string): Promise<string[]> {
 function rbeSpec(app: AppRow): AssignmentSpec {
   return { roles: ["RBE"], exclude: [app.initiator_id], only: [app.selected_rbe_id], scopeNote: app.selected_rbe_id ? "The RM's assigned Regional Business Executive" : "The RM has no assigned Regional Business Executive" };
 }
-/** CX credit review on the Non-DBC route: any CX Credit Reviewer not involved earlier on the request. */
+/** CX credit review on the Non-DBC route: the recorded CX reviewer, or any CX Credit Reviewer not involved earlier. */
 async function cxSpec(tx: Tx, app: AppRow): Promise<AssignmentSpec> {
+  if (app.cx_reviewer_id) {
+    const recorded = await recordedReviewerSpec(tx, app, app.cx_reviewer_id, "The CX Credit Reviewer who already handled this request");
+    return recorded ?? { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: [app.cx_reviewer_id], scopeNote: "The CX Credit Reviewer who already handled this request" };
+  }
   return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id, app.selected_rbe_id, app.endorser_id, ...(await priorApprovers(tx, app.id)).filter((x) => x !== app.cx_reviewer_id)], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
 }
 export interface InitiatorScope {
@@ -319,16 +323,24 @@ export interface AssignmentSpec {
 
 const CREDIT_REVIEWER_ROLES: readonly Role[] = ["CX_CREDIT_REVIEWER", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "CREDIT_OFFICER_3", "CREDIT_OFFICER_2", "CREDIT_OFFICER_1"];
 
-/** The credit reviewer recorded on the request keeps the post-disbursement confirmation even when rerouted to a Credit Lead. */
-async function firstReviewerSpec(tx: Tx, app: AppRow, scopeNote: string): Promise<AssignmentSpec> {
-  if (!app.first_reviewer_id) return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], scopeNote };
+/** A reviewer already recorded on the request keeps it strictly when they hold an active credit reviewer role. */
+async function recordedReviewerSpec(tx: Tx, app: AppRow, staffId: string, scopeNote: string): Promise<AssignmentSpec | null> {
   const r = await tx.query<{ role: Role }>(
     `SELECT ra.role FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
       WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' AND ra.role = ANY($2::text[])
       ORDER BY array_position($2::text[], ra.role) LIMIT 1`,
-    [app.first_reviewer_id, [...CREDIT_REVIEWER_ROLES]],
+    [staffId, [...CREDIT_REVIEWER_ROLES]],
   );
-  return { roles: [r.rows[0]?.role ?? "CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: [app.first_reviewer_id], scopeNote };
+  if (!r.rows[0]) return null;
+  return { roles: [r.rows[0].role], exclude: [app.initiator_id], only: [staffId], scopeNote };
+}
+
+/** The credit reviewer recorded on the request keeps the post-disbursement confirmation even when rerouted to a Credit Lead. */
+async function firstReviewerSpec(tx: Tx, app: AppRow, scopeNote: string): Promise<AssignmentSpec> {
+  if (!app.first_reviewer_id) return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], scopeNote };
+  const recorded = await recordedReviewerSpec(tx, app, app.first_reviewer_id, scopeNote);
+  if (recorded) return recorded;
+  return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: [app.first_reviewer_id], scopeNote };
 }
 
 /** Retail routing: business review by team / outlet / organisation scope, independent credit review. */
@@ -361,8 +373,10 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "FIRST_CREDIT_REVIEW":
     case "CREDIT_CORRECTION": {
       const prior = (await priorApprovers(tx, app.id)).filter((x) => x !== app.first_reviewer_id);
-      if (app.approval_policy === "RETAIL_CX_V1")
+      if (app.approval_policy === "RETAIL_CX_V1") {
+        if (app.first_reviewer_id) return firstReviewerSpec(tx, app, "The credit reviewer who already handled this request");
         return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
+      }
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
       return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior] };

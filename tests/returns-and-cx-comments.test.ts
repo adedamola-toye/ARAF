@@ -85,6 +85,24 @@ describe("returned requests go back to the reviewer who returned them", () => {
   });
 });
 
+describe("CX returns stay with the same CX reviewer", () => {
+  it("CX policy: with two CX reviewers, returning to the Unit Head comes back to the same CX reviewer", async () => {
+    await config("RETAIL_CX_V1");
+    await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
+    for (let i = 0; i < 3; i++) {
+      const id = await vfCase("TL");
+      await act(id, "APPROVE", {}); // Unit Head first
+      const reviewer = (await openTaskOf(id)).email!;
+      await act(id, "RETURN_TO_UH", { reason: "The business address does not match the visit report." });
+      expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+      await act(id, "APPROVE", {});
+      const back = await openTaskOf(id);
+      expect(back.stage).toBe("FIRST_CREDIT_REVIEW");
+      expect(back.email).toBe(reviewer);
+    }
+  });
+});
+
 describe("CX Credit Reviewer assignment", () => {
   it("several people can hold the role; each new request goes to the one with the fewest open requests", async () => {
     await config("RETAIL_CX_V1");

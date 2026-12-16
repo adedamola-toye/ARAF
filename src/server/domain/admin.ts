@@ -464,7 +464,7 @@ async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
   // team-name mismatch or a multi-team lead already holding the case.
   if (stage === "TEAM_LEAD_REVIEW" && spec.region) return { ...spec, team: null, scopeNote: `A Team Lead in ${spec.region}` };
   if (CREDIT_REVIEW_STAGES.includes(stage)) {
-    return { ...spec, roles: [...new Set<Role>([...spec.roles, ...REROUTE_CREDIT_ROLES])] };
+    return { ...spec, roles: [...new Set<Role>([...spec.roles, ...REROUTE_CREDIT_ROLES])], only: null };
   }
   // A pinned Unit Head stays strict for automatic routing, but a Super Admin must be able to pick any other
   // eligible Unit Head when the configured one is inactive, has lost the role or is excluded.
