@@ -63,9 +63,9 @@ async function connection(): Promise<PericulumConnection | null> {
 /** Whether Automatic Statement Analysis can run at all (and why not). */
 export async function periculumReadiness(): Promise<{ ready: boolean; problem: string | null }> {
   const c = config.periculum;
-  if (!c.enabled) return { ready: false, problem: "Automatic Statement Analysis is not enabled. Periculum is switched off until credentials, testing and the bank's approvals are in place." };
+  if (!c.enabled) return { ready: false, problem: "Automatic Statement Analysis is not enabled. It stays off until credentials, testing and the bank's approvals are in place." };
   if (c.mode === "fixture" && process.env.NODE_ENV === "production") return { ready: false, problem: "Test data mode is not allowed in production." };
-  if (!(await connection())) return { ready: false, problem: "Periculum credentials are not configured. A Super Admin enters them in Administration → Periculum." };
+  if (!(await connection())) return { ready: false, problem: "Statement analysis credentials are not configured. A Super Admin enters them in Administration → Financial Intelligence." };
   return { ready: true, problem: null };
 }
 
@@ -103,7 +103,7 @@ const REFRESH_MARGIN_MS = 5 * 60_000;
 async function accessToken(ctxIds: Ids, force = false): Promise<CallResult<string>> {
   const now = Date.now();
   const c = await connection();
-  if (!c) return { ok: false, outcome: "FAILED", status: null, message: "Periculum credentials are not configured.", category: "NOT_CONFIGURED" };
+  if (!c) return { ok: false, outcome: "FAILED", status: null, message: "Statement analysis credentials are not configured.", category: "NOT_CONFIGURED" };
   // A cached token is reused only while the same credentials are in force.
   if (!force && token && token.fingerprint === c.fingerprint && token.expiresAt - REFRESH_MARGIN_MS > now) return { ok: true, data: token.value, status: 200 };
   // Exactly as documented (Authentication Request): client_id, client_secret and grant_type in the form body.
@@ -145,7 +145,7 @@ async function logCall(ids: Ids, operation: string, status: number | null, outco
 
 async function invalidResponse(ids: Ids, operation: string): Promise<CallResult<never>> {
   await logCall(ids, `${operation}_VALIDATION`, null, "FAILED", Date.now(), "INVALID_RESPONSE", false);
-  return { ok: false, outcome: "FAILED", status: null, message: "Periculum returned a response ARAF could not validate.", category: "INVALID_RESPONSE" };
+  return { ok: false, outcome: "FAILED", status: null, message: "The statement analysis service returned a response ARAF could not validate.", category: "INVALID_RESPONSE" };
 }
 
 /**
@@ -165,7 +165,7 @@ async function send(ids: Ids, operation: string, url: string, init: RequestInit,
     const outcome: CallOutcome = submission ? "AMBIGUOUS" : timedOut ? "TIMEOUT" : "FAILED";
     const category = timedOut ? "TIMEOUT" : "NETWORK";
     await logCall(ids, operation, null, outcome, started, category, submission);
-    return { ok: false, outcome: outcome as Exclude<CallOutcome, "SUCCESS">, status: null, message: timedOut ? "Periculum did not respond in time." : "Periculum could not be reached.", category };
+    return { ok: false, outcome: outcome as Exclude<CallOutcome, "SUCCESS">, status: null, message: timedOut ? "The statement analysis service did not respond in time." : "The statement analysis service could not be reached.", category };
   }
   clearTimeout(timer);
   let body: unknown = null;
@@ -179,10 +179,10 @@ async function send(ids: Ids, operation: string, url: string, init: RequestInit,
     await logCall(ids, operation, res.status, "SUCCESS", started, null, submission);
     return { ok: true, data: body, status: res.status };
   }
-  const message = vendorMessage(body) ?? `Periculum returned HTTP ${res.status}.`;
+  const message = vendorMessage(body) ?? `The statement analysis service returned HTTP ${res.status}.`;
   if (res.status === 429) {
     await logCall(ids, operation, 429, "RATE_LIMITED", started, "RATE_LIMITED", false);
-    return { ok: false, outcome: "RATE_LIMITED", status: 429, message: "Periculum's rate limit was reached; ARAF will try again shortly.", category: "RATE_LIMITED" };
+    return { ok: false, outcome: "RATE_LIMITED", status: 429, message: "The statement analysis service's rate limit was reached; ARAF will try again shortly.", category: "RATE_LIMITED" };
   }
   if (res.status >= 500) {
     const outcome = submission ? "AMBIGUOUS" : "FAILED";

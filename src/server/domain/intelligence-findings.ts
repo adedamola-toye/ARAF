@@ -60,7 +60,7 @@ export async function documentFindings(q: Db, app: AppRow, statementsPending: bo
   const { savedRecommendation } = await import("./credit-recommendation");
   const rec = analysis ? await savedRecommendation(q, analysis.id) : null;
   const waiting = statementsPending ? "Statement analysis is running" : "No completed statement analysis";
-  const src = "Calculator and Periculum statement analysis";
+  const src = "Calculator and ARAF Statement Analysis";
 
   // Income
   if (rec?.income.monthlyKobo && calcIncome) {

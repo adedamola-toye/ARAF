@@ -47,7 +47,7 @@ export default async function AltManage({ searchParams }: { searchParams: Promis
       <div className="alt-integrations">
         {(
           [
-            ["SeedFi Seed Score", integ.seedfi],
+            ["ARAF credit score", integ.seedfi],
             ["Paystack payments", integ.paystack],
             ["Paystack Direct Debit", integ.directDebit],
           ] as [string, string][]
@@ -67,7 +67,7 @@ export default async function AltManage({ searchParams }: { searchParams: Promis
       {missing.length > 0 && (
         <div className="alert alert-info" role="status" style={{ margin: "8px 0" }}>
           <span>
-            <strong>Payment by instalments is not active yet.</strong> Complete these settings, then make sure stock is available at the selling location and the SeedFi/Paystack badges above are configured:
+            <strong>Payment by instalments is not active yet.</strong> Complete these settings, then make sure stock is available at the selling location and the credit check and Paystack badges above are configured:
             <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
               {missing.map((x) => (
                 <li key={x}>{x}</li>
@@ -330,12 +330,12 @@ async function Policy({ canEdit }: { canEdit: boolean }) {
       <h2 id="h-pol">Credit policy and routing</h2>
       <dl className="alt-kv">
         <div>
-          <dt>Seed Score bands</dt>
+          <dt>Credit score bands</dt>
           <dd>
             {s.score_pass_min === null
               ? "Not configured — credit checks cannot be mapped"
               : `Pass ≥ ${Number(s.score_pass_min)} · Fair ${Number(s.score_fair_min)}–${Number(s.score_pass_min) - 1} · Fail below ${Number(s.score_fair_min)}`}
-            <div className="small muted">Seed Score range 280–800, decided on SeedFi&rsquo;s reviewed score. SeedFi&rsquo;s documented bands: Approved 620–800, Manual Review 530–619, Declined below 530.</div>
+            <div className="small muted">Credit score range 280–800, decided on the reviewed score. The documented bands: Approved 620–800, Manual Review 530–619, Declined below 530.</div>
           </dd>
         </div>
         <div>
@@ -355,11 +355,11 @@ async function Policy({ canEdit }: { canEdit: boolean }) {
         <ActionForm action={policyAction} className="stack">
           <div className="grid-2">
             <div className="field">
-              <label htmlFor="passMin">Pass: Seed Score at or above</label>
+              <label htmlFor="passMin">Pass: Credit score at or above</label>
               <input id="passMin" name="passMin" inputMode="decimal" defaultValue={s.score_pass_min ?? ""} />
             </div>
             <div className="field">
-              <label htmlFor="fairMin">Fair: Seed Score at or above</label>
+              <label htmlFor="fairMin">Fair: Credit score at or above</label>
               <input id="fairMin" name="fairMin" inputMode="decimal" defaultValue={s.score_fair_min ?? ""} />
               <span className="hint">Below this is Fail. Use the thresholds in the approved credit policy.</span>
             </div>

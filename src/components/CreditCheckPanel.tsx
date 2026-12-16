@@ -26,10 +26,10 @@ function Result({ c }: { c: CreditCheckRow }) {
   const [label, tone] = OUTCOME[c.outcome!];
   return (
     <div className="small">
-      <span className={`badge ${tone}`}>{label}</span> Seed Score {Number(c.score)}
+      <span className={`badge ${tone}`}>{label}</span> Credit score {Number(c.score)}
       {c.overall_score !== null && Number(c.overall_score) !== Number(c.score) && <> (overall {Number(c.overall_score)})</>}
       {c.has_history === false && <span className="muted"> · no credit history</span>}
-      {c.details?.isDummyData && <> <span className="badge badge-warn">SeedFi test data</span></>}
+      {c.details?.isDummyData && <> <span className="badge badge-warn">Credit check test data</span></>}
       <span className="muted">
         {" "}
         · {formatLagos(c.created_at)}
@@ -40,7 +40,7 @@ function Result({ c }: { c: CreditCheckRow }) {
 }
 
 /**
- * SeedFi credit check panel (the submission rule differs by route and is passed in as `rule`). Used by
+ * ARAF credit check panel (the submission rule differs by route and is passed in as `rule`). Used by
  * the Relationship Manager retail route (BVN from the saved draft) and Staff Request (the applicant enters their BVN).
  */
 export function CreditCheckPanel({
@@ -50,7 +50,7 @@ export function CreditCheckPanel({
   canRun,
   askBvn = false,
   subjectNoun = "the customer",
-  rule = "Pass or Fair lets the request continue. A Fail declines the request. A Seed Score is valid for 30 days.",
+  rule = "Pass or Fair lets the request continue. A Fail declines the request. A credit score is valid for 30 days.",
 }: {
   persons: PanelPerson[];
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
@@ -66,7 +66,7 @@ export function CreditCheckPanel({
     <section className="card action-panel stack" aria-labelledby="h-credit" id="credit-check">
       <div className="card-head">
         <h2 id="h-credit">
-          <ShieldCheck className="icon" aria-hidden="true" /> SeedFi credit check
+          <ShieldCheck className="icon" aria-hidden="true" /> ARAF credit check
         </h2>
         <span className={`badge ${done ? "badge-green" : "badge-warn"}`}>{done ? "Done" : "Required before submission"}</span>
       </div>
@@ -124,7 +124,7 @@ export function CreditCheckPanel({
                 </div>
               </div>
               <label className="check">
-                <input type="checkbox" name="consent" required /> {subjectNoun === "you" ? "I consent to a credit check with SeedFi." : `${subjectNoun.charAt(0).toUpperCase()}${subjectNoun.slice(1)} consents to a credit check with SeedFi.`}
+                <input type="checkbox" name="consent" required /> {subjectNoun === "you" ? "I consent to a credit check." : `${subjectNoun.charAt(0).toUpperCase()}${subjectNoun.slice(1)} consents to a credit check.`}
               </label>
               <div className="action-bar">
                 <SubmitButton>Run credit check</SubmitButton>
@@ -143,7 +143,7 @@ export function CreditSummary({ checks }: { checks: CreditCheckRow[] }) {
   return (
     <section className="card stack" aria-labelledby="h-credit-sum">
       <h2 id="h-credit-sum" style={{ margin: 0 }}>
-        <ShieldCheck className="icon" aria-hidden="true" /> SeedFi credit check
+        <ShieldCheck className="icon" aria-hidden="true" /> ARAF credit check
       </h2>
       {checks.map((c) => (
         <div key={c.id} className="credit-person">

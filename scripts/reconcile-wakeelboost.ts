@@ -61,7 +61,6 @@ const wDb = pgClient(wEnv.DATABASE_URL);
 const aFieldKey = key32(aEnv.FIELD_ENCRYPTION_KEY, "ARAF FIELD_ENCRYPTION_KEY");
 const wFieldKey = key32(wEnv.FIELD_ENCRYPTION_KEY, "WB FIELD_ENCRYPTION_KEY");
 const wPrevFieldKeys = (wEnv.FIELD_ENCRYPTION_KEYS_PREVIOUS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => key32(x, "WB previous field key"));
-const aHmacKey = key32(aEnv.APP_HMAC_KEY, "ARAF APP_HMAC_KEY");
 const wHmacKey = key32(wEnv.APP_HMAC_KEY, "WB APP_HMAC_KEY");
 
 function decryptField(enc: string, keys: Buffer[]): string {
@@ -242,7 +241,6 @@ const aStaffAll = new Map<string, { id: string; email: string }>();
 const wStaffAll = new Map<string, { id: string; email: string }>();
 const wStaffByEmail = new Map<string, string>();
 const aStaffByEmail = new Map<string, string>();
-const maps: { a2w: Map<string, string>; w2a: Map<string, string> } = { a2w: new Map(), w2a: new Map() };
 
 async function loadStaff() {
   for (const r of (await aDb.query("SELECT id, email FROM staff")).rows) { aStaffAll.set(r.id, r); aStaffByEmail.set(r.email, r.id); }
@@ -270,8 +268,8 @@ async function ensureStaff(src: "a" | "w", ids: (string | null | undefined)[]): 
     const rows = (await srcDb.query("SELECT * FROM staff WHERE id = ANY($1::uuid[])", [missing])).rows;
     const created: Row[] = [];
     for (const r of rows) {
-      let newId = src === "a" ? randomUUID() : (dstAll.has(r.id) ? randomUUID() : r.id);
-      const targetId = src === "a" ? newId : (dstAll.has(r.id) ? newId : r.id);
+      const newId = src === "a" ? randomUUID() : (dstAll.has(r.id) ? randomUUID() : r.id);
+      const targetId = newId;
       map.set(r.id, targetId);
       created.push({ ...r, id: targetId });
       if (src === "a") wStaffAll.set(targetId, { id: targetId, email: r.email }); else aStaffAll.set(targetId, { id: targetId, email: r.email });

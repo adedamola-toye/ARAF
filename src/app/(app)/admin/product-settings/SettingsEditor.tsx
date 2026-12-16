@@ -490,7 +490,7 @@ export function SettingsEditor(p: EditorProps) {
       <Fixed
         items={[
           ["BVN and identity verification", "required for every applicant."],
-          ["SeedFi credit check", "run before submission on every request."],
+          ["ARAF credit check", "run before submission on every request."],
           ["KYC documents", "the identity documents in the onboarding checklist are always required."],
         ]}
       />

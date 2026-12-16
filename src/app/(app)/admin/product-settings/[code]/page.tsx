@@ -328,7 +328,7 @@ async function WakeelBoostHub({ product }: { product: NonNullable<Awaited<Return
       </section>
       <Hub
         items={[
-          { title: "Eligibility & KYC", text: "Business owners only (merchant financing). BVN and identity verification and the SeedFi credit check apply to every request.", fixed: true },
+          { title: "Eligibility & KYC", text: "Business owners only (merchant financing). BVN and identity verification and the ARAF credit check apply to every request.", fixed: true },
           { title: "Financing & Pricing", text: "Pricing and tenor are versioned under WakeelBoost pricing.", href: "/admin/pricing", link: "Open pricing" },
           { title: "Approval Workflow", text: "Approval stages and credit authority.", href: "/admin/workflows/WAKEELBOOST", link: "Open approval workflow" },
           { title: "Documentation", text: "WakeelBoost uses its fixed document checklist.", fixed: true },
@@ -349,7 +349,7 @@ function AltphonesHub() {
       <Hub
         items={[
           { title: "General", text: "Originated only by Delight Officers and Smile Associates. This cannot be changed.", fixed: true },
-          { title: "Eligibility & KYC", text: "Customer identity verification and the SeedFi credit check, set in the sales policy.", href: "/altphones/manage", link: "Open Altphones settings" },
+          { title: "Eligibility & KYC", text: "Customer identity verification and the ARAF credit check, set in the sales policy.", href: "/altphones/manage", link: "Open Altphones settings" },
           { title: "Financing & Pricing", text: "Device catalogue, prices, down payment and tenor.", href: "/altphones/manage", link: "Open Altphones settings" },
           { title: "Approval Workflow", text: "Review stages for device financing.", href: "/admin/workflows/ALTPHONES", link: "Open approval workflow" },
           { title: "Documentation", text: "The Altphones sale checklist is fixed.", fixed: true },

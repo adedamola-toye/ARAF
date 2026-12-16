@@ -89,7 +89,7 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
               after submission
             </div>
             <div>
-              Statement risk<b>{reading("STATEMENT_RISK")}</b>Periculum
+              Statement risk<b>{reading("STATEMENT_RISK")}</b>ARAF Statement Analysis
             </div>
             <div>
               Calculator DSR<b>{reading("DSR")}</b>
@@ -171,7 +171,7 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
 
       <div className="ir-sec">
         <h3>The checks</h3>
-        <span className="muted small">Sources: SeedFi, Periculum statement analysis and blacklist search, ARAF product policy</span>
+        <span className="muted small">Sources: ARAF credit check, ARAF Statement Analysis, ARAF bureau search and ARAF product policy</span>
       </div>
       <div className="ir-checks">
         {checks.map((c) => (

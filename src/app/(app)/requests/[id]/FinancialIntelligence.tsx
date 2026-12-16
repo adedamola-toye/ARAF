@@ -258,7 +258,7 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
             Credit Risk Report
           </h2>
           <p className={rs.meta}>
-            Analysis v{a.version} · {a.source === "FIXTURE" ? "simulated test data" : `Periculum (${a.vendor_environment})`}
+            Analysis v{a.version} · {a.source === "FIXTURE" ? "simulated test data" : `ARAF Statement Analysis (${a.vendor_environment})`}
             {a.completed_at ? ` · ${formatLagos(a.completed_at)}` : ""}
             {fi ? ` · ${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"}, ${fi.uniqueAccounts} account${fi.uniqueAccounts === 1 ? "" : "s"}` : ""}
           </p>
@@ -604,7 +604,7 @@ function SourceBanner({ a }: { a: AnalysisRow }) {
     <div className="alert alert-warn" role="note">
       <AlertTriangle {...ic} />
       <span>
-        <strong>Test data.</strong> This result was produced by ARAF&apos;s simulated Periculum service, not by Periculum. It must not be relied on for a credit decision.
+        <strong>Test data.</strong> This result was produced by ARAF&apos;s simulated service, not by live statement analysis. It must not be relied on for a credit decision.
       </span>
     </div>
   );
@@ -613,7 +613,7 @@ function SourceBanner({ a }: { a: AnalysisRow }) {
 function Meta({ a }: { a: AnalysisRow }) {
   return (
     <p className="small muted" style={{ margin: 0 }}>
-      Analysis version {a.version} · {a.source === "FIXTURE" ? "simulated (test data)" : `Periculum ${a.vendor_environment}`} · started {formatLagos(a.created_at)}
+      Analysis version {a.version} · {a.source === "FIXTURE" ? "simulated (test data)" : `ARAF Statement Analysis ${a.vendor_environment}`} · started {formatLagos(a.created_at)}
       {a.completed_at ? ` · completed ${formatLagos(a.completed_at)}` : ""}
       {a.reason ? ` · reason: ${a.reason}` : ""}
     </p>
@@ -698,7 +698,7 @@ function PrimarySummary({ r }: { r: Recommendation }) {
       )}
       <p className="small muted" style={{ margin: 0 }}>
         {r.engine ? `${r.version} · ${r.engine.engineVersion}` : r.version}
-        {r.seedfi ? ` · SeedFi ${r.seedfi.outcome ?? "—"}${r.seedfi.score !== null ? ` (score ${r.seedfi.score})` : ""}` : ""}. A recommendation, not a credit decision.
+        {r.seedfi ? ` · Credit check ${r.seedfi.outcome ?? "—"}${r.seedfi.score !== null ? ` (score ${r.seedfi.score})` : ""}` : ""}. A recommendation, not a credit decision.
       </p>
     </div>
   );
@@ -1146,7 +1146,7 @@ export function verifiedDefaults(s: FiState) {
     statementTo: ends.sort().at(-1) ?? "",
     recommendedPrincipal: r.outcome === "REDUCED_AMOUNT" ? k2s(r.recommendedPrincipalKobo) : "",
     testData: a.source === "FIXTURE",
-    note: `${a.source === "FIXTURE" ? "[TEST DATA, not Periculum] " : ""}${r.income.basis} from Automatic Statement Analysis v${a.version} (${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"}, ${fi.assessmentMonths.length} months, transfers between own accounts removed).`,
+    note: `${a.source === "FIXTURE" ? "[TEST DATA] " : ""}${r.income.basis} from Automatic Statement Analysis v${a.version} (${fi.statementsAnalysed} statement${fi.statementsAnalysed === 1 ? "" : "s"}, ${fi.assessmentMonths.length} months, transfers between own accounts removed).`,
   };
 }
 export type VerifiedDefaults = NonNullable<ReturnType<typeof verifiedDefaults>>;

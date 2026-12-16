@@ -256,7 +256,7 @@ export function buildIntelligence(input: IntelligenceInput): FinancialIntelligen
       type: altered ? "STATEMENT_ALTERED" : "STATEMENT_NOT_ANALYSED",
       severity: altered ? "BLOCKING" : "MATERIAL",
       affected: s.filename,
-      reason: altered ? "Periculum flagged the statement as possibly altered." : `The statement was not analysed (${s.errorCategory ?? s.status.toLowerCase()}).`,
+      reason: altered ? "Statement analysis flagged the statement as possibly altered." : `The statement was not analysed (${s.errorCategory ?? s.status.toLowerCase()}).`,
       evidence: `Processing status: ${s.vendorStatus ?? s.status}.`,
       impact: "Its figures are not part of this assessment.",
       resolution: altered ? "Obtain the statement directly from the bank or verify it before relying on the assessment." : "Retry the statement or obtain a readable copy; the assessment is incomplete until then.",

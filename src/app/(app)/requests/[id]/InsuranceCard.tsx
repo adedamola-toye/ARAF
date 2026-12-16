@@ -47,7 +47,7 @@ function Pocket({ label, value, ok }: { label: string; value: string; ok: boolea
 }
 
 /** The Takaful insurance instruction, worked by the Insurance desk. ARAF does not move money. */
-export function InsuranceCard({ ins, canConfirm, showRequestLink = false }: { ins: InsuranceInstruction; canConfirm: boolean; showRequestLink?: boolean }) {
+export function InsuranceCard({ ins, canConfirm, showRequestLink = false, stepDown = true }: { ins: InsuranceInstruction; canConfirm: boolean; showRequestLink?: boolean; stepDown?: boolean }) {
   const s = ins.settings;
   const done = !!ins.confirmed;
   const held = !done && !!ins.noFunds;
@@ -153,9 +153,9 @@ export function InsuranceCard({ ins, canConfirm, showRequestLink = false }: { in
           title={null}
           applicationId={ins.applicationId}
           canEdit={canConfirm}
-          items={[{ code: "INSURANCE_TRANSACTIONS", label: CHECKLIST_LABELS.INSURANCE_TRANSACTIONS, text: CONFIRMATION_TEXT.INSURANCE_TRANSACTIONS, required: true, by: ins.confirmed?.by ?? null, at: ins.confirmed ? formatLagos(ins.confirmed.at) : null }]}
+          items={[{ code: "INSURANCE_TRANSACTIONS", label: stepDown ? CHECKLIST_LABELS.INSURANCE_TRANSACTIONS : "Takaful insurance confirmed", text: CONFIRMATION_TEXT.INSURANCE_TRANSACTIONS, required: true, by: ins.confirmed?.by ?? null, at: ins.confirmed ? formatLagos(ins.confirmed.at) : null }]}
         />
-        {canConfirm && !done && !held && <NoFundsForm applicationId={ins.applicationId} />}
+        {canConfirm && stepDown && !done && !held && <NoFundsForm applicationId={ins.applicationId} />}
       </div>
       <p className="ins2-foot">ARAF does not move money. Make the transactions, upload the evidence, then confirm here.</p>
     </section>

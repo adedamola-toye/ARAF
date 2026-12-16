@@ -235,7 +235,7 @@ function cover(d: Doc, r: ReportData) {
   d.text(d.fit(`${r.product} · ${r.customerType} · ${r.ref}${r.daoCode ? ` · ${r.daoCode}` : ""}`, 10, CW), X, y, 10, d.f, C.charcoalSoft);
   y -= 15;
   d.text(
-    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `Periculum Insights (${r.analysis.vendor_environment})`} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
+    d.fit(`Automatic Statement Analysis v${r.analysis.version} · ${r.analysis.source === "FIXTURE" ? "simulated test data" : `ARAF Statement Analysis (${r.analysis.vendor_environment})`} · ${formatLagos(r.analysis.completed_at ?? r.analysis.created_at)}`, 8, CW),
     X,
     y,
     8,
@@ -246,7 +246,7 @@ function cover(d: Doc, r: ReportData) {
 
   if (r.analysis.source === "FIXTURE") {
     d.round(X, d.y - 20, CW, 20, 5, LEVEL.HIGH.bg);
-    d.text("TEST DATA: produced by ARAF's simulated Periculum service, not by Periculum. Not for a credit decision.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
+    d.text("TEST DATA: produced by ARAF's simulated service, not by live statement analysis. Not for a credit decision.", X + 10, d.y - 13.5, 8, d.b, LEVEL.HIGH.fg);
     d.y -= 30;
   }
 
@@ -536,7 +536,7 @@ export async function buildFinancialReportPdf(r: ReportData): Promise<Buffer> {
 
   d.section("Limitations");
   d.para(
-    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "Periculum Insights"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields Periculum did not return are shown as not reported, never as clean. Account numbers are masked. Viewing this report does not call Periculum. Generated ${formatLagos(r.generatedAt)}.`,
+    `Decision support only: not a credit approval. Calculated from the bank statements supplied for this application, analysed by ${r.analysis.source === "FIXTURE" ? "ARAF's simulated service (test data)" : "ARAF Statement Analysis"}, and the bank's approved affordability rules (30% income DSR). Risk thresholds: ${r.risk?.thresholdsStatus ?? "n/a"}. Fields the analysis did not return are shown as not reported, never as clean. Account numbers are masked. Viewing this report does not call the statement analysis service. Generated ${formatLagos(r.generatedAt)}.`,
     8,
     C.muted,
   );

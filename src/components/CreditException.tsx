@@ -31,16 +31,16 @@ export function ProceedWithReason({ applicationId, failed, existingReason, actio
   return (
     <section className="card credit-exception" aria-labelledby="ce-h">
       <h2 id="ce-h">
-        <ShieldAlert className="icon" aria-hidden="true" /> {anyFail ? "SeedFi Fail: give your reason" : "SeedFi Fair: give your justification"}
+        <ShieldAlert className="icon" aria-hidden="true" /> {anyFail ? "Credit check Fail: give your reason" : "Credit check Fair: give your justification"}
       </h2>
       <p style={{ marginTop: 0 }}>
-        SeedFi returned{failed.length ? ` ${failed.map((f) => `${f.outcome === "FAIR" ? "Fair" : "Fail"} for ${f.person} (Seed Score ${f.score ?? "not returned"})`).join("; ")}` : " a result below Pass"}.{" "}
+        The credit check returned{failed.length ? ` ${failed.map((f) => `${f.outcome === "FAIR" ? "Fair" : "Fail"} for ${f.person} (Credit score ${f.score ?? "not returned"})`).join("; ")}` : " a result below Pass"}.{" "}
         {anyFail ? (
           <>
             Give your reason to submit the request. <strong>Each reviewer must concur with your reason</strong> before the request moves forward; a reviewer who does not concur can only return or decline it.
           </>
         ) : (
-          <>Give your justification to submit the request. The reviewers will see it with the SeedFi result.</>
+          <>Give your justification to submit the request. The reviewers will see it with the credit check result.</>
         )}
       </p>
       {existingReason && (
@@ -56,9 +56,9 @@ export function ProceedWithReason({ applicationId, failed, existingReason, actio
         <ActionForm action={action as never}>
           <input type="hidden" name="applicationId" value={applicationId} />
           <div className="field">
-            <label htmlFor="ce-reason">{anyFail ? "Reason for proceeding despite the SeedFi Fail result" : "Justification for the SeedFi Fair result"}</label>
+            <label htmlFor="ce-reason">{anyFail ? "Reason for proceeding despite the credit check Fail result" : "Justification for the credit check Fair result"}</label>
             <textarea id="ce-reason" name="exceptionReason" rows={4} required minLength={20} defaultValue={existingReason ?? ""} placeholder="Explain the customer's circumstances and why the request merits review (e.g. verified recent income, settled obligations)." />
-            <span className="hint">{anyFail ? "Recorded against the SeedFi result, which is kept unchanged. The Team Lead and Unit Head will each decide whether they concur." : "Recorded against the SeedFi result, which is kept unchanged. The reviewers will see it."}</span>
+            <span className="hint">{anyFail ? "Recorded against the credit check result, which is kept unchanged. The Team Lead and Unit Head will each decide whether they concur." : "Recorded against the credit check result, which is kept unchanged. The reviewers will see it."}</span>
           </div>
           <div>
             <SubmitButton>{existingReason ? "Update justification" : "Save justification and continue"}</SubmitButton>
@@ -81,8 +81,8 @@ export function ExceptionBanner({ e, heading }: { e: ExceptionView; heading: str
       </p>
       <dl className="ce-grid">
         <div>
-          <dt>Original SeedFi result</dt>
-          <dd>{e.failed.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (${f.outcome === "FAIR" ? "Fair" : "Fail, low score"}), ${when(f.checkedAt)}`).join("; ")}</dd>
+          <dt>Original credit check result</dt>
+          <dd>{e.failed.map((f) => `${f.person}: Credit score ${f.score ?? "not returned"} (${f.outcome === "FAIR" ? "Fair" : "Fail, low score"}), ${when(f.checkedAt)}`).join("; ")}</dd>
         </div>
         <div>
           <dt>RM&apos;s justification</dt>
@@ -112,7 +112,7 @@ export function ExceptionAckForm({ applicationId, action }: { applicationId: str
       <input type="hidden" name="applicationId" value={applicationId} />
       <label className="check">
         <input type="checkbox" name="exceptionAcknowledged" required />
-        <span>I have read the SeedFi result and the RM&apos;s reason, and I understand this request can move forward only if I concur.</span>
+        <span>I have read the credit check result and the RM&apos;s reason, and I understand this request can move forward only if I concur.</span>
       </label>
       <div className="grid-2">
         <div className="field">

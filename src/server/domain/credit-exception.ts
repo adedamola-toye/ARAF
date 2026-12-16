@@ -1,5 +1,5 @@
 /**
- * SeedFi "Proceed with Reason" for RM retail requests whose SeedFi credit check returned a Fair or a Fail result.
+ * SeedFi "Proceed with Reason" for RM retail requests whose ARAF credit check returned a Fair or a Fail result.
  * Every request goes through SeedFi on ARAF; there is no offline route. The RM submits with a meaningful
  * justification and the original SeedFi result is never changed; the justification stays visible throughout.
  *   Fair: the justification is enough; the request continues through the normal review.
@@ -63,7 +63,7 @@ export interface CreditExceptionRow {
 /** A justification must say something: at least 20 characters and 4 words, not filler or a repeated character. */
 export function meaningfulReason(text: string | null | undefined): string | null {
   const t = (text ?? "").trim().replace(/\s+/g, " ");
-  if (t.length < 20) return "Explain why the request should be considered despite the SeedFi result (at least 20 characters).";
+  if (t.length < 20) return "Explain why the request should be considered despite the credit check result (at least 20 characters).";
   const words = t.split(" ").filter((w) => /[a-z]{2,}/i.test(w));
   if (words.length < 4) return "Write the justification in full sentences (at least four words).";
   const letters = t.replace(/[^a-z]/gi, "").toLowerCase();
@@ -104,7 +104,7 @@ export async function proceedWithReason(ctx: Ctx, appId: string, reason: string,
     if (app.initiator_id !== actor.staffId) throw forbidden("Only the RM who originated the request can proceed with a reason.");
     if (!["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage)) throw gate("The justification is recorded before the request is submitted.");
     const failed = await currentFailures(tx);
-    if (!failed.length) throw gate("Proceed with Reason applies only when SeedFi has returned a Fair or Fail result.");
+    if (!failed.length) throw gate("Proceed with Reason applies only when the credit check has returned a Fair or Fail result.");
     const text = reason.trim().replace(/\s+/g, " ");
     const open = await openCreditException(tx, appId);
     if (open) {
@@ -176,7 +176,7 @@ export async function requireExceptionConcurrence(tx: Tx, app: AppRow, task: Tas
   const rec = ackAt(e, task.stage, task.entered_at);
   if (!rec || rec === "PROCEED") return;
   if (FORWARD_ACTIONS.includes(action)) {
-    throw gate(rec === "RETURN" ? "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be returned to the RM." : "You did not concur with the RM's reason for proceeding despite the SeedFi result, so this request can only be declined.");
+    throw gate(rec === "RETURN" ? "You did not concur with the RM's reason for proceeding despite the credit check result, so this request can only be returned to the RM." : "You did not concur with the RM's reason for proceeding despite the credit check result, so this request can only be declined.");
   }
 }
 
@@ -243,7 +243,7 @@ export async function settleCreditException(tx: Tx, appId: string, stage: string
 export async function supersedeIfCleared(tx: Tx, ctx: Ctx, appId: string, stillFailing: number) {
   if (stillFailing > 0) return;
   const r = await tx.query<{ id: string }>("UPDATE credit_exceptions SET status = 'SUPERSEDED', closed_at = $2 WHERE application_id = $1 AND status = 'PENDING_REVIEW' RETURNING id", [appId, ctx.now]);
-  if (r.rowCount) await audit(tx, ctx, { action: "CREDIT_EXCEPTION_SUPERSEDED", applicationId: appId, details: { exceptionId: r.rows[0].id, reason: "A later SeedFi check returned Pass for every person." } });
+  if (r.rowCount) await audit(tx, ctx, { action: "CREDIT_EXCEPTION_SUPERSEDED", applicationId: appId, details: { exceptionId: r.rows[0].id, reason: "A later credit check returned Pass for every person." } });
 }
 
 const HEADING: Record<"tl" | "uh" | "dh", string> = {
@@ -259,14 +259,14 @@ export async function notifyExceptionReviewer(tx: Tx, ctx: Ctx, app: AppRow, tas
   const slot = ackSlot(e, stage);
   if (!slot) return;
   const who = (await tx.query<{ email: string; full_name: string }>("SELECT email, full_name FROM staff WHERE id = $1", [staffId])).rows[0];
-  const failed = e.failed_checks.map((f) => `${f.person}: Seed Score ${f.score ?? "not returned"} (${f.outcome === "FAIL" ? "Fail, low score" : f.outcome === "FAIR" ? "Fair" : f.outcome.toLowerCase()}), assessed ${formatLagos(f.checkedAt)}`);
+  const failed = e.failed_checks.map((f) => `${f.person}: Credit score ${f.score ?? "not returned"} (${f.outcome === "FAIL" ? "Fail, low score" : f.outcome === "FAIR" ? "Fair" : f.outcome.toLowerCase()}), assessed ${formatLagos(f.checkedAt)}`);
   const lines = [
     HEADING[slot],
     "",
     `Customer: ${app.customer_name ?? "—"}`,
     `Facility reference: ${app.ref}`,
     `Product: ${app.product_label ?? app.product_code ?? "—"}`,
-    `Original SeedFi result: ${failed.join("; ")}`,
+    `Original credit check result: ${failed.join("; ")}`,
     `RM's justification: ${e.rm_reason}`,
     ...(slot !== "tl" && e.tl_ack_at ? [`Team Lead acknowledgement: ${formatLagos(e.tl_ack_at)} · ${e.tl_recommendation ? RECOMMENDATION_LABELS[e.tl_recommendation] : ""} · ${e.tl_remarks ?? ""}`] : []),
     "",

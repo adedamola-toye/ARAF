@@ -325,7 +325,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
           hidden={{ applicationId: app.id }}
           canRun
           subjectNoun="the customer"
-          rule="Every request goes through SeedFi. A Pass is submitted as normal. A Fair needs your justification. A Fail needs your reason, and each reviewer must concur with it before the request moves forward. A Seed Score is valid for 30 days."
+          rule="Every request goes through the ARAF credit check. A Pass is submitted as normal. A Fair needs your justification. A Fail needs your reason, and each reviewer must concur with it before the request moves forward. A credit score is valid for 30 days."
         />
         {lowScores.length > 0 && <ProceedWithReason applicationId={app.id} failed={lowScores.map((f) => ({ person: f.person, score: f.score, outcome: f.outcome }))} existingReason={openExc?.rm_reason ?? null} action={proceedWithReasonAction} />}
         {proposalCard}

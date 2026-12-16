@@ -233,7 +233,7 @@ export function recommend(p: RecommendationParams): Recommendation {
       c.push("No statement could be analysed, so an automated assessment was not possible.");
       break;
   }
-  if (p.seedfi?.outcome) c.push(`SeedFi background check: ${p.seedfi.outcome}${p.seedfi.score !== null ? ` (Seed Score ${p.seedfi.score})` : ""}.`);
+  if (p.seedfi?.outcome) c.push(`ARAF credit check: ${p.seedfi.outcome}${p.seedfi.score !== null ? ` (credit score ${p.seedfi.score})` : ""}.`);
 
   return {
     version: RECOMMENDATION_VERSION,

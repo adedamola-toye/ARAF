@@ -2,7 +2,7 @@ import { checklistStatus, CHECKLIST_LABELS } from "@/server/domain/closing-check
 import { ClosingConfirmations } from "./ClosingConfirmations";
 import { DocTiles } from "@/components/DocTiles";
 import { OtherDocuments } from "@/components/OtherDocuments";
-import { InsuranceNotice } from "./InsuranceCard";
+import { InsuranceCard, InsuranceNotice } from "./InsuranceCard";
 import { deskInsuranceState, insuranceInstruction } from "@/server/domain/insurance";
 import { checklistFor } from "@/lib/approval-checklists";
 import { ackSlot, creditExceptionFor, exceptionView, openCreditException } from "@/server/domain/credit-exception";
@@ -71,7 +71,7 @@ async function KycReview({ c, b }: { c: Case; b: Awaited<ReturnType<typeof retai
       <h3 id="h-kyc" style={{ marginTop: 0 }}>Customer and business KYC</h3>
       <dl className="review-list small">
         <div><dt>Customer</dt><dd>{data.customerName || app.customer_name || "—"}{data.businessName ? ` trading as ${data.businessName}` : ""}</dd></div>
-        <div><dt>BVN and credit check</dt><dd>{credit.length ? credit.map((p) => `${p.label}: BVN ending ${p.bvnLast4 ?? "—"} · ${p.latest ? (p.latest.status === "COMPLETED" ? `SeedFi ${p.latest.outcome} (score ${p.latest.score}) on ${formatLagos(p.latest.created_at)}` : "SeedFi unavailable") : "no SeedFi check recorded"}`).join("; ") : "—"}</dd></div>
+        <div><dt>BVN and credit check</dt><dd>{credit.length ? credit.map((p) => `${p.label}: BVN ending ${p.bvnLast4 ?? "—"} · ${p.latest ? (p.latest.status === "COMPLETED" ? `Credit check ${p.latest.outcome} (score ${p.latest.score}) on ${formatLagos(p.latest.created_at)}` : "credit check unavailable") : "no credit check recorded"}`).join("; ") : "—"}</dd></div>
         <div><dt>Business address</dt><dd>{data.businessAddress || "—"}</dd></div>
         <div><dt>Sector</dt><dd>{data.businessSector || "—"}</dd></div>
         <div><dt>Vendor / supplier</dt><dd>{vendor ?? "—"}</dd></div>
@@ -528,7 +528,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         }
       }
       const actionMap: Record<string, [string, string, string]> = {
-        BUSINESS_ENDORSEMENT: ["ENDORSE", "Approve and send to CX credit review", "Regional Business Executive review: customer, product eligibility, amount, documents, SeedFi assessment and any credit exception."],
+        BUSINESS_ENDORSEMENT: ["ENDORSE", "Approve and send to CX credit review", "Regional Business Executive review: customer, product eligibility, amount, documents, credit check and any credit exception."],
         CX_CREDIT_REVIEW: ["RECOMMEND", "Recommend to the Credit Officer", "CX credit review: eligibility, credit assessment, facility details, supporting documents and any credit exception. The request then goes directly to the Credit Officer for the amount."],
         MO_HEAD_REVIEW: ["ENDORSE", "Endorse for credit", "Merchant Officer Head review of the request before credit."],
         OSS_REVIEW: ["RECOMMEND", "Recommend to Team Lead", "Completeness, outlet and state details, Altbox/Altshop location and evidence."],
@@ -730,8 +730,9 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
       // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
       const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
-      const ins = byDesk ? await insuranceInstruction(db, app.id) : null;
-      if (ins) body.unshift(<InsuranceNotice key="ins" ins={ins} />);
+      const ins = await insuranceInstruction(db, app.id);
+      // Approved before the Insurance desk started: the RM processes the insurance, as before.
+      if (ins) body.unshift(byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);
       body.push(

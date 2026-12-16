@@ -71,8 +71,8 @@ async function seedfiCheck(q: Db, app: AppRow): Promise<ReviewCheck> {
       [app.id],
     )
   ).rows;
-  const base = { key: "SEEDFI", title: "Credit score (SeedFi)", expected: "Pass", source: "SeedFi" };
-  if (!people.length) return { ...base, detail: "No SeedFi check is on file for this request.", reading: "Not run", outcome: "NOT_AVAILABLE" };
+  const base = { key: "SEEDFI", title: "Credit score (ARAF credit check)", expected: "Pass", source: "ARAF credit check" };
+  if (!people.length) return { ...base, detail: "No credit check is on file for this request.", reading: "Not run", outcome: "NOT_AVAILABLE" };
   const worst = people.find((p) => p.outcome === "FAIL") ?? people.find((p) => p.outcome === "FAIR") ?? people[0];
   const o = worst.outcome;
   const reading = `${o === "PASS" ? "Pass" : o === "FAIR" ? "Fair" : o === "FAIL" ? "Fail" : "—"}${worst.score != null ? ` · ${Math.round(Number(worst.score))}` : ""}`;
@@ -147,13 +147,13 @@ async function affordabilityChecks(q: Db, app: AppRow, excepted: Set<string>): P
 }
 
 async function periculumChecks(q: Db, app: AppRow, periculum: Periculum, excepted: Set<string>): Promise<{ checks: ReviewCheck[]; items: ReviewItem[]; done: boolean }> {
-  const riskBase = { key: "STATEMENT_RISK", title: "Statement risk (Periculum)", expected: "Low or Moderate", source: "Periculum" };
-  const blBase = { key: "BLACKLIST", title: "Blacklist and bureau screen", expected: "No match", source: "Periculum Blacklist Search" };
+  const riskBase = { key: "STATEMENT_RISK", title: "Statement risk (ARAF Statement Analysis)", expected: "Low or Moderate", source: "ARAF Statement Analysis" };
+  const blBase = { key: "BLACKLIST", title: "Blacklist and bureau screen", expected: "No match", source: "ARAF bureau search" };
   const { reliableAnalysis } = await import("./fi-governance");
   const analysis = await reliableAnalysis(q, app.id);
   if (!analysis) {
     const pending = periculum === "PENDING";
-    const detail = pending ? "Automatic Statement Analysis is running. The verdict is updated when it finishes." : "Not available: Periculum is off or there is no bank statement on the request.";
+    const detail = pending ? "Automatic Statement Analysis is running. The verdict is updated when it finishes." : "Not available: statement analysis is off or there is no bank statement on the request.";
     const outcome: CheckOutcome = pending ? "PENDING" : "NOT_AVAILABLE";
     return { checks: [{ ...riskBase, detail, reading: pending ? "Pending" : "Not available", outcome }, { ...blBase, detail, reading: pending ? "Pending" : "Not available", outcome }], items: [], done: false };
   }
@@ -172,7 +172,7 @@ async function periculumChecks(q: Db, app: AppRow, periculum: Periculum, excepte
     checks.push({ ...riskBase, detail: why, reading: risk.gradeLabel, outcome: "FIX" });
     items.push({ key: "STATEMENT_RISK", kind: "FIX", title: `Statement risk: ${risk.gradeLabel}`, detail: `${why}. Outside the expected range: only a Unit Head exception can take it forward.` });
   }
-  const screen = risk.indicators.filter((i) => i.source === "Periculum Blacklist Search");
+  const screen = risk.indicators.filter((i) => i.source === "ARAF bureau search");
   const hits = screen.filter((i) => i.level === "HIGH");
   if (!screen.length) checks.push({ ...blBase, detail: "The screen did not report for this customer.", reading: "Not reported", outcome: "NOT_AVAILABLE" });
   else if (!hits.length) checks.push({ ...blBase, detail: `${screen.length} result${screen.length === 1 ? "" : "s"} screened.`, reading: "No match", outcome: "GO" });

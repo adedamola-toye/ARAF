@@ -1,5 +1,5 @@
 /**
- * Optional Periculum Blacklist Search (POST /statements/blacklistsearch): credit bureau data for a BVN, tied to a
+ * Optional ARAF bureau search (POST /statements/blacklistsearch): credit bureau data for a BVN, tied to a
  * statement Periculum has analysed. Off unless PERICULUM_BLACKLIST_ENABLED=true (it sends the BVN to Periculum, so
  * it needs the bank's approval). It supplements the SeedFi credit check and never replaces it or decides anything.
  *
@@ -151,7 +151,7 @@ export async function processBureauChecks(now = new Date()) {
     } else if (r.outcome === "RATE_LIMITED" && c.attempts + 1 < config.periculum.maxAttempts) {
       await db.query("UPDATE fi_bureau_checks SET next_attempt_at = $2, error_category = $3, error_message = $4 WHERE id = $1", [c.id, new Date(now.getTime() + 60_000 * 2 ** c.attempts), r.category, r.message]);
     } else {
-      const msg = r.outcome === "AMBIGUOUS" ? "Periculum's reply to the search was not received. It was not repeated automatically because it may already have been charged." : r.message;
+      const msg = r.outcome === "AMBIGUOUS" ? "The bureau search reply was not received. It was not repeated automatically because it may already have been charged." : r.message;
       await finish(
         c,
         now,

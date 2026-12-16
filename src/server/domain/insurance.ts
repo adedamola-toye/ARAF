@@ -204,8 +204,23 @@ export async function insuranceDeskApplies(q: Db, appId: string, s?: InsuranceSe
 }
 
 /**
- * The Insurance desk: every request that has had final approval (it reached offer preparation), was not stopped,
- * and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
+ * The Insurance desk started at 12am (WAT) on 15 December 2026. Only requests whose final approval came on or after
+ * that moment go to the desk; requests approved earlier keep the earlier manual process (the RM uploads the payment
+ * evidence and confirms the insurance at offer preparation). Nothing recorded before the start is deleted.
+ */
+export const INSURANCE_DESK_START = new Date("2026-12-14T23:00:00.000Z");
+
+/** Whether this request's insurance is the Insurance desk's: the instruction is on and final approval came after the start. */
+export async function handledByDesk(q: Db, appId: string): Promise<boolean> {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return false;
+  const at = await insuranceStageEnteredAt(q, appId);
+  return !at || new Date(at).getTime() >= new Date(s.desk_start_at).getTime();
+}
+
+/**
+ * The Insurance desk: every request that has had final approval (it reached offer preparation) on or after the desk's
+ * start, was not stopped, and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
  */
 export async function insuranceDeskQueue(
   q: Db,
@@ -292,6 +307,8 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
  * receives the prompt and treats it.
  */
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
+  // Requests approved before the desk's start keep the earlier manual process: no desk prompt.
+  if (!(await handledByDesk(tx, appId))) return;
   const s = await insuranceSettings(tx);
   if (!s?.enabled) return;
   // A request that reached offer preparation before the cutover stays on the old flow, even if reopened later.

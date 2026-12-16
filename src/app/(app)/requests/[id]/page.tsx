@@ -1116,8 +1116,9 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       // document list; the lien on the financed goods is an ARAF vendor-financing requirement).
       const pack = await checklistStatus(db, app as unknown as Parameters<typeof checklistStatus>[1]);
       const packItems = pack.filter((i) => i.code !== "GENERATED_OFFER" && !i.confirmation);
-      const ins = (await deskInsuranceState(db, app.id)).byDesk ? await insuranceInstruction(db, app.id) : null;
-      if (ins) body.push(<InsuranceNotice key="ins" ins={ins} />);
+      const ins = await insuranceInstruction(db, app.id);
+      // Approved before the Insurance desk started: the initiator processes the insurance, as before.
+      if (ins) body.push((await deskInsuranceState(db, app.id)).byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
       const missing = pack.filter((i) => i.required && !i.onFile).map((i) => i.label);
       const uploadable = (UPLOADABLE_BY_STAGE.OFFER_PREPARATION ?? []).filter((x) => x !== "SUPPORTING");
       body.push(

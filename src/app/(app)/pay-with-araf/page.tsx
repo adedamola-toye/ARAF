@@ -21,7 +21,7 @@ export default async function PayWithArafQueue({ searchParams }: { searchParams:
       <PageHeader
         eyebrow="Pay with ARAF"
         title="Checkout financing applications"
-        intro="Applications sent by Pay with ARAF from merchant checkouts. SeedFi and Periculum checks and affordability were run before submission; review, ask the customer for information, recommend and approve here. Decisions go back to Pay with ARAF automatically."
+        intro="Applications sent by Pay with ARAF from merchant checkouts. The ARAF credit check, ARAF Statement Analysis and affordability were run before submission; review, ask the customer for information, recommend and approve here. Decisions go back to Pay with ARAF automatically."
       />
       <nav className="tabs" aria-label="Filter by stage">
         <Link className="tab" href="/pay-with-araf" aria-current={!sp.stage ? "page" : undefined}>
