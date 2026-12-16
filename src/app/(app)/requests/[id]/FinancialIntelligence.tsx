@@ -336,7 +336,7 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
             </div>
           ))}
           <div>
-            <p className={rs.figLabel}>DSR</p>
+            <p className={rs.figLabel}>Statement DSR</p>
             <p className={rs.figValue} style={{ color: dsrColor }}>
               {dsr !== null ? `${dsr.toFixed(2)}%` : "—"}
             </p>
@@ -671,7 +671,7 @@ function PrimarySummary({ r }: { r: Recommendation }) {
             <Row k={r.income.basis} v={money(r.income.monthlyKobo)} />
             <Row k={`Existing obligations (${r.obligations.source === "STATEMENTS" ? "from statements" : r.obligations.source === "DECLARED" ? "declared" : "none"})`} v={money(r.obligations.usedMonthlyKobo)} />
             <Row k="Proposed monthly repayment" v={money(r.proposedMonthlyKobo)} />
-            <Row k="Debt service ratio" v={r.dsr.percent ? `${r.dsr.percent}% (limit ${r.dsr.thresholdPercent}%)` : "Not calculated"} strong />
+            <Row k="Statement-analysis DSR (Periculum income)" v={r.dsr.percent ? `${r.dsr.percent}% (limit ${r.dsr.thresholdPercent}%)` : "Not calculated"} strong />
             <Row k="Available monthly capacity" v={money(r.availableCapacityKobo)} />
             <Row k={`Maximum supported over ${r.requested.tenorMonths ?? "—"} months`} v={money(r.maxEligiblePrincipalKobo)} />
             <Row k="Recommended amount" v={money(r.recommendedPrincipalKobo)} strong />

@@ -161,6 +161,30 @@ describe("The Merchant Officer line is reviewed by its Head (fixed by nature)", 
     expect(r.stages).not.toContain("MO_HEAD_REVIEW");
     expect(r.stages[0]).toBe("TEAM_LEAD_REVIEW");
   });
+
+  it("forces Merchant Officer requests through the Merchant Lead before the Merchant Head", () => {
+    const d = initialDefinition("RETAIL");
+    d.routes.cx = d.routes.cx!.filter((s) => s.stage !== "BUSINESS_ENDORSEMENT");
+    const r = routeFor(d, { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER", policy: "RETAIL_CX_V1" });
+    expect(r.stages.slice(0, 2)).toEqual(["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW"]);
+  });
+
+  it("forces the Head stage with no amount condition and before Unit Head even if the route conditions or moves it", () => {
+    const conditioned = initialDefinition("RETAIL");
+    const head = conditioned.routes.cx!.find((s) => s.stage === "MO_HEAD_REVIEW")!;
+    head.minKobo = N(1);
+    head.maxKobo = N(500_000);
+    const r1 = routeFor(conditioned, { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER_LEAD", policy: "RETAIL_CX_V1" });
+    expect(r1.stages[0]).toBe("MO_HEAD_REVIEW");
+    expect(r1.stages.indexOf("MO_HEAD_REVIEW")).toBeLessThan(r1.stages.indexOf("UNIT_HEAD_REVIEW"));
+
+    const moved = initialDefinition("RETAIL");
+    const list = moved.routes.cx!;
+    moved.routes.cx = [...list.filter((s) => s.stage !== "MO_HEAD_REVIEW"), list.find((s) => s.stage === "MO_HEAD_REVIEW")!];
+    const r2 = routeFor(moved, { amountKobo: N(1_000_000), initiatorRole: "MERCHANT_OFFICER_LEAD", policy: "RETAIL_CX_V1" });
+    expect(r2.all[0]).toBe("MO_HEAD_REVIEW");
+    expect(r2.stages[0]).toBe("MO_HEAD_REVIEW");
+  });
 });
 
 describe("Dec 2026: nothing is mandatory; the route is exactly as the Super Admin builds it", () => {

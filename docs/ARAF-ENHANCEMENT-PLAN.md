@@ -14,7 +14,7 @@ The aim is to raise ARAF to a premium standard without rebuilding it. The public
 ## 1. Repository and architecture audit
 - **Framework:** Next.js App Router (React server components and server actions), TypeScript and PostgreSQL through `pg` with plain SQL. Migrations are numbered SQL files in `/migrations`, applied by `npm run migrate`.
 - **Deployment:** the web app on Vercel; the background worker (`npm run worker`) on Render, which applies migrations before each deploy. Both auto-deploy from `main`.
-- **Authentication:** email OTP, server-side sessions (`sessions` table) with a 5-minute idle timeout, and a role-based "workspace" selection. Roles are stored in `role_assignments`. CRM access is separate (team membership plus the CX_HEAD role).
+- **Authentication:** email OTP, server-side sessions (`sessions` table) with a 15-minute idle timeout, and a role-based "workspace" selection. Roles are stored in `role_assignments`. CRM access is separate (team membership plus the CX_HEAD role).
 - **Authorisation:** every server action and route checks roles and case access on the server (`caseAccess`, `holdsRole`, staff-financing policy, Altphones policies). Maker-checker and self-review guards are built into the workflow engine.
 - **Products:**
   - WakeelBoost, Vendor Financing, AltDrive and AltPower: product registry, versioned product configuration, and a configurable approval workflow engine.

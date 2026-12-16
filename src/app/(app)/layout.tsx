@@ -106,6 +106,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
   const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
   const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
+  const merchantHead = roles.includes("MERCHANT_OFFICER_HEAD");
   // Mobile bottom navigation: four destinations for the person's main job, plus More (the full menu).
   const approverOnly = !isInitiatorWs && roles.some((r) => APPROVER_NAV_ROLES.includes(r));
   const bottom: BottomItem[] = [
@@ -239,6 +240,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Portfolio
               </NavLink>
             )}
+            {merchantHead && (
+              <NavLink href="/merchant-head" icon={<Gauge {...ic} />}>
+                Merchant Head dashboard
+              </NavLink>
+            )}
             {showReports && (
               <NavLink href="/reports/performance" icon={<BarChart3 {...ic} />}>
                 Performance reports
@@ -265,9 +271,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </NavLink>
             )}
             {showCxActivity && (
-              <NavLink href="/reports/cx-reviewer-activity" icon={<Radar {...ic} />}>
-                CX reviewer activity
-              </NavLink>
+              <>
+                <NavLink href="/reports/cx-reviewer-activity" icon={<Radar {...ic} />}>
+                  CX reviewer activity
+                </NavLink>
+                <NavLink href="/reports/disbursement-officer-activity" icon={<BadgeCent {...ic} />}>
+                  Disbursement Officer activity
+                </NavLink>
+              </>
             )}
             {canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN") && (
               <>
@@ -603,7 +614,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <Link href="/help" className="btn btn-block btn-ghost">
                 Help &amp; Guides
               </Link>
-              <div className="small muted">Sessions end after 5 minutes of inactivity.</div>
+              <div className="small muted">Sessions end after {Math.round(config.sessionIdleSeconds / 60)} minutes of inactivity.</div>
               <form action={signOutAction}>
                 <button className="btn btn-block">Sign out</button>
               </form>

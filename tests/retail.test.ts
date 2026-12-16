@@ -256,6 +256,23 @@ describe("business review routing", () => {
     expect(a.team).toBe("RETAIL-OYO");
   });
 
+  it("routes from the initiator's role states when the primary region is missing", async () => {
+    await vf();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const id = await vfCase({ submit: false });
+    const oyoLead = await staffId("do.ife@altbank.ng");
+    await grantRole(admin, { staffId: oyoLead, role: "TEAM_LEAD", region: "OYO", team: "RETAIL-OYO" });
+    await db.query("UPDATE role_assignments SET region = NULL, regions = ARRAY['OYO'], team = 'RETAIL-OYO', teams = ARRAY['RETAIL-OYO'] WHERE staff_id = $1 AND role = 'RM' AND active", [await staffId("rm.bola@altbank.ng")]);
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    await passRetailCreditChecks(rm, id);
+    await submitApplication(rm, id, key());
+    const t = await openTaskOf(id);
+    expect(t.stage).toBe("TEAM_LEAD_REVIEW");
+    expect(t.email).toBe("do.ife@altbank.ng");
+    const a = await app(id);
+    expect([a.region, a.team]).toEqual(["OYO", "RETAIL-OYO"]);
+  });
+
   it("a major change after the RM moves state still goes straight back to the reviewer who returned it", async () => {
     await vf();
     const admin = await ctxFor("superadmin@altbank.ng");

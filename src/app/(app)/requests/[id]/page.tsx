@@ -226,6 +226,9 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           <div className="case-title">
             <h1>{app.ref}</h1>
             <StageChip stage={app.stage as Stage} status={app.status} />
+            {app.originator?.legacyRef && app.originator.legacyRef !== app.ref && (
+              <span className="badge badge-blue" title={`Imported legacy WakeelBoost case; original reference ${app.originator.legacyRef}`}>Legacy import · original ref {app.originator.legacyRef}</span>
+            )}
             {app.route && <span className="badge badge-blue">Route {app.route}</span>}
             {app.product_label && <span className="badge badge-yellow">{app.product_label}</span>}
             {app.suspended_at && <span className="badge badge-red">Suspended</span>}
@@ -1182,7 +1185,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
     case "CO3_PACK_REVIEW": {
       // One office handles insurance: while the instruction is on, the Insurance desk's confirmation is the evidence.
       const desk = await deskInsuranceState(db, app.id);
-      const evidence = desk.byDesk ? !!desk.confirmed : docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
+      const evidence = desk.byDesk || desk.confirmed ? !!desk.confirmed : docs.some((d) => d.category === "INSURANCE_EVIDENCE" && d.uploaded_role === "CREDIT_OFFICER_3");
       body.push(
         <ul key="cl" className="checklist">
           <Check ok={has("INSURANCE_SIGNED")}>Noor Takaful certificate, The Alternative Bank as first-loss payee ({desk.byDesk ? "from the Insurance desk" : "from initiator"})</Check>
@@ -1200,6 +1203,24 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
     }
     case "DISBURSEMENT_CHECK":
       body.push(<p key="t" className="small muted" style={{ margin: 0 }}>Check the full pack in Documents. Okay sends the request to Disbursement Officer 2. Send for Correction returns it directly to Credit Officer 3.</p>);
+      body.push(
+        <ul key="cl" className="checklist">
+          <Check ok={has("CRMS_EVIDENCE")}>CRMS evidence uploaded</Check>
+        </ul>,
+      );
+      if (!has("CRMS_EVIDENCE"))
+        body.push(
+          <UploadPanel
+            key="crms"
+            compact
+            applicationId={app.id}
+            title="Upload CRMS evidence (required before Okay)"
+            categories={[
+              { code: "CRMS_EVIDENCE", label: CATEGORY_LABEL.CRMS_EVIDENCE },
+              { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING },
+            ]}
+          />,
+        );
       body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
       break;
     case "DISBURSEMENT_CORRECTION":

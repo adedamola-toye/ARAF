@@ -249,15 +249,21 @@ export async function currentInitiatorScope(tx: Tx, app: AppRow): Promise<Initia
     return loc ? { region: loc.state, team: loc.team, businessUnit: loc.business_unit } : fallback;
   }
   const ra = (
-    await tx.query<{ region: string | null; team: string | null; business_unit: string | null }>(
-      `SELECT ra.region, ra.team, ra.business_unit
+    await tx.query<{ region: string | null; regions: string[] | null; team: string | null; teams: string[] | null; business_unit: string | null; staff_region: string | null }>(
+      `SELECT ra.region, ra.regions, ra.team, ra.teams, ra.business_unit, s.region AS staff_region
          FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
         WHERE ra.staff_id = $1 AND ra.role = $2 AND ra.active AND s.status = 'ACTIVE'
         ORDER BY ra.granted_at DESC LIMIT 1`,
       [app.initiator_id, app.initiator_role],
     )
   ).rows[0];
-  return ra ? { region: ra.region, team: ra.team, businessUnit: ra.business_unit } : fallback;
+  if (!ra) return fallback;
+  const regions = (ra.regions ?? []).filter(Boolean);
+  return {
+    region: ra.region ?? regions[0] ?? ra.staff_region ?? fallback.region,
+    team: ra.team ?? (ra.teams ?? []).find(Boolean) ?? fallback.team,
+    businessUnit: ra.business_unit ?? fallback.businessUnit,
+  };
 }
 
 /** Bring the request's stored scope in step with the initiator's current assignment/outlet. */
@@ -309,6 +315,20 @@ export interface AssignmentSpec {
   region?: string | null;
   /** Why the pool may be empty (shown on the assignment exception). */
   scopeNote?: string;
+}
+
+const CREDIT_REVIEWER_ROLES: readonly Role[] = ["CX_CREDIT_REVIEWER", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "CREDIT_OFFICER_3", "CREDIT_OFFICER_2", "CREDIT_OFFICER_1"];
+
+/** The credit reviewer recorded on the request keeps the post-disbursement confirmation even when rerouted to a Credit Lead. */
+async function firstReviewerSpec(tx: Tx, app: AppRow, scopeNote: string): Promise<AssignmentSpec> {
+  if (!app.first_reviewer_id) return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], scopeNote };
+  const r = await tx.query<{ role: Role }>(
+    `SELECT ra.role FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
+      WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' AND ra.role = ANY($2::text[])
+      ORDER BY array_position($2::text[], ra.role) LIMIT 1`,
+    [app.first_reviewer_id, [...CREDIT_REVIEWER_ROLES]],
+  );
+  return { roles: [r.rows[0]?.role ?? "CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: [app.first_reviewer_id], scopeNote };
 }
 
 /** Retail routing: business review by team / outlet / organisation scope, independent credit review. */
@@ -369,12 +389,10 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "DISBURSEMENT_CLOSURE":
       return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.do1_id] };
     case "DISBURSEMENT_CORRECTION":
-      if (app.approval_policy === "RETAIL_CX_V1")
-        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming this request" };
+      if (app.approval_policy === "RETAIL_CX_V1") return firstReviewerSpec(tx, app, "The CX Credit Reviewer confirming this request");
       return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
     case "COMPLETION":
-      if (app.approval_policy === "RETAIL_CX_V1")
-        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming the post-disbursement documents" };
+      if (app.approval_policy === "RETAIL_CX_V1") return firstReviewerSpec(tx, app, "The CX Credit Reviewer confirming the post-disbursement documents");
       return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
     case "DISBURSEMENT_CHECK":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
@@ -520,7 +538,7 @@ export async function chooseAssignee(
   }
   // Two-level disbursement (Dec 2026): Disbursement Officers from another zone, then the central team.
   if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
-  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
+  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole, opts.preferred ?? null);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   // CX Credit Reviewers and Unit Heads – Payments and Collections (Dec 2026): fewest open requests, as for the PDO.
   if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER") || pool.every((p) => p.role === "UNIT_HEAD_PAYMENTS_COLLECTIONS")) {
@@ -602,7 +620,8 @@ async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: R
  * unit, product, then central. The least-loaded eligible PDO within the first rule kind that matches. No rule
  * means no PDO: the request waits in the exception queue (never bypasses PDO verification).
  */
-async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role): Promise<Chosen> {
+async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null = null): Promise<Chosen> {
+  const keepId = preferred ?? app.pdo_id ?? null;
   const team = (await tx.query<{ team: string | null; bu: string | null }>("SELECT a.team, coalesce(a.business_unit, s.business_unit) AS bu FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1", [app.id])).rows[0];
   const rules = (await tx.query<{ kind: string; value: string | null; staff_id: string }>("SELECT kind, value, staff_id FROM pdo_routing_rules WHERE active")).rows;
   const norm = (x: string | null | undefined) => (x ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -617,15 +636,22 @@ async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role): 
     const named = new Set(rules.filter((r) => r.kind === kind && ok(r.value)).map((r) => r.staff_id));
     const group = pool.filter((p) => named.has(p.staff_id));
     if (!group.length) continue;
-    const keep = app.pdo_id ? group.find((p) => p.staff_id === app.pdo_id) : null;
+    const keep = keepId ? group.find((p) => p.staff_id === keepId) : null;
     const pick = keep ?? (await leastLoaded(tx, group));
     return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: `PDO assignment rule: ${kind.toLowerCase().replace("_", " ")}` };
   }
-  // No Super Admin rule matched, but Pre-disbursement Officers exist: assign the least-loaded one instead of
-  // stranding the case. The scope note records that no rule matched so the routing can be configured later.
+  // No Super Admin rule matched: keep the PDO who originally handled the request when still eligible, otherwise
+  // assign the least-loaded one instead of stranding the case.
   if (pool.length) {
-    const pick = await leastLoaded(tx, pool);
-    return { staffId: pick.staff_id, role: pick.role, method: "ROUTED", pool, scopeNote: "No PDO assignment rule matched; assigned the least-loaded Pre-disbursement Officer so the case keeps moving." };
+    const keep = keepId ? pool.find((p) => p.staff_id === keepId) : null;
+    const pick = keep ?? (await leastLoaded(tx, pool));
+    return {
+      staffId: pick.staff_id,
+      role: pick.role,
+      method: keep ? "RETAINED" : "ROUTED",
+      pool,
+      scopeNote: keep ? "Returning to the Pre-disbursement Officer who originally handled the request" : "No PDO assignment rule matched; assigned the least-loaded Pre-disbursement Officer so the case keeps moving.",
+    };
   }
   return { staffId: null, role, method: "NO_ELIGIBLE", pool: [], scopeNote: "No Pre-disbursement Officer assignment rule covers this request. A Super Admin must configure PDO routing." };
 }

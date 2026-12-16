@@ -128,7 +128,7 @@ function AssessmentSummary({ out, title, meta }: { out: AffordabilityOutput; tit
         <span className={`badge ${out.result === "PASS" ? "badge-green" : out.result === "FAIL" ? "badge-red" : "badge-warn"}`}>{out.result}</span>
       </div>
       <div className="metric-grid">
-        <div className="metric"><div className="k">DSR (threshold {out.dsr?.maxPercent ?? "—"}%)</div><div className="v">{out.dsr ? `${out.dsr.percent}%` : "—"}</div></div>
+        <div className="metric"><div className="k">DSR (calculator inputs; threshold {out.dsr?.maxPercent ?? "—"}%)</div><div className="v">{out.dsr ? `${out.dsr.percent}%` : "—"}</div></div>
         <div className="metric"><div className="k">Proposed monthly obligation</div><div className="v">{out.proposedMonthlyDisplay ?? "—"}</div><div className="small muted">{out.obligationSource === "INITIATOR_ESTIMATE" ? "initiator estimate" : out.obligationSource === "CALCULATED_FROM_TERMS" ? "calculated from terms" : ""}</div></div>
         <div className="metric"><div className="k">Existing obligations / month</div><div className="v">{formatKobo(out.existingMonthlyKobo)}</div></div>
         <div className="metric"><div className="k">Total payable</div><div className="v">{out.totalPayableKobo !== null ? formatKobo(out.totalPayableKobo) : "—"}</div></div>
@@ -147,7 +147,8 @@ function AssessmentSummary({ out, title, meta }: { out: AffordabilityOutput; tit
       <ul className="checklist">{out.checks.map((c) => <Check key={c.rule} ok={c.pass}>{c.rule}: {c.detail}</Check>)}</ul>
       {out.blockedReasons.length > 0 && <Blocked>{out.blockedReasons.join(" ")}</Blocked>}
       {out.schedule.length > 0 && <p className="small muted">Schedule: {out.schedule.length} instalments of {formatKobo(out.schedule[0].amountKobo)}{out.schedule.at(-1)!.amountKobo !== out.schedule[0].amountKobo ? ` (final ${formatKobo(out.schedule.at(-1)!.amountKobo)})` : ""}.</p>}
-      <p className="small muted" style={{ margin: 0 }}>{meta}</p>
+      <p className="small muted" style={{ margin: "0 0 4px" }}>{meta}</p>
+      <p className="small muted" style={{ margin: 0 }}>DSR is calculated from the inputs shown here (the submitted or confirmed figures), not from the Periculum statement-analysis income.</p>
     </div>
   );
 }
@@ -214,7 +215,7 @@ export async function RetailOverview({ c }: { c: Case }) {
       <div className="metric-grid">
         <div className="metric"><div className="k">Requested (submitted)</div><div className="v">{formatKobo(app.requested_amount_kobo)}</div></div>
         <div className="metric"><div className="k">Structure · rate</div><div className="v v-text">{st ? `${STRUCTURE_LABELS[st.code]} ${st.ratePercent ?? "—"}%` : "—"}</div></div>
-        <div className="metric"><div className="k">Preliminary DSR</div><div className="v">{out?.dsr ? `${out.dsr.percent}%` : "—"}</div><div className="small muted">threshold {rules?.dsr.maxPercent ?? "—"}%</div></div>
+        <div className="metric"><div className="k">Preliminary DSR (submitted figures)</div><div className="v">{out?.dsr ? `${out.dsr.percent}%` : "—"}</div><div className="small muted">threshold {rules?.dsr.maxPercent ?? "—"}%</div></div>
         <div className="metric"><div className="k">Insurance</div><div className="v v-text">{st?.insuranceBearer ? INSURANCE_LABELS[st.insuranceBearer] : "Not configured"}</div></div>
       </div>
       <CxReviewComments c={c} />
@@ -387,6 +388,7 @@ export async function RetailAssessmentTab({ c }: { c: Case }) {
       {b.assessments.filter((a: { superseded_at: Date | null }) => a.superseded_at).length > 0 && (
         <details className="card">
           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Superseded assessments (kept for audit)</summary>
+          <p className="small muted" style={{ margin: "8px 0 0" }}>Superseded means an earlier assessment replaced by a newer one after a resubmission or change. It is kept for audit and is not the current result.</p>
           <ul className="small">
             {b.assessments.filter((a: { superseded_at: Date | null }) => a.superseded_at).map((a: { id: string; kind: string; result: string; created_at: Date; superseded_at: Date; outputs: AffordabilityOutput }) => (
               <li key={a.id}>{a.kind.toLowerCase()} · {a.result} · DSR {a.outputs.dsr?.percent ?? "—"}% · {formatLagos(a.created_at)} (superseded {formatLagos(a.superseded_at)})</li>
@@ -487,7 +489,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const priorDecisions = c.decisions.filter((d: { decision_kind: string | null; invalidated_at: Date | null; action: string }) => (d.decision_kind === "BUSINESS_REVIEW" || (stage === "CX_CREDIT_REVIEW" && d.decision_kind === "CREDIT")) && !d.invalidated_at);
       body.push(
         <ul key="cl" className="checklist">
-          <Check ok={pre.ok}>Preliminary DSR {prelimOut?.dsr ? `${prelimOut.dsr.percent}% (≤ ${prelimOut.dsr.maxPercent}%)` : "—"}{pre.ok ? "" : `: ${pre.message}`}</Check>
+          <Check ok={pre.ok}>Preliminary DSR (submitted figures) {prelimOut?.dsr ? `${prelimOut.dsr.percent}% (≤ ${prelimOut.dsr.maxPercent}%)` : "—"}{pre.ok ? "" : `: ${pre.message}`}</Check>
           {stage === "OSS_REVIEW" && <Check ok={!!app.location_snapshot}>Originating outlet: {(app.location_snapshot as { outletName?: string } | null)?.outletName ?? "—"}</Check>}
           {photos && rules?.businessPhotos.minDistinct ? <Check ok={photos.distinctAngles >= photos.required}>{photos.distinctAngles} of {photos.required} distinct business photographs</Check> : null}
           {photos && rules?.businessPhotos.rmPhotoRequired ? <Check ok={photos.rmPhotoPresent}>Photograph categorised as RM with the business (reviewer confirms content)</Check> : null}
@@ -554,13 +556,20 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         body.push(
           <p key="fi" className="small" style={{ margin: 0 }}>
             Automatic Statement Analysis v{fiA!.version}: <strong>{fiS.recommendation.outcomeLabel}</strong>
-            {fiS.recommendation.dsr.percent ? ` · DSR ${fiS.recommendation.dsr.percent}%` : ""}
+            {fiS.recommendation.dsr.percent ? ` · statement-analysis DSR ${fiS.recommendation.dsr.percent}%` : ""}
             {fiA!.source === "FIXTURE" ? " · test data" : ""} · <Link href={`/requests/${app.id}?tab=intelligence`}>open the analysis</Link>
+          </p>,
+        );
+      const fiDsr = fiS?.recommendation ? Number(fiS.recommendation.dsr.percent) : null;
+      if (fiDsr !== null && prelimOut?.dsr && Math.abs(fiDsr - Number(prelimOut.dsr.percent)) >= 0.05)
+        body.push(
+          <p key="dsr-note" className="small muted" style={{ margin: 0 }}>
+            The statement-analysis DSR uses Periculum verified statement income; the preliminary and final assessment DSR use the calculator figures submitted or confirmed on this request. They can differ when statement income and declared turnover differ.
           </p>,
         );
       body.push(
         <ul key="cl" className="checklist">
-          <Check ok={!!current && b.final.result === "PASS"}>Final assessment for the current version{finalOut ? `: ${finalOut.result}${finalOut.dsr ? `, DSR ${finalOut.dsr.percent}%` : ""}` : ""}{dsrEx ? " (approved DSR exception on file)" : ""}</Check>
+          <Check ok={!!current && b.final.result === "PASS"}>Final assessment for the current version{finalOut ? `: ${finalOut.result}${finalOut.dsr ? `, calculator DSR ${finalOut.dsr.percent}%` : ""}` : ""}{dsrEx ? " (approved DSR exception on file)" : ""}</Check>
           {credit.map((d) => <Check key={d.code} ok={has(d.code)}>{CATEGORY_LABEL[d.code]}</Check>)}
           <Check ok={!benProblems.length}>Beneficiary unchanged and verified{benProblems.length ? `: ${benProblems.join(" ")}` : ""}</Check>
         </ul>,
@@ -719,13 +728,13 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       else body.push(<GenerateOffer key="g" applicationId={app.id} hasOffer={has("GENERATED_OFFER")} templateLabel={`${tpl.name} v${tpl.version}`} />);
       if (contracting.length) body.push(<Blocked key="cs">Contractual sequence not configured: {contracting.map((g) => g.label).join("; ")}.</Blocked>);
       else if (seq.length) body.push(<div key="seq" className="small"><strong>Contract sequence ({STRUCTURE_LABELS[app.financing_structure as StructureCode]}):</strong><ol>{seq.map((s) => <li key={s}>{s}</li>)}</ol></div>);
-      const ins = await insuranceInstruction(db, app.id);
-      // Approved before the Insurance desk started: the RM processes the insurance, as before.
-      if (ins) body.unshift((await deskInsuranceState(db, app.id)).byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
-      body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
-      const docsList = checklist.filter((i) => !i.confirmation);
       // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
       const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
+      const ins = await insuranceInstruction(db, app.id);
+      // Approved before the Insurance desk started: the RM processes the insurance, as before.
+      if (ins) body.unshift(byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
+      body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
+      const docsList = checklist.filter((i) => !i.confirmation);
       body.push(
         <DocTiles
           key="tiles"

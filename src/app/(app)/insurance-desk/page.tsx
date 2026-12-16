@@ -29,7 +29,7 @@ export default async function InsuranceDesk({ searchParams }: { searchParams: Pr
       <PageHeader
         eyebrow="Work"
         title="Insurance desk"
-        intro="Every request drops here the moment the Divisional Head gives final approval. Debit, transfer, upload the evidence and confirm. No money to debit? Step it down: it waits for the customer and resumes by itself when you confirm."
+        intro="Every request that reaches offer preparation from 15 Dec 2026 00:00 Lagos drops here the moment the Divisional Head gives final approval. Earlier requests stay on the previous insurance flow. Debit, transfer, upload the evidence and confirm. No money to debit? Step it down: it waits for the customer and resumes by itself when you confirm."
       />
       {!settings?.enabled && <p className="card">The insurance instruction is switched off (Administration → Insurance settings), so nothing is waiting here.</p>}
       {(() => {

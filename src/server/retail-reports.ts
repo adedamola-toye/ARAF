@@ -90,8 +90,8 @@ export async function retailDashboard(q: Db, scope: RetailScope, f: RetailFilter
          (SELECT count(DISTINCT a.id) FROM applications a JOIN decisions d ON d.application_id = a.id AND d.stage = 'DIVISIONAL_HEAD_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL WHERE ${sql})::text AS credit_approved,
          (SELECT count(*) FROM facilities fa JOIN applications a ON a.id = fa.application_id WHERE ${sql})::text AS booked_n,
          (SELECT count(*) FROM disbursements di JOIN applications a ON a.id = di.application_id WHERE ${sql})::text AS disbursed_n,
-         (SELECT count(*) FROM applications a WHERE ${sql} AND a.status = 'REJECTED')::text AS declined,
-         (SELECT count(*) FROM applications a WHERE ${sql} AND a.status = 'WITHDRAWN')::text AS withdrawn,
+         (SELECT count(*) FROM applications a WHERE ${sql} AND (a.status = 'REJECTED' OR a.stage = 'REJECTED'))::text AS declined,
+         (SELECT count(*) FROM applications a WHERE ${sql} AND (a.status = 'WITHDRAWN' OR a.stage = 'WITHDRAWN'))::text AS withdrawn,
          (SELECT count(*) FROM applications a WHERE ${sql} AND a.status IN ('COMPLETED','CLOSED'))::text AS completed`,
     )
   )[0];
@@ -200,7 +200,7 @@ export async function retailBreakdown(q: Db, scope: RetailScope, f: RetailFilter
               count(*) FILTER (WHERE a.submitted_at IS NOT NULL)::text AS submitted,
               coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.submitted_at IS NOT NULL),0)::text AS requested,
               count(*) FILTER (WHERE a.business_approved_at IS NOT NULL)::text AS approved,
-              count(*) FILTER (WHERE a.status = 'REJECTED')::text AS declined,
+              count(*) FILTER (WHERE a.status = 'REJECTED' OR a.stage = 'REJECTED')::text AS declined,
               count(*) FILTER (WHERE a.status = 'IN_PROGRESS' AND a.stage <> 'DRAFT')::text AS in_progress,
               count(di.id)::text AS disbursed_n,
               coalesce(sum(di.amount_kobo),0)::text AS disbursed
@@ -224,6 +224,57 @@ export async function retailBreakdown(q: Db, scope: RetailScope, f: RetailFilter
     rows: rows.map((r) => ({ key: r.k, submitted: Number(r.submitted), requestedKobo: Number(r.requested), approved: Number(r.approved), declined: Number(r.declined), inProgress: Number(r.in_progress), disbursedCount: Number(r.disbursed_n), disbursedKobo: Number(r.disbursed) })),
     freshness: { lastApplicationChange: fresh?.apps ?? null, lastDisbursementRecorded: fresh?.disb ?? null },
   };
+}
+
+export type RetailMetricCase = "requested" | "approved" | "booked" | "disbursed" | "declined" | "withdrawn";
+
+export interface RetailMetricCaseRow {
+  id: string;
+  ref: string;
+  customer_name: string | null;
+  product: string;
+  stage: string;
+  status: string;
+  requested_kobo: string;
+  approved: boolean;
+  booked: boolean;
+  disbursed: boolean;
+  rejected_role: string | null;
+  rejected_by: string | null;
+  rejected_at: Date | null;
+}
+
+/** Requests behind each Retail dashboard metric card, in the viewer's scope and filters. */
+export async function retailMetricCases(q: Db, scope: RetailScope, f: RetailFilters, metric: RetailMetricCase): Promise<RetailMetricCaseRow[]> {
+  const { sql, params } = where(scope, f);
+  const condition =
+    metric === "approved"
+      ? "EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL)"
+      : metric === "booked"
+        ? "EXISTS (SELECT 1 FROM facilities fa WHERE fa.application_id = a.id)"
+        : metric === "disbursed"
+          ? "EXISTS (SELECT 1 FROM disbursements di WHERE di.application_id = a.id)"
+          : metric === "declined"
+            ? "(a.status = 'REJECTED' OR a.stage = 'REJECTED')"
+            : metric === "withdrawn"
+              ? "(a.status = 'WITHDRAWN' OR a.stage = 'WITHDRAWN')"
+              : "a.submitted_at IS NOT NULL";
+  return (
+    await q.query<RetailMetricCaseRow>(
+      `SELECT a.id, a.ref, a.customer_name, coalesce(a.product_label, a.product_code, '—') AS product, a.stage, a.status,
+              coalesce(a.requested_amount_kobo, 0)::text AS requested_kobo,
+              EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL) AS approved,
+              EXISTS (SELECT 1 FROM facilities fa WHERE fa.application_id = a.id) AS booked,
+              EXISTS (SELECT 1 FROM disbursements di WHERE di.application_id = a.id) AS disbursed,
+              (SELECT d.actor_role FROM decisions d WHERE d.application_id = a.id AND d.action = 'REJECT' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1) AS rejected_role,
+              (SELECT s.full_name FROM decisions d JOIN staff s ON s.id = d.actor_id WHERE d.application_id = a.id AND d.action = 'REJECT' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1) AS rejected_by,
+              a.rejected_at
+         FROM applications a
+        WHERE ${sql} AND ${condition}
+        ORDER BY a.updated_at DESC, a.ref LIMIT 500`,
+      params,
+    )
+  ).rows;
 }
 
 export const DPD_BUCKETS = ["Current", "1–30 days", "31–60 days", "61–90 days", "Over 90 days"] as const;

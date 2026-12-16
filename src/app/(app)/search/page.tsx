@@ -32,6 +32,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               <Link href={`/requests/${h.id}`} className="hit">
                 <span className="who">
                   <b className="tnum">{h.ref}</b>
+                  {h.legacy_ref && h.legacy_ref !== h.ref && <span className="badge badge-blue">Legacy import · original ref {h.legacy_ref}</span>}
                   <span>{h.customer_name ?? "Customer not entered yet"}{h.product_label ? ` · ${h.product_label}` : ""}</span>
                 </span>
                 <StageChip stage={h.stage as Stage} />

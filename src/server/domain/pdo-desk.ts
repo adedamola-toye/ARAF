@@ -89,7 +89,7 @@ export async function preSteps(q: Db, app: AppRow): Promise<PreStep[]> {
     // the PDO uploads it (Credit Officer 3 held it on older requests).
     desk.byDesk
       ? { key: "INSURANCE", label: "Insurance confirmed by the Insurance desk", done: !!desk.confirmed, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : "Waiting for the Insurance desk" }
-      : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!app.pack_co3_id, note: insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
+      : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!desk.confirmed || !!app.pack_co3_id, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
     {
       key: "INVOICE",
       label: "Invoice confirmed with the vendor",
@@ -146,7 +146,7 @@ export async function crmsRecordedByPdo(q: Db, appId: string): Promise<boolean> 
 
 /** The RM submitted the signed pack (or Credit Officer 3 forwarded an older one): it goes to the PDO. */
 export async function enterPreDisbursement(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
-  const chosen = await chooseAssignee(tx, app, "PRE_DISBURSEMENT_REVIEW");
+  const chosen = await chooseAssignee(tx, app, "PRE_DISBURSEMENT_REVIEW", { preferred: app.pdo_id ?? null });
   if (chosen.staffId) {
     app.pdo_id = chosen.staffId;
     await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
@@ -206,7 +206,7 @@ export const dueLabel = (due: Date, now: Date) => {
 export async function enterPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, summary: string[]): Promise<{ assigned: boolean; due: Date }> {
   const due = docsDueAt(ctx.now, await bankHolidays(tx));
   await tx.query("UPDATE applications SET post_docs_due_at = $2 WHERE id = $1", [app.id, due]);
-  const chosen = await chooseAssignee(tx, app, "PDO_REVIEW");
+  const chosen = await chooseAssignee(tx, app, "PDO_REVIEW", { preferred: app.pdo_id ?? null });
   if (chosen.staffId) {
     app.pdo_id = chosen.staffId;
     await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);

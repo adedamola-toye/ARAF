@@ -24,6 +24,9 @@ const RENAMED_MIGRATIONS: Record<string, string> = {
   // Offer-pack details was authored as 085 before the Dec 2026 sync brought the two-level disbursement
   // migrations in at 084–089. It is now 090; databases that applied it under the old 085 name adopt the name.
   "090_offer_pack_details_rework_note_and_documents.sql": "085_offer_pack_details_rework_note_and_documents.sql",
+  // Insurance no-funds step-down was authored as 092 before the Merchant Head stage restoration took 092.
+  // It is now 093; databases that applied it under the old 092 name adopt the name.
+  "093_insurance_no_funds.sql": "092_insurance_no_funds.sql",
 };
 
 /** Apply SQL migrations in /migrations in lexical order, each in its own transaction. */

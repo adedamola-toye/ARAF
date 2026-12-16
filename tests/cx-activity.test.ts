@@ -4,6 +4,7 @@ import { resetDb } from "./helpers";
 import { act, openTaskOf } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
 import { cxActivityAccess, cxReviewerActivity, requireCxActivityAccess } from "@/server/cx-activity";
+import { disbursementOfficerActivity, doActivityAccess, requireDoActivityAccess } from "@/server/do-activity";
 
 const N = (n: number) => n * 100;
 
@@ -73,6 +74,37 @@ describe("CX reviewer activity", () => {
     expect((await cxReviewerActivity(db, { action: "RECOMMEND" })).rows).toHaveLength(0);
     expect((await cxReviewerActivity(db, { action: "RETURN" })).rows).toHaveLength(1);
     expect((await cxReviewerActivity(db, { reviewer: await staffId("cx.one@altbank.ng") })).rows).toHaveLength(1);
+  });
+
+  it("counts requests reviewed once across back-and-forth actions, and exposes outcome, TAT and open tasks", async () => {
+    await cxConfig();
+    const id = await vfCase();
+    await act(id, "APPROVE", {}); // Unit Head
+    await act(id, "RETURN", { reason: "Add the latest bank statement page." });
+    await act(id, "RESUBMIT");
+    const open = await cxReviewerActivity(db, {});
+    expect(open.openTasks.map((t) => t.application_id)).toContain(id);
+    await act(id, "RETURN", { reason: "Still missing the second statement page." });
+
+    const data = await cxReviewerActivity(db, {});
+    expect(data.rows).toHaveLength(2);
+    expect(data.summary).toMatchObject({ total: 1, corrections: 1, actions: 2, positive: 0 });
+    expect(data.reviewers[0]).toMatchObject({ total: 1, corrections: 1, actions: 2 });
+    expect(data.stageTat.some((s) => s.stage === "FIRST_CREDIT_REVIEW" && s.reviews >= 2)).toBe(true);
+    expect((await cxReviewerActivity(db, { outcome: "corrections" })).rows).toHaveLength(2);
+    expect((await cxReviewerActivity(db, { outcome: "positive" })).rows).toHaveLength(0);
+  });
+
+  it("gives credit leads visibility into disbursement officer activity, never to ordinary requesters", async () => {
+    const groupHead = await addStaff("cx.group2@altbank.ng", "Chika CX-Group-Head", "CX_GROUP_HEAD");
+    const lead1 = await staffId("lead1@altbank.ng");
+    const rm = await staffId("rm.ade@altbank.ng");
+    expect(await doActivityAccess(db, lead1)).toBe(true);
+    expect(await doActivityAccess(db, groupHead)).toBe(true);
+    expect(await doActivityAccess(db, rm)).toBe(false);
+    await expect(requireDoActivityAccess(db, rm)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const empty = await disbursementOfficerActivity(db, {});
+    expect(empty.summary).toMatchObject({ total: 0, actions: 0, open_now: 0 });
   });
 
   it("is visible to credit leads and the CX Group Head, never to ordinary requesters", async () => {

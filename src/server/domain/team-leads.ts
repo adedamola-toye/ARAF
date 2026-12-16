@@ -35,8 +35,9 @@ export interface TeamLeadBoard {
 
 function covers(lead: { states: string[]; teams: string[] }, rm: { state: string | null; team: string | null }) {
   if (!rm.state) return false;
-  const scope = regionScopeValues(rm.state);
-  if (!lead.states.some((s) => scope.includes(s))) return false;
+  const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const scope = regionScopeValues(rm.state).map(norm);
+  if (!lead.states.some((s) => scope.includes(norm(s)))) return false;
   if (!lead.teams.length || !rm.team) return true;
   return lead.teams.some((t) => key(t) === key(rm.team));
 }

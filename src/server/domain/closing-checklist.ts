@@ -104,7 +104,11 @@ type ChecklistApp = { id: string; workflow: string; product_code: string | null;
 export async function checklistStatus(q: Db, app: ChecklistApp, contractSequence = false): Promise<ChecklistStatus[]> {
   // Contracting / acquisition evidence is not part of the pack: it is taken at RM disbursement confirmation.
   void contractSequence;
-  const items = (await checklistItems(q, checklistKey(app))).filter((i) => i.code !== "CONTRACT_EVIDENCE");
+  const { insuranceDeskApplies } = await import("./insurance");
+  const byDesk = await insuranceDeskApplies(q, app.id);
+  const items = (await checklistItems(q, checklistKey(app))).filter(
+    (i) => i.code !== "CONTRACT_EVIDENCE" && (i.code !== "INSURANCE_TRANSACTIONS" || byDesk),
+  );
   const cats = new Set((await currentCleanDocuments(q, app.id)).map((d) => d.category));
   const ticks = new Map(
     (await q.query<{ code: string; at: Date; by: string }>("SELECT c.code, c.confirmed_at AS at, s.full_name AS by FROM closing_confirmations c JOIN staff s ON s.id = c.confirmed_by WHERE c.application_id = $1", [app.id])).rows.map((r) => [r.code, r]),

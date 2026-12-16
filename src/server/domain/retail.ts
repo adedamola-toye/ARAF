@@ -748,10 +748,14 @@ export async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
   const scope = await currentInitiatorScope(tx, app);
   if (!scope.region) return null;
   const teamKey = scope.team ? scope.team.toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
+  const regionKeys = [...new Set(regionScopeValues(scope.region).map((r) => r.toUpperCase().replace(/[^A-Z0-9]/g, "")))];
   const r = await tx.query<{ staff_id: string }>(
     `SELECT ra.staff_id FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
       WHERE ra.active AND s.status = 'ACTIVE' AND ra.role = 'TEAM_LEAD'
-        AND (ra.region = ANY($1::text[]) OR coalesce(ra.regions, '{}') && $1::text[])
+        AND EXISTS (
+          SELECT 1 FROM unnest(array_remove(ARRAY[ra.region] || coalesce(ra.regions, '{}'::text[]), NULL)) r
+           WHERE regexp_replace(upper(r), '[^A-Z0-9]', '', 'g') = ANY($1::text[])
+        )
         -- The RM's team, one of the Team Lead's teams, or a Team Lead covering every team in those states.
         AND ($2::text IS NULL
              OR regexp_replace(upper(coalesce(ra.team, '')), '[^A-Z0-9]', '', 'g') = $2
@@ -759,7 +763,7 @@ export async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
              OR (ra.team IS NULL AND cardinality(ra.teams) = 0))
       -- Someone named for the RM's exact team comes first.
       ORDER BY (ra.team IS NULL AND cardinality(ra.teams) = 0), s.full_name LIMIT 1`,
-    [regionScopeValues(scope.region), teamKey],
+    [regionKeys, teamKey],
   );
   return r.rows[0]?.staff_id ?? null;
 }
@@ -855,7 +859,7 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
 async function merchantHeadPending(tx: Tx, app: AppRow): Promise<boolean> {
   if (!MO_LINE.includes(app.initiator_role) || app.initiator_role === "MERCHANT_OFFICER_HEAD") return false;
   const r = await tx.query(
-    "SELECT 1 FROM decisions WHERE application_id = $1 AND stage = 'MO_HEAD_REVIEW' AND action IN ('ENDORSE','APPROVE') AND invalidated_at IS NULL LIMIT 1",
+    "SELECT 1 FROM decisions WHERE application_id = $1 AND stage = 'MO_HEAD_REVIEW' AND action IN ('ENDORSE','APPROVE','PROCEED') AND invalidated_at IS NULL LIMIT 1",
     [app.id],
   );
   return !r.rowCount;

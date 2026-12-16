@@ -314,10 +314,17 @@ export function routeFor(def: WorkflowDefinition, i: RouteInput): ResolvedRoute 
   const stages: ApprovalStage[] = [];
   const skipped: ResolvedRoute["skipped"] = [];
   const moLeadOrHead = i.initiatorRole === "MERCHANT_OFFICER_LEAD" || i.initiatorRole === "MERCHANT_OFFICER_HEAD";
-  // Fixed by nature: the Merchant Officer line is reviewed by its Head. A route published without the stage
-  // (or with it removed) must never let a merchant-line request skip the Head: add it after business
-  // endorsement, or first when the route has none.
-  if (MO_LINE.includes(i.initiatorRole) && !list.some((s) => s.stage === "MO_HEAD_REVIEW")) {
+  // Fixed by nature: the Merchant Officer line is reviewed by its Head. A route published without the stage,
+  // with a condition that excludes the request, or with the stage in the wrong place must never let a
+  // merchant-line request skip the Head: place it after business endorsement, or first when the route has none.
+  if (MO_LINE.includes(i.initiatorRole)) {
+    list = list.filter((s) => s.stage !== "MO_HEAD_REVIEW");
+    // A Merchant Officer's request is endorsed by their Lead before it goes to the Head. Enforce both
+    // stages even when a published route omits them or moves them.
+    if (i.initiatorRole === "MERCHANT_OFFICER") {
+      list = list.filter((s) => s.stage !== "BUSINESS_ENDORSEMENT");
+      list = [{ stage: "BUSINESS_ENDORSEMENT", minKobo: null, maxKobo: null }, ...list];
+    }
     const after = list.findIndex((s) => s.stage === "BUSINESS_ENDORSEMENT");
     list = [...list.slice(0, after + 1), { stage: "MO_HEAD_REVIEW", minKobo: null, maxKobo: null }, ...list.slice(after + 1)];
   }

@@ -5,6 +5,8 @@ import { db } from "@/server/db";
 import { resetDb } from "./helpers";
 import { act, ctxFor, openTaskOf } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, recordFinal, syntheticConfig, vendorAccount } from "@/server/demo/retail-scenario";
+import { adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
+import { assignmentSpec } from "@/server/domain/assignment";
 import { saveRetailDraft } from "@/server/domain/retail";
 import { stageLabel } from "@/server/domain/stages";
 
@@ -40,6 +42,28 @@ beforeEach(async () => {
 });
 
 describe("RETAIL_CX_V1 approval chain", () => {
+  it("a CX credit review can be rerouted to a Credit Lead and that Lead stays the confirming reviewer", async () => {
+    await cxConfig();
+    const admin = await ctxFor("superadmin@altbank.ng");
+    const lead1 = (await db.query("SELECT id FROM staff WHERE email = 'lead1@altbank.ng'")).rows[0].id as string;
+    const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head
+    const t = await openTaskOf(id);
+    expect(t).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.one@altbank.ng" });
+    const emails = (await rerouteOptionsForTask(t.id)).map((o) => o.email);
+    expect(emails).toEqual(expect.arrayContaining(["lead1@altbank.ng", "lead2@altbank.ng"]));
+    await adminAssignTask(admin, t.id, lead1, "Credit Lead cover for the CX review queue.");
+    expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "lead1@altbank.ng" });
+    const appRow = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
+    for (const stage of ["COMPLETION", "DISBURSEMENT_CORRECTION"] as const) {
+      const spec = await assignmentSpec(db as unknown as Parameters<typeof assignmentSpec>[0], appRow, stage);
+      expect(spec).toMatchObject({ roles: ["CREDIT_LEAD_1"], only: [lead1] });
+    }
+    await recordFinal(id);
+    await act(id, "APPROVE", { reason: "Credit Lead review: eligibility, documents and DSR verified." });
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
+  });
+
   it("RM-originated: Team Lead certification → Unit Head → CX credit review → Divisional Head → offer", async () => {
     await cxConfig();
     const id = await vfCase("RM");
