@@ -5,6 +5,7 @@ import { createSubmittedCase, ctxFor } from "@/server/demo/scenario";
 import { createDraft } from "@/server/domain/workflow";
 import { getCase } from "@/server/domain/views";
 import { caseAccess } from "@/server/domain/access";
+import { icQueue } from "@/server/domain/invoice-confirmation";
 import { listDocuments, readDocumentForActor } from "@/server/domain/documents";
 import { setOrgLink } from "@/server/domain/org";
 import { setRmClassification } from "@/server/domain/rm-routing";
@@ -132,6 +133,11 @@ describe("Who can open a request", () => {
     expect((await db.query("SELECT 1 FROM notifications WHERE kind = 'INVOICE_LOGGED' AND application_id = $1 AND recipient_id = $2", [id, officer])).rowCount).toBe(1);
     expect(await view(officer, id)).toContain("INVOICE_CONFIRMATION");
     await expect(getCase(await ctxFor(DEMO_INVOICE_OFFICER), id)).resolves.toBeTruthy();
+    const confirmation = (await db.query("SELECT id, status, officer_id FROM invoice_confirmations WHERE application_id = $1", [id])).rows[0];
+    expect(confirmation).toMatchObject({ status: "PENDING", officer_id: officer });
+    expect((await icQueue(db, officer, false, ["PENDING"])).map((r) => r.application_id)).toContain(id);
+    const notification = (await db.query("SELECT link FROM notifications WHERE kind = 'INVOICE_LOGGED' AND application_id = $1 AND recipient_id = $2", [id, officer])).rows[0];
+    expect(notification.link).toBe(`/invoice-confirmation/${confirmation.id}`);
   });
 
   it("the assigned CX reviewer and CX oversight roles can download documents on a WakeelBoost CX-reviewed request", async () => {
