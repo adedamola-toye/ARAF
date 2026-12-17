@@ -1090,12 +1090,10 @@ export async function returnToInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: Tas
   const returning = ctx.actor?.staffId ?? null;
   if (returning) {
     if (task.stage === "CX_CREDIT_REVIEW") await setCxReviewer(tx, app, returning);
-    else if (task.stage === "FIRST_CREDIT_REVIEW" && (app.approval_policy === "RETAIL_CX_V1" || task.assignee_role === "CX_CREDIT_REVIEWER")) {
+    else if (task.stage === "FIRST_CREDIT_REVIEW" || task.stage === "CREDIT_CORRECTION") {
       app.first_reviewer_id = returning;
       await tx.query("UPDATE applications SET first_reviewer_id = $2 WHERE id = $1", [app.id, returning]);
-    } else if (task.stage === "CREDIT_CORRECTION") {
-      app.first_reviewer_id = returning;
-      await tx.query("UPDATE applications SET first_reviewer_id = $2 WHERE id = $1", [app.id, returning]);
+      if (task.assignee_role === "CX_CREDIT_REVIEWER") await setCxReviewer(tx, app, returning);
     }
   }
   const parent = task.stage === "CREDIT_CORRECTION" ? app.active_correction_id : null;

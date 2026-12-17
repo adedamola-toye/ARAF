@@ -373,13 +373,23 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "FIRST_CREDIT_REVIEW":
     case "CREDIT_CORRECTION": {
       const prior = (await priorApprovers(tx, app.id)).filter((x) => x !== app.first_reviewer_id);
+      const exclude = [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior].filter((x) => x !== app.first_reviewer_id);
+      if (app.first_reviewer_id) {
+        const recorded = await recordedReviewerSpec(tx, app, app.first_reviewer_id, "The credit reviewer who already handled this request");
+        if (recorded) return { ...recorded, exclude };
+        if (app.approval_policy === "RETAIL_CX_V1") {
+          return { roles: ["CX_CREDIT_REVIEWER"], exclude, only: [app.first_reviewer_id], scopeNote: "The CX Credit Reviewer who already handled this request" };
+        }
+        const route = await creditBandOfApp(tx, app);
+        if (!route) throw new Error("Route not set");
+        return { roles: route.firstReviewRoles as Role[], exclude, only: [app.first_reviewer_id], scopeNote: "The credit reviewer who already handled this request" };
+      }
       if (app.approval_policy === "RETAIL_CX_V1") {
-        if (app.first_reviewer_id) return firstReviewerSpec(tx, app, "The credit reviewer who already handled this request");
-        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude, scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
       }
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
-      return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior] };
+      return { roles: route.firstReviewRoles as Role[], exclude };
     }
     case "SECOND_CREDIT_REVIEW": {
       const route = await creditBandOfApp(tx, app);
@@ -474,9 +484,16 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
       // These stages return the case to the person who raised it. Never offer another holder of the same role.
       return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (the case must return to the officer who raised it)" };
     case "FIRST_CREDIT_REVIEW":
-    case "CREDIT_CORRECTION":
+    case "CREDIT_CORRECTION": {
       if (!route) throw new Error("Route not set");
-      return { roles: route.firstReviewRoles as Role[], exclude: [app.initiator_id, app.endorser_id, app.mo_head_id ?? null, app.cx_reviewer_id ?? null] };
+      const exclude = [app.initiator_id, app.endorser_id, app.mo_head_id ?? null, app.cx_reviewer_id ?? null].filter((x) => x !== app.first_reviewer_id);
+      if (app.first_reviewer_id) {
+        const recorded = await recordedReviewerSpec(tx, app, app.first_reviewer_id, "The credit reviewer who already handled this request");
+        if (recorded) return { ...recorded, exclude };
+        return { roles: route.firstReviewRoles as Role[], exclude, only: [app.first_reviewer_id], scopeNote: "The credit reviewer who already handled this request" };
+      }
+      return { roles: route.firstReviewRoles as Role[], exclude };
+    }
     case "SECOND_CREDIT_REVIEW":
       if (!route) throw new Error("Route not set");
       return { roles: route.secondReviewRoles as Role[], exclude: [app.initiator_id, app.endorser_id, app.first_reviewer_id, app.mo_head_id ?? null, app.cx_reviewer_id ?? null] };

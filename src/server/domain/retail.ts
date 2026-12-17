@@ -875,7 +875,10 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   // Preserve the returning credit reviewer before any other branch can redirect the request (for example
   // a merchant-line resubmission that must first pass the Merchant Officer Head). The case must come back
   // to this reviewer when it reaches credit again, never to another CX reviewer.
-  if (returningFirstReviewer) app.first_reviewer_id = returningFirstReviewer;
+  if (returningFirstReviewer) {
+    app.first_reviewer_id = returningFirstReviewer;
+    if (isCx(app)) await setCxReviewer(tx, app, returningFirstReviewer);
+  }
   if (corr.from_stage === "CX_CREDIT_REVIEW" && corr.from_assignee_id) await setCxReviewer(tx, app, corr.from_assignee_id);
   // Follow the initiator's current state/team: a move during the correction must not send the case back to
   // the reviewer who held it in the previous state.
@@ -1006,6 +1009,7 @@ async function returnToUnitHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, re
   await audit(tx, ctx, { action: "RETURNED_TO_UNIT_HEAD", actorRole: task.assignee_role, applicationId: app.id, stage: task.stage, reason, details: { unitHeadId: uh.actor_id } });
   // Record the CX reviewer who is returning the case so it comes straight back to them after the Unit Head.
   app.first_reviewer_id = ctx.actor!.staffId;
+  if (isCx(app)) await setCxReviewer(tx, app, ctx.actor!.staffId);
   const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW", { preferred: uh.actor_id });
   await moveTo(tx, ctx, app, "UNIT_HEAD_REVIEW", chosen, `Returned by the CX reviewer: ${reason}`);
   return `Returned to ${chosen.staffId === uh.actor_id ? uh.actor_name : "the Unit Head"}. Once they clear it, it comes straight back to you.`;
