@@ -30,18 +30,27 @@ const ARAF_ENV = process.env.ARAF_ENV_FILE ?? ".env";
 const WB_ENV = process.env.WB_ENV_FILE ?? ".env.wakeelboost-prod";
 const BATCH = 400;
 
-function loadEnv(file: string): Env {
+function loadEnv(file: string, prefix = ""): Env {
   const p = path.resolve(process.cwd(), file);
-  if (!existsSync(p)) throw new Error(`Missing env file ${file}`);
-  const out: Env = {};
-  for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
-    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-    if (!m || line.trim().startsWith("#")) continue;
-    let v = m[2];
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-    out[m[1]] = v;
+  if (existsSync(p)) {
+    const out: Env = {};
+    for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
+      const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+      if (!m || line.trim().startsWith("#")) continue;
+      let v = m[2];
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      out[m[1]] = v;
+    }
+    return out;
   }
-  return out;
+  const out: Env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (!prefix) out[k] = v;
+    else if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
+  }
+  if (out.DATABASE_URL) return out;
+  throw new Error(`Missing env file ${file} and no ${prefix}DATABASE_URL in the environment`);
 }
 function pgClient(raw: string): Client {
   const u = new URL(raw);
@@ -54,7 +63,7 @@ function key32(value: string, name: string): Buffer {
   return b;
 }
 const aEnv = loadEnv(ARAF_ENV);
-const wEnv = loadEnv(WB_ENV);
+const wEnv = loadEnv(WB_ENV, "WB_");
 const aDb = pgClient(aEnv.DATABASE_URL);
 const wDb = pgClient(wEnv.DATABASE_URL);
 
@@ -892,6 +901,11 @@ async function main() {
   await aDb.connect(); await wDb.connect();
   aDb.on("error", (e) => console.error("ARAF DB connection error:", e.message));
   wDb.on("error", (e) => console.error("WakeelBoost DB connection error:", e.message));
+  const lock = await aDb.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtext('wakeelboost-reconcile')) AS ok");
+  if (!lock.rows[0]?.ok) {
+    console.log("Another WakeelBoost reconciliation is already running; skipping this run.");
+    return;
+  }
   console.log(`Source ARAF: ${ARAF_ENV} | Target WakeelBoost: ${WB_ENV} | Mode: ${APPLY ? "APPLY" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip docs" : ""}`);
   await loadStaff();
 

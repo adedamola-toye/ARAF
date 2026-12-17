@@ -25,7 +25,8 @@
     "setup": "tsx scripts/setup.ts",
     "demo:retail": "tsx scripts/demo-retail.ts",
     "demo:altphones": "tsx scripts/demo-altphones.ts",
-    "migration:report": "tsx scripts/migration-report.ts"
+    "migration:report": "tsx scripts/migration-report.ts",
+    "wakeelboost:reconcile": "tsx scripts/reconcile-wakeelboost.ts"
   },
   "engines": {
     "node": ">=20.11"

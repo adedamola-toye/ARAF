@@ -54,3 +54,56 @@ services:
         sync: false
       - key: WORKER_POLL_MS
         value: "5000"
+
+  - type: cron
+    name: araf-wakeelboost-reconcile
+    runtime: node
+    plan: starter
+    region: oregon
+    schedule: "*/2 * * * *"
+    buildCommand: npm ci
+    startCommand: npm run wakeelboost:reconcile -- --apply
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: S3_SERVER_SIDE_ENCRYPTION
+        value: none
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: WB_DATABASE_URL
+        sync: false
+      - key: WB_FIELD_ENCRYPTION_KEY
+        sync: false
+      - key: WB_FIELD_ENCRYPTION_KEYS_PREVIOUS
+        sync: false
+      - key: WB_APP_HMAC_KEY
+        sync: false
+      - key: WB_S3_BUCKET
+        sync: false
+      - key: WB_S3_REGION
+        sync: false
+      - key: WB_S3_ENDPOINT
+        sync: false
+      - key: WB_S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: WB_S3_SERVER_SIDE_ENCRYPTION
+        value: none
+      - key: WB_AWS_ACCESS_KEY_ID
+        sync: false
+      - key: WB_AWS_SECRET_ACCESS_KEY
+        sync: false
