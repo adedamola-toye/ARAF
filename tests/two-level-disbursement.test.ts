@@ -374,6 +374,26 @@ describe("two-level disbursement", () => {
     expect((await app(id)).pdo_id).toBe(adminPdo);
   });
 
+  it("the PDO who clears a rerouted pack owns the post-disbursement check even when pdo_id was stale", async () => {
+    const rerouted = await addStaff("pdo.rerouted@altbank.ng", "Rerouted PDO", "PRE_DISBURSEMENT_OFFICER", null);
+    const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
+    await approveRetailTemplates();
+    await driveBusinessReview(id);
+    await driveCredit(id);
+    await generateClosingDocuments(id);
+    await driveToDisbursementCheck(id, new Date(), { stopAtPdo: true });
+    const originalPdo = (await app(id)).pdo_id;
+    expect(originalPdo).not.toBe(rerouted);
+    await db.query("UPDATE tasks SET assignee_id = $2, assigned_at = now() WHERE application_id = $1 AND status = 'OPEN'", [id, rerouted]);
+    await drivePreDisbursement(id);
+    expect((await app(id)).pdo_id).toBe(rerouted);
+    await act(id, "OKAY", DO1_INIT);
+    const do2 = await openTaskOf(id);
+    await upload(id, do2.email!, "INITIAL_DISBURSEMENT_EVIDENCE");
+    await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341REROUTE", valueDate: today() } });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", assignee_id: rerouted });
+  });
+
   it("returns to the PDO who originally handled the request when the routing rule is gone", async () => {
     const originalPdo = (await db.query("SELECT id FROM staff WHERE email = 'pdo@altbank.ng'")).rows[0].id as string;
     const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
