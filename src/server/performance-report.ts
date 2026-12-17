@@ -383,6 +383,7 @@ export interface FinGroup {
   disbursedKobo: number;
   completed: number;
   declined: number;
+  declinedKobo: number;
   pending: number;
   avgTurnaroundHours: number | null;
   slaBreaches: number;
@@ -413,6 +414,7 @@ export function groupFacts(facts: FinFact[], dim: FinDim): FinGroup[] {
         disbursedKobo: xs.reduce((s, x) => s + x.disbursedKobo, 0),
         completed: xs.filter((x) => x.completed).length,
         declined: xs.filter((x) => x.declined).length,
+        declinedKobo: xs.reduce((s, x) => s + (x.declined ? x.requestedKobo : 0), 0),
         pending: xs.filter((x) => x.pending).length,
         avgTurnaroundHours: t.length ? t.reduce((s, x) => s + x.turnaroundHours!, 0) / t.length : null,
         slaBreaches: xs.reduce((s, x) => s + x.slaBreaches, 0),

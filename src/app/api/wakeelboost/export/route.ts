@@ -176,6 +176,7 @@ export async function GET(req: Request) {
       ["Submitted", r.totals.submitted],
       ["Completed", r.totals.completed],
       ["Rejected", r.totals.rejected],
+      ["Rejected value (NGN)", naira(r.totals.rejected_kobo)],
       ["Open now", r.totals.open_now],
       ["Amount in progress (NGN)", naira(r.totals.amount_in_progress)],
       ["Disbursed (NGN)", naira(r.totals.disbursed_kobo)],
@@ -198,13 +199,15 @@ export async function GET(req: Request) {
       ["Open", 10],
       ["Completed", 11],
       ["Rejected", 10],
+      ["Rejected value (NGN)", 18],
       ["Open value (NGN)", 18],
       ["Total value (NGN)", 18],
     ]);
     for (const x of r.byInitiator) {
-      const row = people.addRow([x.name, x.total, x.open, x.completed, x.rejected, naira(x.open_kobo), naira(x.total_kobo)]);
+      const row = people.addRow([x.name, x.total, x.open, x.completed, x.rejected, naira(x.rejected_kobo), naira(x.open_kobo), naira(x.total_kobo)]);
       row.getCell(6).numFmt = "#,##0.00";
       row.getCell(7).numFmt = "#,##0.00";
+      row.getCell(8).numFmt = "#,##0.00";
     }
     const aging = wb.addWorksheet("Aging");
     head(aging, [
@@ -229,6 +232,7 @@ export async function GET(req: Request) {
           ["Submitted", r.totals.submitted],
           ["Completed", r.totals.completed],
           ["Rejected", r.totals.rejected],
+          ["Rejected value (NGN)", naira(r.totals.rejected_kobo)],
           ["Open now", r.totals.open_now],
           ["Amount in progress (NGN)", naira(r.totals.amount_in_progress)],
           ["Disbursed (NGN)", naira(r.totals.disbursed_kobo)],
@@ -240,8 +244,8 @@ export async function GET(req: Request) {
         r.byStage.map((x) => [x.label, x.count, naira(x.amountKobo)]),
       ),
       csvBlock(
-        ["Initiator", "Cases", "Open", "Completed", "Rejected", "Open value (NGN)", "Total value (NGN)"],
-        r.byInitiator.map((x) => [x.name, x.total, x.open, x.completed, x.rejected, naira(x.open_kobo), naira(x.total_kobo)]),
+        ["Initiator", "Cases", "Open", "Completed", "Rejected", "Rejected value (NGN)", "Open value (NGN)", "Total value (NGN)"],
+        r.byInitiator.map((x) => [x.name, x.total, x.open, x.completed, x.rejected, naira(x.rejected_kobo), naira(x.open_kobo), naira(x.total_kobo)]),
       ),
       csvBlock(
         ["Time with current owner", "Cases"],

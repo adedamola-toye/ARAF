@@ -277,7 +277,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
         { label: "Total approved", value: k(total.approvedKobo), note: `${total.approved} facilit${total.approved === 1 ? "y" : "ies"}${total.requestedKobo ? ` · ${Math.round((100 * total.approvedKobo) / total.requestedKobo)}% of requested` : ""}` },
         { label: "Total disbursed", value: k(total.disbursedKobo), note: `${total.disbursed} facilit${total.disbursed === 1 ? "y" : "ies"}` },
         { label: "Pending requests", value: String(total.pending), note: "In approval, documentation or disbursement" },
-        { label: "Declined requests", value: String(total.declined), note: decided ? `${Math.round((100 * total.declined) / decided)}% of decisions` : "No decisions yet" },
+        { label: "Declined requests", value: k(total.declinedKobo), note: `${total.declined} request${total.declined === 1 ? "" : "s"}${decided ? ` · ${Math.round((100 * total.declined) / decided)}% of decisions` : ""}` },
         { label: "Avg. approval turnaround", value: hours(total.avgTurnaroundHours), note: "Submission to final approval" },
         { label: "SLA breaches", value: String(total.slaBreaches), note: "Overdue-task reminders sent", tone: total.slaBreaches ? "warn" : undefined },
         { label: "Pending disbursement confirmations", value: String(total.awaitingRmConfirmation), note: total.missingEvidence ? `${total.missingEvidence} without evidence of delivery` : "Awaiting RM confirmation", tone: total.missingEvidence ? "warn" : undefined },
@@ -329,6 +329,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
                   <th scope="col" className="num">Disbursed</th>
                   <th scope="col" className="num">Pending</th>
                   <th scope="col" className="num">Declined</th>
+                  <th scope="col" className="num">Declined value</th>
                   <th scope="col" className="num">Turnaround</th>
                   <th scope="col" className="num">SLA breaches</th>
                   <th scope="col" className="num">Exceptions</th>
@@ -355,6 +356,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
                     <td className="num">{k(g.disbursedKobo)}</td>
                     <td className="num">{g.pending}</td>
                     <td className="num">{g.declined}</td>
+                    <td className="num">{k(g.declinedKobo)}</td>
                     <td className="num">{hours(g.avgTurnaroundHours)}</td>
                     <td className="num">{g.slaBreaches || "—"}</td>
                     <td className="num">{g.creditExceptions || "—"}</td>
@@ -367,7 +369,7 @@ export default async function Performance({ searchParams }: { searchParams: Prom
                 ))}
                 {!groups.length && (
                   <tr>
-                    <td colSpan={12} className="muted">No facilities match.</td>
+                    <td colSpan={13} className="muted">No facilities match.</td>
                   </tr>
                 )}
               </tbody>

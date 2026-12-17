@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     rows = facts.map((x) => ({
       facility: x.ref, business_line: x.segment, business_unit: x.businessUnit, region: x.region, reporting_head: x.reportingHead, rbe: x.rbe, product: x.product, customer_category: x.category, originating_officer: x.officer, originator_role: x.officerRole, merchant_officer_lead: x.moLead, merchant_officer_head: x.moHead,
       unit_head: x.unitHead, divisional_head: x.division, location: x.location, status: x.status, submitted: x.submittedAt, requested_naira: x.requestedKobo / 100, approved: x.approved,
-      approved_naira: x.approvedKobo / 100, disbursed_naira: x.disbursedKobo / 100, sla_breaches: x.slaBreaches, credit_exception: x.creditException, invoice_pending: x.invoicePending,
+      approved_naira: x.approvedKobo / 100, declined_naira: x.declined ? x.requestedKobo / 100 : 0, disbursed_naira: x.disbursedKobo / 100, sla_breaches: x.slaBreaches, credit_exception: x.creditException, invoice_pending: x.invoicePending,
       invoice_completed: x.invoiceCompleted, awaiting_rm_confirmation: x.awaitingRmConfirmation, missing_acquisition_evidence: x.missingEvidence,
     }));
   }

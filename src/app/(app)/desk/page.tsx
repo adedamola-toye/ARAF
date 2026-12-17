@@ -308,7 +308,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
                 </div>
               ))}
               <div className="dk-foot">
-                {sel.stage === "PRE" ? <DeskDecision taskId={sel.taskId} action="CLEAR_PACK" label="Send to Disbursement Officer 1" disabled={!sel.ready} /> : <DeskDecision taskId={sel.taskId} action="VERIFY_DOCUMENTS" label="Verified: send for final booking" disabled={!sel.ready} />}
+                {sel.stage === "PRE" ? <DeskDecision taskId={sel.taskId} appId={sel.appId} action="CLEAR_PACK" label="Send to Disbursement Officer 1" disabled={!sel.ready} /> : <DeskDecision taskId={sel.taskId} appId={sel.appId} action="VERIFY_DOCUMENTS" label="Verified: send for final booking" disabled={!sel.ready} />}
                 {sel.stage === "PRE" && <Link href={`/requests/${sel.appId}`} className="small">Return to RM</Link>}
               </div>
             </section>

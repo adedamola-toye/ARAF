@@ -25,7 +25,7 @@ import { configById, configGaps, effectiveConfig, gapsBlocking, profileRules, st
 import { retailDataSchema } from "@/server/domain/retail-data";
 import { PROPOSAL_FIELDS, approvedRetailAssessment, creditReviewPending, preliminaryOk, unitHeadApprovalBeforeCredit } from "@/server/domain/retail";
 import { amountCeiling, amountProposals, monthlyKobo } from "@/server/domain/amount-proposals";
-import { preSteps } from "@/server/domain/pdo-desk";
+import { invoiceMethod, preSteps } from "@/server/domain/pdo-desk";
 import { twoLevelView } from "@/server/domain/two-level";
 import { retailTemplate } from "@/server/domain/retail-offer";
 import { facilityPosition, paymentPosition, beneficiaryRevalidation, type FacilityRow } from "@/server/domain/retail-ops";
@@ -45,6 +45,7 @@ import { analysisFreshness, reviewsFor } from "@/server/domain/fi-governance";
 import { reviewView } from "@/server/domain/intelligence-review";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, OfferPackDetailsForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
+import { CrmsButton, InvoiceForm } from "../../desk/Forms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | string | null | undefined) => (k === null || k === undefined || k === "" ? "" : koboToNairaString(Number(k)).replace(/\.00$/, ""));
@@ -807,6 +808,10 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
     }
     case "PRE_DISBURSEMENT_REVIEW": {
       const steps = await preSteps(db, app as never);
+      const how = await invoiceMethod(db, app as never);
+      const invDone = steps.some((s) => s.key === "INVOICE" && s.done);
+      const crmsDone = steps.some((s) => s.key === "CRMS" && s.done);
+      const ready = steps.every((s) => s.done);
       body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
       {
         // While the Insurance desk handles insurance, the PDO does not upload insurance evidence: the desk's confirmation stands.
@@ -814,7 +819,28 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
         const cats = byDesk ? ["CRMS_EVIDENCE", "SUPPORTING"] : ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"];
         body.push(<UploadPanel key="cu" compact applicationId={app.id} title={byDesk ? "Upload the CRMS evidence" : "Upload the insurance and CRMS evidence"} categories={cats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
       }
-      body.push(<p key="desk" className="small" style={{ margin: 0 }}>Record the invoice confirmation and CRMS, then send to Disbursement Officer 1, from <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
+      if (!invDone && how.method !== "NOT_REQUIRED")
+        body.push(
+          <div key="inv" className="field">
+            <span className="small" style={{ fontWeight: 700 }}>Invoice confirmation</span>
+            <span className="hint">{how.label}</span>
+            <InvoiceForm appId={app.id} needsEmail={how.method === "CALL_AND_EMAIL"} />
+          </div>,
+        );
+      if (!crmsDone)
+        body.push(
+          has("CRMS_EVIDENCE") ? (
+            <div key="crms" className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="small">CRMS evidence is uploaded.</span>
+              <CrmsButton appId={app.id} />
+            </div>
+          ) : (
+            <p key="crms-wait" className="small muted" style={{ margin: 0 }}>Upload the CRMS evidence above before recording it.</p>
+          ),
+        );
+      if (!ready) body.push(<p key="not-ready" className="small muted" style={{ margin: 0 }}>Complete all four checks to enable approval.</p>);
+      body.push(<TaskButton key="send-do1" hidden={hidden} action="CLEAR_PACK" label="Send to Disbursement Officer 1" disabled={!ready} doneHref={doneHref} />);
+      body.push(<p key="desk" className="small muted" style={{ margin: 0 }}>These are the same steps shown on <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
       secondary.push(["RETURN", "Return to the RM for correction", false]);
       break;
     }

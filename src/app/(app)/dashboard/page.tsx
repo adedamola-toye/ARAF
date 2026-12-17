@@ -74,7 +74,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <Link className="metric" href={metricHref("approved")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Approved (credit)</div><div className="v tnum">{formatKobo(a.approved)}</div><div className="small muted">{a.credit_approved} fully approved</div></Link>
           <Link className="metric" href={metricHref("booked")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Booked</div><div className="v tnum">{formatKobo(a.booked)}</div><div className="small muted">{a.booked_n} facilities</div></Link>
           <Link className="metric" href={metricHref("disbursed")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Successfully disbursed</div><div className="v tnum">{formatKobo(a.disbursed)}</div><div className="small muted">{a.disbursed_n} reconciled payments</div></Link>
-          <Link className="metric" href={metricHref("declined")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Rejected / declined</div><div className="v tnum">{a.declined}</div><div className="small muted">{a.withdrawn} withdrawn</div></Link>
+          <Link className="metric" href={metricHref("declined")} style={{ color: "inherit", textDecoration: "none" }}><div className="k">Rejected / declined</div><div className="v tnum">{formatKobo(n(a.declined_amount))}</div><div className="small muted">{a.declined} declined · {a.withdrawn} withdrawn</div></Link>
         </div>
       </section>
 
@@ -126,7 +126,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               <span className="small">{i === 0 ? "" : pct(v as number, arr[0][1] as number)}</span>
             </div>
           ))}
-          <div className="funnel-step"><span className="small muted">Declined · withdrawn</span><strong><Link href={metricHref("declined")}>{a.declined}</Link> · <Link href={metricHref("withdrawn")}>{a.withdrawn}</Link></strong></div>
+          <div className="funnel-step"><span className="small muted">Declined · withdrawn</span><strong><Link href={metricHref("declined")}>{a.declined}</Link> · <Link href={metricHref("withdrawn")}>{a.withdrawn}</Link></strong><span className="small muted">{formatKobo(n(a.declined_amount))} requested</span></div>
         </div>
       </section>
 
@@ -242,6 +242,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <th scope="col" className="num">In progress</th>
                   <th scope="col" className="num">Approved</th>
                   <th scope="col" className="num">Declined</th>
+                  <th scope="col" className="num">Declined value</th>
                   <th scope="col" className="num">Disbursed</th>
                   <th scope="col" className="num">Disbursed value</th>
                 </tr>
@@ -255,6 +256,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     <td className="num">{r.inProgress}</td>
                     <td className="num">{r.approved}</td>
                     <td className="num">{r.declined}</td>
+                    <td className="num">{formatKobo(r.declinedKobo)}</td>
                     <td className="num">{r.disbursedCount}</td>
                     <td className="num">{formatKobo(r.disbursedKobo)}</td>
                   </tr>

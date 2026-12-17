@@ -170,6 +170,7 @@ export async function runReport(q: Db, filters: ReportFilters, scope: ReportScop
     requests: rows.length,
     approvals: Number(agg.approvals),
     rejections: Number(agg.rejections),
+    rejectionsKobo: rows.reduce((s, r) => s + (r.status === "REJECTED" ? Number(r.requested_amount_kobo ?? 0) : 0), 0),
     corrections: Number(agg.corrections),
     disbursedCount: rows.filter((r) => r.disbursed_kobo).length,
     disbursedKobo: rows.reduce((s, r) => s + Number(r.disbursed_kobo ?? 0), 0),
