@@ -6,6 +6,7 @@ import { altphonesAccess } from "@/server/altphones/views";
 import { altphonesOperations } from "@/server/executive";
 import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
+import { formatNaira } from "@/lib/altphones";
 
 export const metadata = { title: "Altphones operations" };
 const n = (v: unknown) => Number(v ?? 0).toLocaleString("en-NG");
@@ -18,13 +19,15 @@ export default async function AltOperations() {
   const o = await altphonesOperations(db, new Date());
   const pend = o.pending;
   const ex = o.exceptions;
-  const metric = (k: string, v: string, href?: string) => (
+  const metric = (k: string, v: string, href?: string, hint?: string) => (
     <div key={k} className="metric">
       <div className="k">{href ? <Link href={href}>{k}</Link> : k}</div>
       <div className="v tnum">{v}</div>
+      {hint && <div className="small muted">{hint}</div>}
     </div>
   );
   const sum = (s: string[]) => o.byStatus.filter((x) => s.includes(x.status)).reduce((a, x) => a + Number(x.n), 0);
+  const sumValue = (s: string[]) => o.byStatus.filter((x) => s.includes(x.status)).reduce((a, x) => a + Number(x.amount), 0);
   return (
     <>
       <PageHeader eyebrow="Altphones" title="Operations" intro="Product Manager and Unit Head view of Altphones origination, approvals, locations, stock and data exceptions. Figures come from ARAF's records." />
@@ -35,7 +38,7 @@ export default async function AltOperations() {
           {metric("Pending approval", n(sum(["UNDER_BPM_REVIEW", "UNDER_PM_REVIEW", "UNDER_UNIT_HEAD_REVIEW"])), "/altphones/reviews")}
           {metric("Approved, not disbursed", n(sum(["APPROVED"])))}
           {metric("Disbursed / completed", n(sum(["DISBURSED", "COMPLETED"])))}
-          {metric("Declined or rejected", n(sum(["CREDIT_DECLINED", "REJECTED"])))}
+          {metric("Declined or rejected", formatNaira(sumValue(["CREDIT_DECLINED", "REJECTED"])), undefined, `${n(sum(["CREDIT_DECLINED", "REJECTED"]))} requests`)}
           {metric("Phones issued (30 days)", n(o.issued30))}
         </div>
       </section>

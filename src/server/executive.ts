@@ -188,7 +188,11 @@ export async function altphonesOperations(q: Db, now: Date) {
   const since = new Date(now.getTime() - 30 * 86_400_000);
   const many = async <T extends Record<string, unknown>>(sql: string, args: unknown[] = []) => (await q.query<T>(sql, args)).rows;
   const one = async <T extends Record<string, unknown>>(sql: string, args: unknown[] = []) => (await q.query<T>(sql, args)).rows[0];
-  const byStatus = await many<{ status: string; kind: string; n: string }>(`SELECT status, kind, count(*)::text AS n FROM altphones_applications WHERE NOT legacy GROUP BY 1,2 ORDER BY 1,2`);
+  const byStatus = await many<{ status: string; kind: string; n: string; amount: string }>(
+    `SELECT status, kind, count(*)::text AS n,
+            coalesce(sum(coalesce(price_kobo, (SELECT outright_price_kobo FROM altphones_settings ORDER BY version DESC LIMIT 1), 0)), 0)::text AS amount
+       FROM altphones_applications WHERE NOT legacy GROUP BY 1,2 ORDER BY 1,2`,
+  );
   const originated30 = await one<{ n: string }>(`SELECT count(*)::text AS n FROM altphones_applications WHERE submitted_at >= $1 AND NOT legacy`, [since]);
   const turnaround = await many<{ stage: string; n: string; avg_hours: string | null }>(
     `SELECT r.stage, count(*)::text AS n, round(avg(extract(epoch FROM (r.decided_at - prev.at)) / 3600)::numeric, 1)::text AS avg_hours
