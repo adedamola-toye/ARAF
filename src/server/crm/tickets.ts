@@ -21,6 +21,7 @@ import {
   OPEN_STATUSES,
   PRIORITY_LABELS,
   STATUS_LABELS,
+  canCloseTicket,
   canManage,
   canWork,
   crmPrincipal,
@@ -652,20 +653,21 @@ export async function reopenTicket(ctx: Ctx, id: string, reason: string) {
   });
 }
 
-/** CX Head or Super Admin closes a ticket at any stage (e.g. duplicate, withdrawn, or the complainant has left the bank). Reason mandatory. */
+/** Oversight or the assigned Disbursement Officer closes a ticket at any stage. Reason mandatory. */
 export async function cxCloseTicket(ctx: Ctx, id: string, reason: string) {
   const why = reasonOk(reason);
   return withTx(async (tx) => {
     const p = await principalFor(tx, ctx);
-    if (!isOversight(p)) throw forbidden("Only the CX Head or a Super Admin can close a ticket.");
+    if (!isOversight(p) && !p.isDisbursementOfficer) throw forbidden("Only the CX Head, a Super Admin or a Disbursement Officer can close a ticket.");
     const t = await lockTicket(tx, id);
+    if (!canCloseTicket(p, t)) throw forbidden("Only the CX Head, a Super Admin or the Disbursement Officer handling this ticket can close it.");
     if (t.status === "CLOSED") throw conflict("This ticket is already closed.");
-    const by = p.isCxHead ? "CX Head" : "Super Admin";
+    const by = p.isCxHead ? "CX Head" : p.isAdmin ? "Super Admin" : "Disbursement Officer";
     await endSegment(tx, t.id, ctx.now, "CLOSED");
     await touch(tx, t.id, ctx.now, "status = 'CLOSED', closed_at = $2, closed_by = $3, closed_how = 'CX_HEAD', closure_feedback = $4", [p.staffId, why]);
     await event(tx, t.id, ctx.now, p.staffId, "CLOSED", "PUBLIC", `Closed by the ${by}.`, {});
     await event(tx, t.id, ctx.now, p.staffId, "CLOSE_REASON", "INTERNAL", why);
-    await crmAudit(tx, ctx, "CRM_TICKET_CLOSED", t, { reason: why, details: { how: "OVERSIGHT", by } });
+    await crmAudit(tx, ctx, "CRM_TICKET_CLOSED", t, { reason: why, details: { how: isOversight(p) ? "OVERSIGHT" : "DISBURSEMENT_OFFICER", by } });
     const people = [await staffById(tx, t.creator_id), await staffById(tx, t.assignee_id)].filter((r): r is Recipient => !!r);
     await tell(tx, ctx.now, people, { kind: "CRM_CLOSED", title: `${t.ref} was closed`, body: `Closed by the ${by}. Reason: ${why}. You can ask for it to be reopened if the issue persists.`, ticketId: t.id, dedupe: `crm-cxclosed:${t.id}:${ctx.now.getTime()}`, email: true });
   });

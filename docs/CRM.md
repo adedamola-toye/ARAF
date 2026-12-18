@@ -30,7 +30,7 @@ A rule matches when all the conditions it sets match: product, category, issue, 
 Statuses run: New → Unassigned → Assigned → In Progress ↔ Pending Information → Resolved → Closed. Reopened is used when a complainant reopens a ticket. Escalated is a separate flag, so the working status is kept.
 - **Every change of owner is recorded as a separate hand-off entry** with the team, the officer, the start and end times, the reason and what ended it (assigned, reassigned, transferred, CX Head override or resolved). History is never rewritten, and the overall clock never restarts on a transfer or a reopening.
 - **Resolve** needs a summary of at least 20 characters. The complainant then confirms (Closed) or says the issue persists (Reopened, back to the officer who resolved it, or to the team queue).
-- **Closure policy:** by default only the complainant (or the CX Head) closes a ticket. Automatic closure happens only if the Super Admin explicitly sets a timeout.
+- **Closure policy:** by default only the complainant (or the CX Head) closes a ticket. Assigned Disbursement Officers can close their own ticket with mandatory closure feedback. Automatic closure happens only if the Super Admin explicitly sets a timeout.
 
 ## SLA and escalation
 - **SLA policies:** assignment, first-response and resolution targets, set per product, category, issue, priority and/or team. The most specific policy applies. Each policy runs on business hours (working hours, working days and holidays, in Lagos time) or on a continuous clock. With no policy configured, the ticket shows "No target" and no deadline is invented.

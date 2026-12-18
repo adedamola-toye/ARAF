@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "../../../../_lib/auth";
 import { db } from "@/server/db";
 import { ticketDetail } from "@/server/crm/tickets";
-import { canManage, canWork, isOversight, PRIORITY_LABELS } from "@/server/crm/core";
+import { canCloseTicket, canManage, canWork, isOversight, PRIORITY_LABELS } from "@/server/crm/core";
 import { signAttachmentLink } from "@/server/crm/attachments";
 import { handlingBreakdown, ticketTimings } from "@/server/crm/analytics";
 import { crmSettings } from "@/server/crm/core";
@@ -59,6 +59,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const canOpenRequest = t.application_id ? (await caseAccess(db, session.staffId, t.application_id)).canView : false;
   const manage = canManage(p, t);
   const work = canWork(p, t);
+  const close = canCloseTicket(p, t);
   const handOn = !manage && t.assignee_id === session.staffId && !["RESOLVED", "CLOSED"].includes(t.status);
   const officers = manage || handOn
     ? (await db.query<{ id: string; name: string; role: string }>("SELECT s.id, s.full_name AS name, m.member_role AS role FROM crm_team_members m JOIN staff s ON s.id = m.staff_id AND s.status = 'ACTIVE' WHERE m.team_id = $1 AND m.active AND s.id <> $2 ORDER BY m.member_role DESC, s.full_name", [t.team_id, t.creator_id])).rows
@@ -356,6 +357,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
             canManage={manage}
             canHandOn={handOn}
             canWork={work}
+            canClose={close}
             isOversight={isOversight(p)}
             isAdmin={p.isAdmin}
             isMember={p.officerTeams.includes(t.team_id)}

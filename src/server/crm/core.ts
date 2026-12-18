@@ -107,6 +107,7 @@ export interface CrmPrincipal {
   active: boolean;
   isAdmin: boolean;
   isCxHead: boolean;
+  isDisbursementOfficer: boolean;
   leadTeams: string[];
   officerTeams: string[];
 }
@@ -124,6 +125,10 @@ export async function crmPrincipal(q: Db, staffId: string): Promise<CrmPrincipal
     active: s?.status === "ACTIVE",
     isAdmin: await holdsRole(q, staffId, "SUPER_ADMIN"),
     isCxHead: await holdsRole(q, staffId, "CX_HEAD"),
+    isDisbursementOfficer:
+      (await holdsRole(q, staffId, "DISBURSEMENT_OFFICER_1")) ||
+      (await holdsRole(q, staffId, "DISBURSEMENT_OFFICER_2")) ||
+      (await holdsRole(q, staffId, "PRE_DISBURSEMENT_OFFICER")),
     leadTeams: teams.filter((t) => t.member_role === "LEAD").map((t) => t.team_id),
     officerTeams: teams.map((t) => t.team_id),
   };
@@ -162,6 +167,8 @@ export async function ticketView(q: Db, p: CrmPrincipal, t: TicketAccessRow): Pr
 export const canManage = (p: CrmPrincipal, t: TicketAccessRow) => isOversight(p) || p.leadTeams.includes(t.team_id);
 /** May work the ticket: its assignee, a lead of its current team, the CX Head, or a Super Admin. */
 export const canWork = (p: CrmPrincipal, t: TicketAccessRow) => t.assignee_id === p.staffId || canManage(p, t);
+/** May close the ticket directly: oversight, or a Disbursement Officer working it. */
+export const canCloseTicket = (p: CrmPrincipal, t: TicketAccessRow) => isOversight(p) || (p.isDisbursementOfficer && canWork(p, t));
 
 /** Active staff holding a role (for CX Head / Super Admin alerts). */
 export async function holdersOf(q: Db, role: string): Promise<{ id: string; email: string; full_name: string }[]> {
