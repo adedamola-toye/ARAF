@@ -1,4 +1,4 @@
-import { BusinessDecisionForm } from "./RetailClient";
+import { BusinessDecisionForm, ReasonForm } from "./RetailClient";
 import { checklistFor } from "@/lib/approval-checklists";
 import Link from "next/link";
 import { nextTask } from "@/server/domain/queue-priority";
@@ -370,6 +370,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
           {tab !== "intelligence" && <FinancialIntelligenceCard s={fi} href={tabHref("intelligence")} />}
           {deskIns && <InsuranceCard ins={deskIns} canConfirm />}
           {retail && <RetailCaseTools c={c} staffId={session.staffId} roles={roles} />}
+          {!retail && roles.includes("SUPER_ADMIN") && !["COMPLETED", "CLOSED", "REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage) && (
+            <div className="card">
+              <p className="eyebrow">Request controls</p>
+              <ReasonForm kind="close" hidden={{ applicationId: app.id }} label="Close request" danger help="Closes the request, cancels any open tasks and shows your closure feedback on the request." />
+            </div>
+          )}
           {!c.openTask && <ClosureCard c={c} compact />}
           {previewDoc && <Preview doc={previewDoc} link={link} closeHref={tabHref("documents")} />}
         </aside>
@@ -529,6 +535,15 @@ function ClosureCard({ c, compact = false }: { c: Case; compact?: boolean }) {
           <p className="small muted" style={{ margin: "8px 0 0" }}>Rejected {formatLagos(app.rejected_at)}. See Activity for the reason.</p>
         </div>
       );
+    if (app.stage === "CLOSED" && app.closure_feedback)
+      return (
+        <div className="card">
+          <p className="eyebrow">Closure feedback</p>
+          <h2>Closed by the Super Admin</h2>
+          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{app.closure_feedback}</p>
+          {app.closed_at && <p className="small muted" style={{ margin: "8px 0 0" }}>Closed {formatLagos(app.closed_at)}</p>}
+        </div>
+      );
     return null;
   }
   const name = (id: string | null) => (id ? c.people[id] ?? "—" : "—");
@@ -548,11 +563,17 @@ function ClosureCard({ c, compact = false }: { c: Case; compact?: boolean }) {
   return (
     <div className="card">
       <h2>Booking and closure</h2>
+      {app.closure_feedback && (
+        <div style={{ marginBottom: 12 }}>
+          <p className="eyebrow">Closure feedback</p>
+          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{app.closure_feedback}</p>
+        </div>
+      )}
       <ul className="checklist" style={{ marginBottom: 12 }}>
         {step(true, "Disbursed", `${formatKobo(d.amount_kobo)} on ${formatDateOnly(d.disbursed_on)} · ref ${d.transaction_ref} · recorded by ${d.recorded_by_name}, ${formatLagos(d.recorded_at)}`)}
         {step(!!app.process_completed_at, "Process completed (Credit Officer 3)", app.process_completed_at ? `${name(app.process_completed_by)}, ${formatLagos(app.process_completed_at)}` : "Pending")}
         {step(!!app.vendor_confirmed_at, app.vendor_confirmed_at ? "Vendor payment confirmed" : "Awaiting Vendor Payment Confirmation", app.vendor_confirmed_at ? `${name(app.vendor_confirmed_by)}, ${formatLagos(app.vendor_confirmed_at)}` : "Initiator confirms after Credit Officer 3 completes the process")}
-        {step(app.status === "CLOSED", "Closed", app.closed_at ? `${formatLagos(app.closed_at)} · repayment prompts active` : "After vendor payment confirmation")}
+        {step(app.status === "CLOSED", "Closed", app.closed_at ? `${formatLagos(app.closed_at)}${app.repayment_prompts_active_at ? " · repayment prompts active" : ""}` : "After vendor payment confirmation")}
       </ul>
       {c.closure && (
         <p className="small" style={{ margin: "0 0 8px" }}>

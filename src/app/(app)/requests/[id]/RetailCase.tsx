@@ -1082,6 +1082,8 @@ export async function RetailCaseTools({ c, staffId, roles }: { c: Case; staffId:
   const controls: React.ReactNode[] = [];
   if (app.initiator_id === staffId && !closed && !fac) controls.push(<ReasonForm key="w" kind="withdraw" hidden={{ applicationId: app.id }} label="Withdraw request" danger />);
   if ((roles.includes("SUPER_ADMIN") || roles.includes("HEAD_OF_RETAIL_SALES")) && !closed) controls.push(<ReasonForm key="s" kind={app.suspended_at ? "resume" : "suspend"} hidden={{ applicationId: app.id }} label={app.suspended_at ? "Resume request" : "Suspend request"} />);
+  if (roles.includes("SUPER_ADMIN") && !closed)
+    controls.push(<ReasonForm key="x" kind="close" hidden={{ applicationId: app.id }} label="Close request" danger help="Closes the request, cancels any open tasks and shows your closure feedback on the request." />);
   if (roles.includes("SUPER_ADMIN") && app.stage === "COMPLETED")
     controls.push(<ReasonForm key="c" kind="conclude" hidden={{ applicationId: app.id }} label="Confirm transaction conclusion" help="Marks this completed transaction as booked and closed. The facility stays open for repayments until it is settled." />);
   if (controls.length)

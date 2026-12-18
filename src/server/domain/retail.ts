@@ -25,6 +25,7 @@ import { last4 } from "../mask";
 import { formatKobo } from "../money";
 import { lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
+import { notify } from "./notifications";
 import { caseLink, simpleEmail } from "../notify/templates";
 import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
@@ -64,6 +65,7 @@ import {
   recordDecision,
   resolveAllCorrections,
   resolveCorrection,
+  retentionDate,
   returnToInitiator,
   setCxReviewer,
   staffEmail,
@@ -1515,6 +1517,55 @@ export async function withdrawApplication(ctx: Ctx, appId: string, reason: strin
     await moveTo(tx, ctx, app, "WITHDRAWN", null);
     await persistApp(tx, app, ctx.now);
     await audit(tx, ctx, { action: "REQUEST_WITHDRAWN", actorRole: app.initiator_role, applicationId: appId, reason: reason.trim() });
+  });
+}
+
+/** Super Admin closes a request early and records closure feedback shown on the request. */
+export async function closeRequestAsAdmin(ctx: Ctx, appId: string, feedback: string) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const note = String(feedback ?? "").trim();
+  if (note.length < 5) throw invalid("Give closure feedback for the request (at least 5 characters).", { reason: "Closure feedback is required." });
+  if (note.length > 2000) throw invalid("Keep closure feedback under 2000 characters.", { reason: "Too long." });
+  return withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only a Super Admin can close a request.");
+    const app = await lockApp(tx, appId);
+    if (["COMPLETED", "CLOSED", "REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage)) throw conflict("This request is already closed.");
+    const open = (await tx.query<{ assignee_id: string | null }>("SELECT assignee_id FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [appId])).rows;
+    await tx.query("UPDATE tasks SET status = 'CANCELLED', completed_at = $2, completed_by = $3, outcome = 'CLOSED_BY_ADMIN' WHERE application_id = $1 AND status = 'OPEN'", [appId, ctx.now, actor.staffId]);
+    await resolveAllCorrections(tx, ctx, app, "CLOSED_BY_ADMIN");
+    await tx.query(
+      `UPDATE applications
+          SET closed_at = $2, closed_by = $3, closure_feedback = $4, retention_until = coalesce(retention_until, $5),
+              suspended_at = NULL, suspended_by = NULL, suspension_reason = NULL
+        WHERE id = $1`,
+      [appId, ctx.now, actor.staffId, note, retentionDate(ctx.now)],
+    );
+    await moveTo(tx, ctx, app, "CLOSED", null, note);
+    await persistApp(tx, app, ctx.now);
+    await audit(tx, ctx, { action: "REQUEST_CLOSED_BY_ADMIN", actorRole: "SUPER_ADMIN", applicationId: appId, stage: "CLOSED", reason: note });
+    const recipients = [...new Set([app.initiator_id, ...open.map((t) => t.assignee_id)].filter((id): id is string => !!id && id !== actor.staffId))];
+    for (const recipientId of recipients)
+      await notify(tx, ctx.now, {
+        recipientId,
+        kind: "REQUEST_CLOSED",
+        title: `${app.ref} was closed`,
+        body: `Closed by the Super Admin. Closure feedback: ${note}`,
+        applicationId: appId,
+        link: `/requests/${appId}`,
+        dedupeKey: `request-closed:${appId}:${recipientId}:${ctx.now.getTime()}`,
+      });
+    const initiatorEmail = app.initiator_id !== actor.staffId ? await staffEmail(tx, app.initiator_id) : null;
+    if (initiatorEmail)
+      await enqueueEmail(tx, ctx.now, {
+        kind: "REQUEST_CLOSED",
+        dedupeKey: `request-closed-email:${appId}:${ctx.now.getTime()}`,
+        applicationId: appId,
+        to: [initiatorEmail],
+        subject: `${PLATFORM_NAME} ${app.ref}: request closed`,
+        text: simpleEmail([`Request ${app.ref} has been closed by the Super Admin.`, `Closure feedback: ${note}`, "", `View the request: ${caseLink(appId)}`]),
+      });
+    return { closedAt: ctx.now.toISOString() };
   });
 }
 

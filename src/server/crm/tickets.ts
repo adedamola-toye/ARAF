@@ -80,6 +80,7 @@ export interface TicketRow {
   closed_at: Date | null;
   closed_by: string | null;
   closed_how: string | null;
+  closure_feedback: string | null;
   reopen_count: number;
   reassign_count: number;
   parent_id: string | null;
@@ -643,7 +644,7 @@ export async function reopenTicket(ctx: Ctx, id: string, reason: string) {
     // A ticket closed while waiting for information must not stay paused after it is reopened.
     if (t.paused_at) await resumeClock(tx, t, ctx.now, await crmSettings(tx));
     await openSegment(tx, { ticketId: t.id, teamId: t.team_id, officerId: officerBack, now: ctx.now, by: p.staffId, reason: `Reopened: ${why}` });
-    await touch(tx, t.id, ctx.now, "status = $3, assignee_id = $4, reopen_count = reopen_count + 1, resolved_at = NULL, resolved_by = NULL, resolution_summary = NULL, closed_at = NULL, closed_by = NULL, closed_how = NULL", [officerBack ? "REOPENED" : "UNASSIGNED", officerBack]);
+    await touch(tx, t.id, ctx.now, "status = $3, assignee_id = $4, reopen_count = reopen_count + 1, resolved_at = NULL, resolved_by = NULL, resolution_summary = NULL, closed_at = NULL, closed_by = NULL, closed_how = NULL, closure_feedback = NULL", [officerBack ? "REOPENED" : "UNASSIGNED", officerBack]);
     await event(tx, t.id, ctx.now, p.staffId, "REOPENED", "PUBLIC", why);
     await crmAudit(tx, ctx, "CRM_TICKET_REOPENED", t, { reason: why });
     const to = officerBack ? [(await staffById(tx, officerBack))!] : await queueManagers(tx, t.team_id);
@@ -661,7 +662,7 @@ export async function cxCloseTicket(ctx: Ctx, id: string, reason: string) {
     if (t.status === "CLOSED") throw conflict("This ticket is already closed.");
     const by = p.isCxHead ? "CX Head" : "Super Admin";
     await endSegment(tx, t.id, ctx.now, "CLOSED");
-    await touch(tx, t.id, ctx.now, "status = 'CLOSED', closed_at = $2, closed_by = $3, closed_how = 'CX_HEAD'", [p.staffId]);
+    await touch(tx, t.id, ctx.now, "status = 'CLOSED', closed_at = $2, closed_by = $3, closed_how = 'CX_HEAD', closure_feedback = $4", [p.staffId, why]);
     await event(tx, t.id, ctx.now, p.staffId, "CLOSED", "PUBLIC", `Closed by the ${by}.`, {});
     await event(tx, t.id, ctx.now, p.staffId, "CLOSE_REASON", "INTERNAL", why);
     await crmAudit(tx, ctx, "CRM_TICKET_CLOSED", t, { reason: why, details: { how: "OVERSIGHT", by } });
@@ -772,7 +773,7 @@ export async function listTickets(q: Db, scope: { kind: "ALL" } | { kind: "CREAT
 }
 
 export interface TicketDetail {
-  ticket: TicketRow & { team_name: string; assignee_name: string | null; creator_name: string; creator_email: string; resolved_by_name: string | null; parent_ref: string | null };
+  ticket: TicketRow & { team_name: string; assignee_name: string | null; creator_name: string; creator_email: string; resolved_by_name: string | null; closed_by_name: string | null; parent_ref: string | null };
   view: Exclude<import("./core").TicketView, null>;
   events: { id: string; at: Date; actor_name: string | null; kind: string; visibility: string; body: string | null; details: Record<string, unknown> }[];
   assignments: { id: string; team_name: string; officer_name: string | null; started_at: Date; accepted_at: Date | null; ended_at: Date | null; end_reason: string | null; reason: string | null; assigned_by_name: string | null }[];
@@ -788,9 +789,9 @@ export async function ticketDetail(q: Db, staffId: string, id: string): Promise<
   const p = await crmPrincipal(q, staffId);
   const t = (
     await q.query<TicketDetail["ticket"]>(
-      `SELECT t.*, tm.name AS team_name, o.full_name AS assignee_name, c.full_name AS creator_name, c.email AS creator_email, rb.full_name AS resolved_by_name, par.ref AS parent_ref
+      `SELECT t.*, tm.name AS team_name, o.full_name AS assignee_name, c.full_name AS creator_name, c.email AS creator_email, rb.full_name AS resolved_by_name, cb.full_name AS closed_by_name, par.ref AS parent_ref
          FROM crm_tickets t JOIN crm_teams tm ON tm.id = t.team_id LEFT JOIN staff o ON o.id = t.assignee_id JOIN staff c ON c.id = t.creator_id
-         LEFT JOIN staff rb ON rb.id = t.resolved_by LEFT JOIN crm_tickets par ON par.id = t.parent_id WHERE t.id = $1`,
+         LEFT JOIN staff rb ON rb.id = t.resolved_by LEFT JOIN staff cb ON cb.id = t.closed_by LEFT JOIN crm_tickets par ON par.id = t.parent_id WHERE t.id = $1`,
       [id],
     )
   ).rows[0];

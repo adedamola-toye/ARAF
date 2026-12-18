@@ -330,11 +330,11 @@ export function TicketActions(p: ActionProps) {
         <Fold key="cxclose" label="Close ticket">
           <Op op="cxclose" id={p.id}>
             <div className="field">
-              <label htmlFor="cc-why">Reason for closing (required)</label>
+              <label htmlFor="cc-why">Closure feedback (required — shown on the ticket)</label>
               <textarea id="cc-why" name="reason" rows={2} required minLength={10} />
             </div>
             <div>
-              <SubmitButton confirm="Close this ticket? The complainant and the assigned officer will be notified, and the complainant can ask for it to be reopened.">Close ticket</SubmitButton>
+              <SubmitButton confirm="Close this ticket? The closure feedback will be shown on the ticket, the complainant and the assigned officer will be notified, and the complainant can ask for it to be reopened.">Close ticket</SubmitButton>
             </div>
           </Op>
         </Fold>,

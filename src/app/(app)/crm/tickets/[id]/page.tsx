@@ -187,6 +187,16 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
               </p>
             </div>
           )}
+          {t.status === "CLOSED" && t.closure_feedback && (
+            <div className="card">
+              <h2>Closure feedback</h2>
+              <p style={{ whiteSpace: "pre-wrap" }}>{t.closure_feedback}</p>
+              <p className="small muted" style={{ margin: 0 }}>
+                {t.closed_by_name ? `Closed by ${t.closed_by_name}` : "Closed"}
+                {t.closed_at ? ` on ${formatLagos(t.closed_at)}` : ""}
+              </p>
+            </div>
+          )}
           <div className="card">
             <h2>Attachments</h2>
             {d.attachments.length ? (

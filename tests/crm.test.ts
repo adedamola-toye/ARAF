@@ -223,6 +223,10 @@ describe("SLA, escalation and analytics", () => {
   it("counts resolutions and closures by when they happened, including tickets raised earlier and oversight closures", async () => {
     const t = await raise("rm.ade@altbank.ng", T0); // Monday 16 November, in the ops queue
     await cxCloseTicket(await at("cx.head@altbank.ng", fromLagos(2026, 11, 20, 12, 0)), t.id, "Duplicate of a complaint already being handled.");
+    const closed = (await db.query("SELECT closure_feedback FROM crm_tickets WHERE id = $1", [t.id])).rows[0];
+    expect(closed.closure_feedback).toBe("Duplicate of a complaint already being handled.");
+    const closedDetail = await ticketDetail(db, (await ctxFor("rm.ade@altbank.ng")).actor!.staffId, t.id);
+    expect(closedDetail?.ticket.closure_feedback).toBe("Duplicate of a complaint already being handled.");
     const later = fromLagos(2026, 11, 20, 18, 0);
     const m = await crmAnalytics(db, { from: "2026-11-20", to: "2026-11-20" }, later);
     expect(m.totals.received).toBe(0);

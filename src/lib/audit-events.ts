@@ -15,6 +15,7 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   REQUEST_SUBMITTED: ["Application submitted", "Application"],
   REQUEST_RESUBMITTED: ["Application resubmitted after correction", "Application"],
   REQUEST_WITHDRAWN: ["Application withdrawn", "Application"],
+  REQUEST_CLOSED_BY_ADMIN: ["Request closed by the Super Admin", "Application"],
   INSURANCE_FUNDING_ADVISED: ["RM confirmed the customer was told to fund their AltBank account for insurance", "Application"],
   INSURANCE_NO_FUNDS: ["Insurance desk found no funds; request stepped down", "Disbursement"],
   INSURANCE_CUSTOMER_FUNDED: ["RM reported the customer has funded the account for insurance", "Disbursement"],

@@ -83,6 +83,8 @@ export interface AppRow {
   process_completed_at: Date | null;
   repayment_prompts_active_at: Date | null;
   closed_at: Date | null;
+  closed_by?: string | null;
+  closure_feedback?: string | null;
   workflow: "WAKEELBOOST" | "RETAIL";
   /** Approval policy pinned at first submission (STANDARD = the chain in force before RETAIL_CX_V1). */
   approval_policy?: "STANDARD" | "RETAIL_CX_V1";
