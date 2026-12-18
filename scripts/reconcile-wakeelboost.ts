@@ -72,9 +72,11 @@ const wFieldKey = key32(wEnv.FIELD_ENCRYPTION_KEY, "WB FIELD_ENCRYPTION_KEY");
 const wPrevFieldKeys = (wEnv.FIELD_ENCRYPTION_KEYS_PREVIOUS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => key32(x, "WB previous field key"));
 const wHmacKey = key32(wEnv.APP_HMAC_KEY, "WB APP_HMAC_KEY");
 
-function decryptField(enc: string, keys: Buffer[]): string {
+const keyFp = (k: Buffer) => createHash("sha256").update(k).digest("hex").slice(0, 12);
+
+function decryptField(enc: string, keys: Buffer[], ctx = ""): string {
   const [v, iv, tag, ct] = enc.split(":");
-  if (v !== "v1") throw new Error(`Unknown field encryption version ${v}`);
+  if (v !== "v1") throw new Error(`Unknown field encryption version ${v}${ctx ? ` (${ctx})` : ""}`);
   let last: unknown;
   for (const key of keys) {
     try {
@@ -83,7 +85,8 @@ function decryptField(enc: string, keys: Buffer[]): string {
       return Buffer.concat([d.update(Buffer.from(ct, "base64")), d.final()]).toString("utf8");
     } catch (e) { last = e; }
   }
-  throw last instanceof Error ? last : new Error("decryption failed");
+  const reason = last instanceof Error ? last.message : "decryption failed";
+  throw new Error(`${reason}${ctx ? ` (${ctx})` : ""}; key fingerprints tried: [${keys.map(keyFp).join(", ")}]`);
 }
 function encryptField(plain: string, key: Buffer): string {
   const iv = randomBytes(12);
@@ -471,7 +474,7 @@ async function identityForApp(src: "a" | "w", app: Row): Promise<{ type: string;
     const reg = String(v?.data?.registrationNumber ?? "").trim().toUpperCase();
     identity = reg ? `RC:${reg}` : null;
   } else if (v?.bvn_enc) {
-    identity = `BVN:${decryptField(v.bvn_enc, keys)}`;
+    identity = `BVN:${decryptField(v.bvn_enc, keys, `ARAF ${app.ref ?? app.id} version ${v.version_no ?? "?"} bvn_enc`)}`;
   }
   return { type: app.applicant_type, identity };
 }
@@ -507,16 +510,16 @@ async function copyCustomerToW(apps: Row[]): Promise<Map<string, string>> {
 }
 
 /** Re-encrypt version/director identifiers and recompute material digest for the opposite database. */
-function convertVersion(v: Row, directors: Row[], src: "a" | "w", applicantType: string, staffMap: Map<string, string>): { version: Row; dirs: Row[] } {
+function convertVersion(v: Row, directors: Row[], src: "a" | "w", applicantType: string, staffMap: Map<string, string>, ctx: string): { version: Row; dirs: Row[] } {
   const srcKeys = src === "a" ? [aFieldKey] : [wFieldKey, ...wPrevFieldKeys];
   const dstKey = src === "a" ? wFieldKey : aFieldKey;
-  const bvn = v.bvn_enc ? decryptField(v.bvn_enc, srcKeys) : null;
-  const tin = v.tin_enc ? decryptField(v.tin_enc, srcKeys) : null;
-  const nin = src === "w" && v.nin_enc ? decryptField(v.nin_enc, srcKeys) : null;
+  const bvn = v.bvn_enc ? decryptField(v.bvn_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) bvn_enc`) : null;
+  const tin = v.tin_enc ? decryptField(v.tin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) tin_enc`) : null;
+  const nin = src === "w" && v.nin_enc ? decryptField(v.nin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) nin_enc`) : null;
   const dirsPlain = directors.map((d) => ({
     fullName: d.full_name,
-    bvn: d.bvn_enc ? decryptField(d.bvn_enc, srcKeys) : "",
-    nin: src === "w" && d.nin_enc ? decryptField(d.nin_enc, srcKeys) : null,
+    bvn: d.bvn_enc ? decryptField(d.bvn_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} director pos ${d.position ?? "?"} (${d.id}) bvn_enc`) : "",
+    nin: src === "w" && d.nin_enc ? decryptField(d.nin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} director pos ${d.position ?? "?"} (${d.id}) nin_enc`) : null,
   }));
   const digest = v.material_digest
     ? (src === "a"
@@ -720,7 +723,7 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }, 
   for (const v of versions) {
     if (existingVersions.has(v.id)) continue;
     const dirs = directors.filter((d) => d.version_id === v.id);
-    const c = convertVersion(v, dirs, src, app.applicant_type, map);
+    const c = convertVersion(v, dirs, src, app.applicant_type, map, `${src === "a" ? "ARAF" : "WB"} ${app.ref ?? appId}`);
     let vno = Number(c.version.version_no);
     if (usedVersionNos.has(vno)) {
       vno = ++maxVersionNo;
@@ -906,7 +909,9 @@ async function main() {
     console.log("Another WakeelBoost reconciliation is already running; skipping this run.");
     return;
   }
-  console.log(`Source ARAF: ${ARAF_ENV} | Target WakeelBoost: ${WB_ENV} | Mode: ${APPLY ? "APPLY" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip docs" : ""}`);
+  const envLabel = (file: string, missing: string) => `${file} (${existsSync(path.resolve(process.cwd(), file)) ? "file" : missing})`;
+  console.log(`Source ARAF: ${envLabel(ARAF_ENV, "process env")} | Target WakeelBoost: ${envLabel(WB_ENV, "WB_* env")} | Mode: ${APPLY ? "APPLY" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip docs" : ""}`);
+  console.log(`Key fingerprints: ARAF field ${keyFp(aFieldKey)} | WB field ${keyFp(wFieldKey)} | WB previous [${wPrevFieldKeys.map(keyFp).join(", ") || "none"}]`);
   await loadStaff();
 
   const aApps = (await aDb.query("SELECT id, ref, stage, status, updated_at, originator FROM applications WHERE workflow='WAKEELBOOST' ORDER BY created_at")).rows;
@@ -987,9 +992,13 @@ async function main() {
       log.push(`A->W writes: ${JSON.stringify(wSummary)}`);
       console.log(`A->W flush done; W->A shared ${wToAShared.length}`);
       for (const id of wToAShared) {
-        const r = await syncApp("w", id, { isNew: false }, batchA);
-        if (Object.keys(r.inserted).length) log.push(`W->A shared ${wById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
-        tick(`W->A shared ${wById.get(id)?.ref}`);
+        try {
+          const r = await syncApp("w", id, { isNew: false }, batchA);
+          if (Object.keys(r.inserted).length) log.push(`W->A shared ${wById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
+          tick(`W->A shared ${wById.get(id)?.ref}`);
+        } catch (e) {
+          throw new Error(`W->A shared ${wById.get(id)?.ref ?? id} (${id}) failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       const aSummary = await flushBatch("a", batchA);
       log.push(`W->A writes: ${JSON.stringify(aSummary)}`);
