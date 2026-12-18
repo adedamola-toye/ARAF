@@ -565,6 +565,8 @@ describe("SeedFi Seed Score client (API documentation v2.0)", () => {
       const body = JSON.parse(String(init.body));
       requests.push({ url, headers: init.headers as Record<string, string>, body });
       const p = PERSONAS[body.bvn];
+      if (body.bvn === "12345000000")
+        return new Response(JSON.stringify({ detail: [{ loc: ["body", "date_of_birth"], msg: "Date of birth is not valid", type: "value_error" }] }), { status: 422 });
       if (!p) return new Response(JSON.stringify({ detail: "BVN not found", status_code: 400 }), { status: 400 });
       return new Response(
         JSON.stringify({
@@ -620,6 +622,10 @@ describe("SeedFi Seed Score client (API documentation v2.0)", () => {
     expect(err.res.outcome).toBe("UNAVAILABLE");
     expect(err.row.seedfi_last_error).toMatch(/BVN not found \(HTTP 400\)/);
     expect(err.row.seedfi_outcome).toBeNull();
+    const invalid = await check("12345000000");
+    expect(invalid.res.outcome).toBe("UNAVAILABLE");
+    expect(invalid.row.seedfi_last_error).toContain("date_of_birth: Date of birth is not valid (HTTP 422)");
+    expect(invalid.row.seedfi_last_error).not.toBe("SeedFi refused the request: HTTP 422");
     const { parseSeedScore } = await import("@/server/altphones/integrations");
     expect(() => parseSeedScore({ credit_score: { overall_seedfi_score: 950 } }, "x")).toThrow();
     expect(() => parseSeedScore({ status: 200, data: {} }, "x")).toThrow();

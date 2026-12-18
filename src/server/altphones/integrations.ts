@@ -39,8 +39,22 @@ async function call(provider: string, url: string, init: RequestInit & { timeout
     }
     if (!res.ok) {
       const o = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-      const raw = typeof o.detail === "string" ? o.detail : typeof o.message === "string" ? o.message : null;
-      const msg = raw ? `${raw.slice(0, 200)} (HTTP ${res.status})` : `HTTP ${res.status}`;
+      const detail = Array.isArray(o.detail)
+        ? o.detail
+            .map((item) => {
+              if (typeof item === "string") return item;
+              const d = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+              const loc = Array.isArray(d.loc) ? d.loc.filter((x) => x !== "body").join(".") : "";
+              const text = typeof d.msg === "string" ? d.msg : typeof d.message === "string" ? d.message : "";
+              return [loc, text].filter(Boolean).join(": ");
+            })
+            .filter(Boolean)
+            .join("; ")
+        : typeof o.detail === "string"
+          ? o.detail
+          : null;
+      const raw = detail || (typeof o.message === "string" ? o.message : null);
+      const msg = raw ? `${raw.slice(0, 240)} (HTTP ${res.status})` : `HTTP ${res.status}`;
       throw new IntegrationUnavailable(provider, `${provider} refused the request: ${msg}`);
     }
     return body;
