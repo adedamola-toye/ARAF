@@ -82,12 +82,27 @@ export interface CxStageTat {
   max_hours: string | null;
 }
 
+export interface CxReturnAccount {
+  customer_id: string;
+  customer_name: string;
+  requests: number;
+  times: number;
+}
+
+export interface CxReturnTotals {
+  accounts: number;
+  requests: number;
+  times: number;
+  byAccount: CxReturnAccount[];
+}
+
 export interface CxActivity {
   rows: CxActivityRow[];
   reviewers: CxReviewerSummary[];
   reviewerOptions: { id: string; name: string }[];
   openTasks: CxOpenTask[];
   stageTat: CxStageTat[];
+  returns: CxReturnTotals;
   summary: {
     total: number;
     positive: number;
@@ -198,6 +213,32 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
     )
   ).rows;
 
+  const returnsSummary = (
+    await q.query<{ accounts: number; requests: number; times: number }>(
+      `SELECT count(*)::int AS times,
+              count(DISTINCT c.application_id)::int AS requests,
+              count(DISTINCT a.customer_id)::int AS accounts
+         FROM corrections c JOIN applications a ON a.id = c.application_id
+        WHERE c.created_at >= $1 AND c.created_at < $2`,
+      [start, end],
+    )
+  ).rows[0];
+
+  const returnsByAccount = (
+    await q.query<CxReturnAccount>(
+      `SELECT a.customer_id, COALESCE(max(cu.display_name), max(a.customer_name), 'Unknown account') AS customer_name,
+              count(DISTINCT c.application_id)::int AS requests,
+              count(*)::int AS times
+         FROM corrections c
+         JOIN applications a ON a.id = c.application_id
+         LEFT JOIN customers cu ON cu.id = a.customer_id
+        WHERE c.created_at >= $1 AND c.created_at < $2
+        GROUP BY a.customer_id
+        ORDER BY times DESC, customer_name`,
+      [start, end],
+    )
+  ).rows;
+
   const reviewStages = ["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW", "OSS_REVIEW", "TEAM_LEAD_REVIEW", "HRS_REVIEW", "HEAD_OF_UNIT_APPROVAL", "CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
   const stageTat = (
     await q.query<CxStageTat>(
@@ -226,6 +267,7 @@ export async function cxReviewerActivity(q: Db, filter: CxActivityFilter = {}, n
     reviewerOptions,
     openTasks,
     stageTat,
+    returns: { accounts: returnsSummary.accounts, requests: returnsSummary.requests, times: returnsSummary.times, byAccount: returnsByAccount },
     summary: {
       total,
       positive,
