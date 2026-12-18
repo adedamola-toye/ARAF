@@ -719,7 +719,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       const contracting = gapsBlocking(gapsNow, "CONTRACTING");
       const seq = structureRules(effective ? profileRules(effective.config, app.customer_profile) : null, app.financing_structure)?.contractSequence ?? [];
       const checklist = await checklistStatus(db, app);
-      const missing = checklist.filter((i) => i.required && !i.onFile).map((i) => i.code);
+      const missing = checklist.filter((i) => i.required && !i.onFile && !i.deskHandled).map((i) => i.code);
       const accountNumber = app.customer_account_number ?? (app.repayment_account as { accountNumber?: string } | null)?.accountNumber ?? "";
       const accountReady = !!accountNumber && !!app.disbursement_ledger_account;
       if (termsOut) body.push(<div key="terms" className="summary-box small"><p className="eyebrow">Approved terms{revised ? " (revised amount)" : ""}</p>{termsOut.structureLabel} · {termsOut.rateLabel}<br />Principal {formatKobo((terms.inputs as AffordabilityInput).principalKobo)} · total payable {formatKobo(termsOut.totalPayableKobo)} · monthly {termsOut.proposedMonthlyDisplay}<br /><strong>{termsOut.insurance}</strong></div>);
