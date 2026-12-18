@@ -14,6 +14,7 @@ const ACTION_TONE: Record<string, string> = {
   RECOMMEND: "badge-green",
   APPROVE: "badge-green",
   RETURN: "badge-warn",
+  RETURN_TO_UH: "badge-warn",
   REQUEST_INITIATOR: "badge-warn",
   REJECT: "badge-red",
 };
@@ -43,7 +44,8 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
   const tiles: [string, string | number, string | undefined, string][] = [
     ["Requests reviewed", s.total, `${data.from} to ${data.to} · requests, not actions`, `${query()}#cx-decisions`],
     ["Recommended / approved", s.positive, "Requests with a positive recommendation or approval", `${query({ outcome: "positive", action: null })}#cx-decisions`],
-    ["Returned for correction", s.corrections, "Requests returned or sent for information", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
+    ["Requests returned for correction", s.corrections, "Unique requests returned or sent for information", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
+    ["Times returned for correction", s.return_actions, "Every return action, including repeat returns on the same request", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
     ["Declined", s.declines, "Requests declined", `${query({ outcome: null, action: "REJECT" })}#cx-decisions`],
     ["Actions recorded", s.actions, "All review decisions in the period", `${query()}#cx-decisions`],
     ["CX reviewers active", s.reviewers, "Reviewers with a decision in the period", "#cx-by-reviewer"],
@@ -118,7 +120,7 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
       <section className="card" aria-labelledby="cx-by-reviewer">
         <div className="card-head">
           <h2 id="cx-by-reviewer">Activity by reviewer</h2>
-          <span className="small muted">Reviews count requests, not actions</span>
+          <span className="small muted">Requests counted once; returns (times) counts every return action</span>
         </div>
         <div className="table-wrap">
           <table className="data small">
@@ -128,7 +130,8 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
                 <th scope="col" className="num">Requests reviewed</th>
                 <th scope="col" className="num">Actions</th>
                 <th scope="col" className="num">Recommended / approved</th>
-                <th scope="col" className="num">Returned</th>
+                <th scope="col" className="num">Returned (requests)</th>
+                <th scope="col" className="num">Returned (times)</th>
                 <th scope="col" className="num">Declined</th>
                 <th scope="col">Average time to decide</th>
               </tr>
@@ -144,13 +147,14 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
                   <td className="num">{r.actions}</td>
                   <td className="num">{r.positive}</td>
                   <td className="num">{r.corrections}</td>
+                  <td className="num">{r.return_actions}</td>
                   <td className="num">{r.declines}</td>
                   <td>{r.avg_hours ? `${r.avg_hours} h` : "—"}</td>
                 </tr>
               ))}
               {!data.reviewers.length && (
                 <tr>
-                  <td colSpan={7} className="muted">
+                  <td colSpan={8} className="muted">
                     No CX reviewer decisions in this period.
                   </td>
                 </tr>
