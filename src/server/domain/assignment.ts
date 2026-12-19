@@ -571,7 +571,7 @@ export async function chooseAssignee(
   }
   // Two-level disbursement (Dec 2026): Disbursement Officers from another zone, then the central team.
   if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
-  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole, opts.preferred ?? null);
+  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole, opts.preferred ?? null, stage === "PDO_REVIEW");
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   // CX Credit Reviewers and Unit Heads – Payments and Collections (Dec 2026): fewest open requests, as for the PDO.
   if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER") || pool.every((p) => p.role === "UNIT_HEAD_PAYMENTS_COLLECTIONS")) {
@@ -653,8 +653,14 @@ async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: R
  * unit, product, then central. The least-loaded eligible PDO within the first rule kind that matches. No rule
  * means no PDO: the request waits in the exception queue (never bypasses PDO verification).
  */
-async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null = null): Promise<Chosen> {
+async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null = null, retainFirst = false): Promise<Chosen> {
   const keepId = preferred ?? app.pdo_id ?? null;
+  // After disbursement the case stays with the PDO who cleared its pack (even one a Super Admin rerouted it to, who
+  // may not be named in any routing rule), as long as they are still eligible.
+  if (retainFirst && keepId) {
+    const keep = pool.find((p) => p.staff_id === keepId);
+    if (keep) return { staffId: keep.staff_id, role: keep.role, method: "RETAINED", pool, scopeNote: "Returning to the Pre-disbursement Officer who cleared the pack" };
+  }
   const team = (await tx.query<{ team: string | null; bu: string | null }>("SELECT a.team, coalesce(a.business_unit, s.business_unit) AS bu FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1", [app.id])).rows[0];
   const rules = (await tx.query<{ kind: string; value: string | null; staff_id: string }>("SELECT kind, value, staff_id FROM pdo_routing_rules WHERE active")).rows;
   const norm = (x: string | null | undefined) => (x ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
