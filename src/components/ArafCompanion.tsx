@@ -5,7 +5,7 @@ import Link from "next/link";
 import { startTour, TOUR_STATE_EVENT } from "./Onboarding";
 import { companionEventAction } from "@/app/(app)/companion-actions";
 import { onboardingEventAction } from "@/app/(app)/help/actions";
-import { ITEM_HINT, MODE_HINT, VOICE_LABEL, type Voice } from "@/lib/araf-team/voices";
+import { ITEM_HINT, MODE_HINT, type Voice } from "@/lib/araf-team/voices";
 import s from "./ArafCompanion.module.css";
 
 export interface CompanionView {
@@ -188,9 +188,7 @@ export function ArafCompanion(props: {
               </div>
             </div>
             <p id="araf-welcome-say" className={s.say}>
-              <span className={s.voice}>
-                {first} · {VOICE_LABEL[c.voice]}
-              </span>
+              <span className={s.voice}>{first}</span>
               {props.greeting.text}
               {props.greeting.followUp && <span className={s.follow}>{props.greeting.followUp}</span>}
             </p>

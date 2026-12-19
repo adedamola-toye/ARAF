@@ -51,3 +51,13 @@ describe("ARAF Team voices", () => {
     }
   });
 });
+
+describe("personality labels stay behind the scenes", () => {
+  it("the staff-facing companion never shows a personality label; only Super Admin pages do", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/components/ArafCompanion.tsx", "utf8");
+    expect(src).not.toMatch(/VOICE_LABEL/);
+    const { VOICE_LABEL } = await import("@/lib/araf-team/voices");
+    for (const label of Object.values(VOICE_LABEL)) expect(src).not.toContain(label);
+  });
+});
