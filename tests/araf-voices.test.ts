@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { briefingLine, ITEM_HINT, MODE_HINT, stepLine, VOICES, welcomeLine, type JourneyStep, type StepFacts } from "@/lib/araf-team/voices";
 
-const STEPS: JourneyStep[] = ["customer", "facility", "product", "credit-check", "amount", "vendor", "documents", "affordability", "proposal", "submit"];
+const STEPS: JourneyStep[] = ["customer", "facility", "product", "credit-check", "work", "amount", "vendor", "repayment", "documents", "affordability", "proposal", "origination", "submit"];
 const FACTS: StepFacts[] = [
   {},
   { customerName: "Ada Obi", docsLeft: ["Vendor confirmation", "Call memo", "Business photos"], notNeeded: ["Audited accounts"], amountLabel: "₦5m", creditResult: { score: 712, validDays: 30, pass: true }, dsrReady: true },
   { customerName: "Ada Obi", docsLeft: ["Call memo"], creditResult: { score: 540, validDays: 30, pass: false }, dsrReady: false },
   { docsLeft: [] },
+  { customerName: "Ade", docsLeft: ["CAC certificate", "Call memo"], notNeeded: ["Audited financial statements (AFS)"] },
 ];
 const all = () => {
   const out: string[] = [];
@@ -40,6 +41,8 @@ describe("ARAF Team voices", () => {
     expect(new Set(lines).size).toBe(4);
     expect(stepLine("PRECISION", "documents", f)).toBe("3 cards left: vendor confirmation, call memo and business photos. Not needed at ₦5m: audited accounts.");
     for (const v of VOICES) expect(stepLine(v, "credit-check", { creditResult: { score: 712, validDays: 30, pass: true } })).toContain("712");
+    expect(stepLine("PRECISION", "documents", { docsLeft: ["CAC certificate", "Call memo"] })).toBe("2 cards left: CAC certificate and call memo.");
+    for (const v of VOICES) expect(stepLine(v, "credit-check", {})).toMatch(/Customer step/); // nothing entered yet: never says it is filled in
     for (const v of VOICES) expect(briefingLine(v, { action: 2, oldestDays: 3 })).toMatch(/2 /);
     for (const v of VOICES) expect(briefingLine(v, { action: 0, oldestDays: null })).not.toMatch(/\d/);
   });

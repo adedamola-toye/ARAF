@@ -80,7 +80,7 @@ export const MODE_HINT = {
 
 // ---- The request journey ----
 
-export type JourneyStep = "customer" | "facility" | "product" | "credit-check" | "amount" | "vendor" | "documents" | "affordability" | "proposal" | "submit";
+export type JourneyStep = "customer" | "facility" | "product" | "credit-check" | "work" | "amount" | "vendor" | "repayment" | "documents" | "affordability" | "proposal" | "origination" | "submit";
 
 export interface StepFacts {
   customerName?: string;
@@ -94,7 +94,8 @@ export interface StepFacts {
 }
 
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-const lower = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
+// Lower-case the first letter for use mid-sentence, but never an acronym (CAC, AFS, BVN).
+const lower = (x: string) => (/^[A-Z][a-z]/.test(x) ? x.charAt(0).toLowerCase() + x.slice(1) : x);
 
 export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string {
   const who = f.customerName ?? "the customer";
@@ -137,6 +138,13 @@ export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string
           WARMTH: `The result is ${r.score}, below the pass mark. Share what you know about ${who} in the proposal.`,
           ENERGY: `The result is ${r.score}, below the pass mark. Note the reasons in the proposal and carry on.`,
         }[v];
+      if (!f.customerName)
+        return {
+          CLARITY: "Add the customer's name, BVN and phone on the Customer step first. ARAF carries them across to this check.",
+          PRECISION: "This check needs the customer's name, BVN and phone. Enter them on the Customer step, then come back.",
+          WARMTH: "Start on the Customer step with the name, BVN and phone, and they'll be waiting for you here.",
+          ENERGY: "Pop the customer's name, BVN and phone in on the Customer step first, then run the check here.",
+        }[v];
       return {
         CLARITY: "Name, BVN and phone are already filled in. Add the date of birth and the customer's consent, then run the check.",
         PRECISION: "Two things remain: the date of birth and the customer's consent. The rest is already filled in.",
@@ -144,6 +152,27 @@ export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string
         ENERGY: "Nearly there. Add the date of birth, tick the customer's consent and run the check.",
       }[v];
     }
+    case "work":
+      return {
+        CLARITY: "Tell ARAF about the customer's work. Use what you verified, not what you were told.",
+        PRECISION: "Employment or business details next. Each figure should match the evidence you will upload.",
+        WARMTH: `A little about how ${who} earns a living. Enter what you have seen for yourself.`,
+        ENERGY: "Now the work side: where the money comes from. Keep it to what you've verified.",
+      }[v];
+    case "repayment":
+      return {
+        CLARITY: "Add the account repayments will come from. It is used for the direct-debit mandate later.",
+        PRECISION: "The customer's repayment account: bank, number and name, exactly as on the account.",
+        WARMTH: "Which account will repayments come from? If you don't have it yet, you can add it before the offer is prepared.",
+        ENERGY: "Repayment account next. Add it now and the offer pack is quicker later.",
+      }[v];
+    case "origination":
+      return {
+        CLARITY: "Choose the location you are originating from. It is used for reporting and doesn't change the route.",
+        PRECISION: "Select your originating location and record any customer permissions this product needs.",
+        WARMTH: "Nearly done. Just tell ARAF where you're originating from.",
+        ENERGY: "One quick one: your location, then on to the final check.",
+      }[v];
     case "amount":
       return {
         CLARITY: "Enter the amount and tenor. The monthly repayment updates as you type.",

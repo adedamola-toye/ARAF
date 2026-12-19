@@ -56,6 +56,14 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["No on-screen guidance (current behaviour). The existing Help & Guides tours are unchanged."],
   },
+  ARAF_JOURNEY: {
+    on: [
+      "Retail requests open one step per screen: customer, credit check, work, facility, vendor, repayment account, affordability, documents, proposal, origination, then submit.",
+      "The fields, rules, checks and save path are exactly those of the full form. Moving between steps saves the draft.",
+      "The person's ARAF Team companion appears beside each step when the ARAF Team is on. The full form stays one click away.",
+    ],
+    off: ["Retail requests open in the full form (current behaviour)."],
+  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],
@@ -64,7 +72,7 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
 
 export default async function FeatureControls() {
   await requireSuperAdmin();
-  const keys: SwitchKey[] = ["ARAF_TEAM", "BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER", "AI_DOCUMENT_READER"];
+  const keys: SwitchKey[] = ["ARAF_TEAM", "ARAF_JOURNEY", "BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER", "AI_DOCUMENT_READER"];
   const rows = await Promise.all(keys.map(async (k) => ({ k, s: await switchState(db, k), h: await switchHistory(db, k) })));
   return (
     <>

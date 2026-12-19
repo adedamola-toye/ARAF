@@ -13,10 +13,11 @@ import { formatLagos } from "@/server/time";
 import { PageHeader } from "@/components/PageHeader";
 import { DraftForm } from "./DraftForm";
 import { RetailEdit } from "./RetailEdit";
+import { isEnabled } from "@/server/domain/switches";
 
 export const metadata = { title: "Edit request" };
 
-export default async function EditRequest({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditRequest({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ classic?: string }> }) {
   const { ctx, session } = await requireUser();
   const { id } = await params;
   let c;
@@ -30,6 +31,8 @@ export default async function EditRequest({ params }: { params: Promise<{ id: st
   const myTask = c.openTask && c.openTask.assignee_id === session.staffId && c.openTask.stage === "INITIATOR_CORRECTION" ? c.openTask : null;
   if (app.workflow === "RETAIL") {
     const editable = app.stage === "DRAFT" || app.stage === "INITIATOR_CORRECTION";
+    // One step per screen when switched on; the full form stays available with ?classic=1.
+    if (app.initiator_id === session.staffId && (app.stage === "DRAFT" || myTask) && !(await searchParams).classic && (await isEnabled(db, "ARAF_JOURNEY"))) redirect(`/requests/${id}/journey`);
     if (app.initiator_id === session.staffId && (app.stage === "DRAFT" || myTask)) return <RetailEdit c={c} staffId={session.staffId} sessionId={session.sessionId} mode="INITIATOR" />;
     if (editable && app.assigned_rm_id === session.staffId) return <RetailEdit c={c} staffId={session.staffId} sessionId={session.sessionId} mode="ASSIGNED_RM" />;
     redirect(`/requests/${id}`);

@@ -14,6 +14,7 @@ import { UploadPanel } from "@/components/UploadPanel";
 import { OtherDocuments } from "@/components/OtherDocuments";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
+import { renderJourney } from "./RetailJourney";
 import { insuranceSettings } from "@/server/domain/insurance";
 import { InsuranceStartBanner } from "../InsuranceCard";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
@@ -29,7 +30,7 @@ import { proceedWithReasonAction, retailCreditAction } from "../../retail-action
 import { ProceedWithReason } from "@/components/CreditException";
 import { openCreditException } from "@/server/domain/credit-exception";
 
-export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; staffId: string; sessionId: string; mode: "INITIATOR" | "ASSIGNED_RM" }) {
+export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: Case; staffId: string; sessionId: string; mode: "INITIATOR" | "ASSIGNED_RM"; journey?: { step: string } | null }) {
   const app = c.app;
   const now = new Date();
   const readiness = await retailReadiness(db, app.id, now);
@@ -204,11 +205,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   // The RM tells the customer about insurance funding once; a resubmission does not ask again.
   const advisedRow = (await db.query<{ by: string; at: Date }>("SELECT coalesce(s.full_name, 'the originator') AS by, e.occurred_at AS at FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 AND e.action = 'INSURANCE_FUNDING_ADVISED' ORDER BY e.id LIMIT 1", [app.id])).rows[0] ?? null;
   const insuranceAdvised = !!advisedRow;
-  return (
-    <>
-      {header}
-      {intelCard}
-      {ins?.enabled && <InsuranceStartBanner applicationId={app.id} pct={String(ins.total_bp / 100)} amountKobo={app.requested_amount_kobo ? Number(app.requested_amount_kobo) : null} advised={advisedRow} />}
+  const directorRows = c.working ? (await db.query("SELECT id, full_name, bvn_last4 FROM application_directors WHERE version_id = $1 ORDER BY position", [c.working.id])).rows : c.directors;
+  const renderForm = (journeyProp: { section: string; stepHref: Record<string, string> } | null) => (
       <RetailDraftForm
         insuranceBp={ins?.enabled && (app.stage === "DRAFT" || !insuranceAdvised) ? ins.total_bp : null}
         applicationId={app.id}
@@ -294,7 +292,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         }}
         maskedBvn={version?.bvn_last4 ? maskWithLast4(version.bvn_last4) : null}
         maskedTin={version?.tin_last4 ? maskWithLast4(version.tin_last4, 10) : null}
-        directors={(c.working ? (await db.query("SELECT id, full_name, bvn_last4 FROM application_directors WHERE version_id = $1 ORDER BY position", [c.working.id])).rows : c.directors).map((d: { id: string; full_name: string; bvn_last4: string }) => ({ id: d.id, fullName: d.full_name, masked: maskWithLast4(d.bvn_last4) }))}
+        directors={directorRows.map((d: { id: string; full_name: string; bvn_last4: string }) => ({ id: d.id, fullName: d.full_name, masked: maskWithLast4(d.bvn_last4) }))}
         repayment={(app.repayment_account as { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null) ? {
           bankName: (app.repayment_account as { bankName?: string }).bankName ?? "",
           accountNumber: (app.repayment_account as { accountNumber?: string }).accountNumber ?? "",
@@ -317,8 +315,11 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
           preliminary: pre ? { result: pre.result, dsr: pre.dsr?.percent ?? null, maxPercent: pre.dsr?.maxPercent ?? rules?.dsr.maxPercent ?? null, formula: pre.formula, checks: pre.checks, source: pre.obligationSource, monthly: pre.proposedMonthlyDisplay } : null,
           beneficiary: readiness.beneficiary ? { bank: readiness.beneficiary.institutionName, number: readiness.beneficiary.accountNumber, name: readiness.beneficiary.accountName, status: readiness.beneficiary.verificationStatus, vendor: readiness.beneficiary.vendorName, paymentSupported: readiness.beneficiary.paymentSupported } : null,
         }}
+        journey={journeyProp}
       />
-      <div className="form-after stack">
+  );
+  const creditPanel = (
+    <>
         <CreditCheckPanel
           persons={credit}
           action={retailCreditAction}
@@ -328,8 +329,10 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
           rule="Every request goes through the ARAF credit check. A Pass is submitted as normal. A Fair needs your justification. A Fail needs your reason, and each reviewer must concur with it before the request moves forward. A credit score is valid for 30 days."
         />
         {lowScores.length > 0 && <ProceedWithReason applicationId={app.id} failed={lowScores.map((f) => ({ person: f.person, score: f.score, outcome: f.outcome }))} existingReason={openExc?.rm_reason ?? null} action={proceedWithReasonAction} />}
-        {proposalCard}
-        {uploads}
+    </>
+  );
+  const beneficiaryCard = (
+    <>
         {readiness.config?.config.beneficiaryRequired && (
           <details className="card">
             <summary style={{ cursor: "pointer", fontWeight: 700 }}>Vendor or account not in the register?</summary>
@@ -342,6 +345,10 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
             </div>
           </details>
         )}
+    </>
+  );
+  const exceptionsCard = (
+    <>
         {(afsApplies || rules?.dsr.exceptionAllowed) && (
           <section className="card" aria-labelledby="h-ex">
             <h2 id="h-ex">Exceptions</h2>
@@ -359,6 +366,43 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
             {rules?.dsr.exceptionAllowed && rules.dsr.exceptionApproverRole && <ExceptionRequestForm applicationId={app.id} type="DSR" evidence={evidence} authority={roleLabel(rules.dsr.exceptionApproverRole)} />}
           </section>
         )}
+    </>
+  );
+  if (journey) {
+    return renderJourney({
+      step: journey.step,
+      app,
+      staffId,
+      data,
+      readiness,
+      credit,
+      salaryProfile: app.customer_profile === "SALARY_EARNER",
+      beneficiaryRequired: !!readiness.config?.config.beneficiaryRequired,
+      // The form always has an origination section (RM location or Delight Officer outlet, plus any permissions).
+      showOrigination: true,
+      correction: openCorrection && myTask ? { by: openCorrection.requested_by_name, reason: openCorrection.reason, stage: STAGE_LABELS[openCorrection.from_stage as Stage] } : null,
+      renderForm,
+      creditPanel,
+      proposalCard,
+      uploads,
+      beneficiaryCard,
+      exceptionsCard,
+      intelCard,
+      insuranceBanner: ins?.enabled ? <InsuranceStartBanner applicationId={app.id} pct={String(ins.total_bp / 100)} amountKobo={app.requested_amount_kobo ? Number(app.requested_amount_kobo) : null} advised={advisedRow} /> : null,
+    });
+  }
+  return (
+    <>
+      {header}
+      {intelCard}
+      {ins?.enabled && <InsuranceStartBanner applicationId={app.id} pct={String(ins.total_bp / 100)} amountKobo={app.requested_amount_kobo ? Number(app.requested_amount_kobo) : null} advised={advisedRow} />}
+      {renderForm(null)}
+      <div className="form-after stack">
+        {creditPanel}
+        {proposalCard}
+        {uploads}
+        {beneficiaryCard}
+        {exceptionsCard}
       </div>
     </>
   );

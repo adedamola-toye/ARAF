@@ -7,6 +7,8 @@ import { FormMessages } from "@/components/forms";
 import { AmountInput, DigitsInput, SearchSelect, amountToKobo, formatNaira, groupAmount } from "@/components/inputs";
 import { saveRetailDraftAction } from "../../retail-actions";
 import { EMPLOYMENT_STATUSES, SALARY_FREQUENCIES } from "@/lib/customer-types";
+import { SECTIONS, sectionErrors } from "@/lib/journey/sections";
+import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, type JourneyGo } from "@/lib/journey/events";
 
 export interface RetailFormProps {
   /** Takaful insurance debit as a share of the approved amount (basis points), when the instruction is switched on. */
@@ -60,23 +62,8 @@ export interface RetailFormProps {
     preliminary: { result: string; dsr: string | null; maxPercent: string | null; formula: string[]; checks: { rule: string; pass: boolean; detail: string }[]; source: string | null; monthly: string | null } | null;
     beneficiary: { bank: string; number: string; name: string; status: string; vendor: string; paymentSupported: boolean } | null;
   };
-}
-
-const SECTIONS = [
-  { id: "customer", label: "Customer", keys: ["daoCode", "branchCode", "customerName", "businessName", "companyName", "registrationNumber", "phone", "email", "businessAddress", "bvn", "tin", "directors", "applicantType"] },
-  { id: "repayment", label: "Repayment account", keys: ["repaymentBankName", "repaymentAccountNumber", "repaymentAccountName", "repaymentBranch", "repaymentTownCity"] },
-  { id: "work", label: "Employment or business", keys: ["employerName", "statedMonthlySalaryKobo", "salaryHistory", "businessSector", "statedMonthlyTurnoverKobo"] },
-  { id: "facility", label: "Facility", keys: ["requestedAmountKobo", "tenorMonths", "structure", "purpose", "assetDescription", "assetCostKobo", "deliveryAddress", "equityContributionKobo"] },
-  { id: "affordability", label: "Obligations and DSR", keys: ["incomeBasisKobo", "annualInflowKobo", "otherIncomeKobo", "securityDepositKobo", "proposedMonthlyObligationKobo", "turnoverForCapKobo", "obligations"] },
-  { id: "beneficiary", label: "Vendor and beneficiary", keys: ["vendorId", "vendorAccountId"] },
-  { id: "origination", label: "Origination", keys: ["outletLocationId", "originationLocationId", "assignedRmId", "consent_"] },
-  { id: "documents", label: "Documents", keys: ["doc_", "photos"] },
-  { id: "proposal", label: "Credit proposal", keys: ["proposal"] },
-  { id: "review", label: "Review and submit", keys: [] },
-] as const;
-
-function sectionErrors(errors: Record<string, string>, keys: readonly string[]) {
-  return Object.keys(errors).filter((k) => keys.some((x) => k === x || k.startsWith(`${x}.`) || (x.endsWith("_") && k.startsWith(x)))).length;
+  /** One step per screen: only this section is shown; every other field stays in the form and is saved with it. */
+  journey?: { section: string; stepHref: Record<string, string> } | null;
 }
 
 function Field({ id, label, children, hint, error, required }: { id: string; label: string; children: React.ReactNode; hint?: string; error?: string; required?: boolean }) {
@@ -225,7 +212,29 @@ export function RetailDraftForm(props: RetailFormProps) {
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
+  const pendingNav = useRef<string | null>(null);
   useEffect(() => {
+    const go = (e: Event) => {
+      const d = (e as CustomEvent<JourneyGo>).detail;
+      pendingNav.current = d.href;
+      flushSync(() => setIntentRaw("save"));
+      formRef.current?.requestSubmit();
+    };
+    window.addEventListener(JOURNEY_GO_EVENT, go);
+    return () => window.removeEventListener(JOURNEY_GO_EVENT, go);
+  }, []);
+  useEffect(() => {
+    if (state.ok && pendingNav.current) {
+      const href = pendingNav.current;
+      pendingNav.current = null;
+      setBaseline(snapshot);
+      router.push(href);
+      return;
+    }
+    if (state.error && pendingNav.current) {
+      pendingNav.current = null;
+      window.dispatchEvent(new Event(JOURNEY_FAIL_EVENT));
+    }
     if (state.ok) {
       setKey(crypto.randomUUID());
       setBvn("");
@@ -309,10 +318,14 @@ export function RetailDraftForm(props: RetailFormProps) {
   });
 
   const r = props.readiness;
+  const J = props.journey ?? null;
+  const hide = (id: string) => !!J && J.section !== id;
+  const jl = (id: string) => (J ? (J.stepHref[id] ?? "#") : `#${id}`);
   const dsrCheck = r.preliminary?.checks.find((c) => c.rule.startsWith("DSR within"));
   const dsrPass = dsrCheck?.pass;
   return (
-    <div className="form-layout">
+    <div className={J ? "journey-form" : "form-layout"}>
+      {!J && (
       <nav className="form-steps" aria-label="Application sections">
         <ol>
           {SECTIONS.filter((s) => s.id !== "origination" || isDo || isRmChannel || props.privacyConsents.length > 0).map((s) => {
@@ -334,9 +347,10 @@ export function RetailDraftForm(props: RetailFormProps) {
           {dirty ? <span className="badge badge-warn">Unsaved changes</span> : <span className="badge badge-green">Saved</span>} <span className="muted">Last saved {savedAt}</span>
         </p>
       </nav>
+      )}
 
-      <form ref={formRef} action={action} className="stack form-main" noValidate>
-        {props.correction && (
+      <form ref={formRef} id="retail-form" action={action} className="stack form-main" noValidate>
+        {props.correction && !J && (
           <div className="alert alert-warn" role="alert" tabIndex={-1}>
             <AlertTriangle className="icon" aria-hidden="true" />
             <span>
@@ -344,7 +358,7 @@ export function RetailDraftForm(props: RetailFormProps) {
             </span>
           </div>
         )}
-        {props.isCorrection && (
+        {props.isCorrection && !hide("review") && (
           <div className="field">
             <label htmlFor="reworkNote">What did you change? (shown to the reviewers)</label>
             <textarea id="reworkNote" name="reworkNote" rows={3} placeholder="Describe the rework you completed so the reviewer can check it quickly." />
@@ -359,7 +373,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         <FormMessages state={state.ok ? { ...state, message: intent === "save" ? "Draft saved." : state.message } : state} />
 
         {/* ------------------------------------------------ customer */}
-        <section className="card" id="customer" aria-labelledby="h-customer">
+        <section className="card" id="customer" hidden={hide("customer")} aria-labelledby="h-customer">
           <h2 id="h-customer">Customer</h2>
           <p className="small muted">{props.productName} · {props.profileLabel} · {T === "LIMITED" ? "Limited company" : T === "ENTERPRISE" ? "Enterprise" : "Individual"}</p>
           {fe("applicantType") && <p className="err">{fe("applicantType")}</p>}
@@ -438,7 +452,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         </section>
 
         {/* ------------------------------------------------ repayment account */}
-        <section className="card" id="repayment" aria-labelledby="h-repayment">
+        <section className="card" id="repayment" hidden={hide("repayment")} aria-labelledby="h-repayment">
           <h2 id="h-repayment">Customer repayment account</h2>
           <p className="small muted">
             The customer&apos;s bank account for repayments. It is used to prepare the direct-debit mandate and Remita set-up. Enter the 10-digit account number now,
@@ -471,7 +485,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         </section>
 
         {/* ------------------------------------------------ employment / business */}
-        <section className="card" id="work" aria-labelledby="h-work">
+        <section className="card" id="work" hidden={hide("work")} aria-labelledby="h-work">
           <h2 id="h-work">{salaryProfile ? "Employment and salary" : "Business profile"}</h2>
           {salaryProfile ? (
             <>
@@ -549,7 +563,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         </section>
 
         {/* ------------------------------------------------ facility */}
-        <section className="card" id="facility" aria-labelledby="h-facility">
+        <section className="card" id="facility" hidden={hide("facility")} aria-labelledby="h-facility">
           <h2 id="h-facility">Facility</h2>
           <div className="grid-2">
             <Field id="requestedAmountKobo" label="Requested amount" required hint={`${props.limits.maxAmountKobo !== null ? `Maximum ${formatNaira(props.limits.maxAmountKobo)}` : "Maximum not configured yet"}${insuranceKobo ? ` · Insurance ${formatNaira(insuranceKobo)} (${insurancePct}%): the customer should fund their AltBank account with it` : ""}`} error={fe("requestedAmountKobo") ?? (amountKobo !== null && props.limits.maxAmountKobo !== null && amountKobo > props.limits.maxAmountKobo ? `The maximum for this product is ${formatNaira(props.limits.maxAmountKobo)}.` : undefined)}>
@@ -608,7 +622,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         </section>
 
         {/* ------------------------------------------------ obligations + DSR */}
-        <section className="card" id="affordability" aria-labelledby="h-aff">
+        <section className="card" id="affordability" hidden={hide("affordability")} aria-labelledby="h-aff">
           <h2 id="h-aff">Existing obligations and preliminary DSR</h2>
           <p className="small muted">
             DSR = (existing monthly obligations + proposed monthly repayment) ÷ {props.limits.denominator ?? "the configured income basis"} × 100. Threshold: {props.limits.dsrMax ? `${props.limits.dsrMax}%` : "not configured"}.
@@ -716,7 +730,7 @@ export function RetailDraftForm(props: RetailFormProps) {
 
         {/* ------------------------------------------------ beneficiary */}
         {props.beneficiaryRequired && (
-          <section className="card" id="beneficiary" aria-labelledby="h-ben">
+          <section className="card" id="beneficiary" hidden={hide("beneficiary")} aria-labelledby="h-ben">
             <h2 id="h-ben">Vendor and beneficiary account</h2>
             <div className="grid-2">
               <Field id="vendorId" label="Vendor" required error={fe("vendorId")}>
@@ -769,7 +783,7 @@ export function RetailDraftForm(props: RetailFormProps) {
 
         {/* ------------------------------------------------ origination */}
         {(isDo || isRmChannel || props.privacyConsents.length > 0) && (
-          <section className="card" id="origination" aria-labelledby="h-orig">
+          <section className="card" id="origination" hidden={hide("origination")} aria-labelledby="h-orig">
             <h2 id="h-orig">Origination</h2>
             {isDo && (
               <>
@@ -823,7 +837,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         )}
 
         {/* ------------------------------------------------ documents (status; uploads are below the form) */}
-        <section className="card" id="documents" aria-labelledby="h-docs">
+        <section className="card" id="documents" hidden={hide("documents")} aria-labelledby="h-docs">
           <h2 id="h-docs">Required documents</h2>
           <div className="table-wrap">
           <table className="data responsive matrix">
@@ -864,21 +878,21 @@ export function RetailDraftForm(props: RetailFormProps) {
             </tbody>
           </table>
           </div>
-          <p className="small muted" style={{ marginBottom: 0 }}>Upload documents in the panel below this form. Statements and payslips need their coverage dates; photographs need their angle.</p>
+          <p className="small muted" style={{ marginBottom: 0 }}>Upload documents in the panel below. Statements and payslips need their coverage dates; photographs need their angle.</p>
         </section>
 
         {/* ------------------------------------------------ review */}
-        <section className="card" id="review" aria-labelledby="h-review">
+        <section className="card" id="review" hidden={hide("review")} aria-labelledby="h-review">
           <h2 id="h-review">Review and submit</h2>
           <dl className="review-list">
-            <div><dt>Customer</dt><dd>{T === "LIMITED" ? t.companyName : t.customerName}{t.businessName ? ` trading as ${t.businessName}` : ""} · {t.phone || "no phone"} <a href="#customer">Edit</a></dd></div>
-            <div><dt>Facility</dt><dd>{money.requestedAmountKobo ? `₦${groupAmount(money.requestedAmountKobo)}` : "amount missing"} over {tenor || "?"} months{st ? ` · ${st.label} ${st.rate}` : ""} <a href="#facility">Edit</a></dd></div>
-            <div><dt>DSR</dt><dd>{r.preliminary?.dsr ? `${r.preliminary.dsr}% (threshold ${r.preliminary.maxPercent ?? "?"}%)` : "not calculated yet"} <a href="#affordability">Edit</a></dd></div>
-            <div><dt>Repayment account</dt><dd>{rep.accountNumber ? `${rep.bankName} · ${rep.accountNumber}` : "not entered (can be added before the offer is prepared)"} <a href="#repayment">Edit</a></dd></div>
-            {props.beneficiaryRequired && <div><dt>Beneficiary</dt><dd>{account ? `${vendor?.vendorName} · ${account.bank} · ${account.number}` : "not selected"} <a href="#beneficiary">Edit</a></dd></div>}
-            {isRmChannel && <div><dt>Location</dt><dd>{props.rmLocations.find((l) => l.id === t.originationLocationId)?.label ?? "not selected"} <a href="#origination">Edit</a></dd></div>}
-            {isDo && <div><dt>Outlet / RM</dt><dd>{props.locations.find((l) => l.id === t.outletLocationId)?.name ?? "outlet not selected"} · {props.rms.find((x) => x.id === t.assignedRmId)?.label ?? "RM not assigned"} <a href="#origination">Edit</a></dd></div>}
-            <div><dt>Credit proposal</dt><dd>{r.proposal.required ? (r.proposal.present ? `version ${r.proposal.versionNo}${r.proposal.missing.length ? ` (incomplete: ${r.proposal.missing.join(", ")})` : ""}` : "not written yet") : "not required"} <a href="#proposal">Edit</a></dd></div>
+            <div><dt>Customer</dt><dd>{T === "LIMITED" ? t.companyName : t.customerName}{t.businessName ? ` trading as ${t.businessName}` : ""} · {t.phone || "no phone"} <a href={jl("customer")}>Edit</a></dd></div>
+            <div><dt>Facility</dt><dd>{money.requestedAmountKobo ? `₦${groupAmount(money.requestedAmountKobo)}` : "amount missing"} over {tenor || "?"} months{st ? ` · ${st.label} ${st.rate}` : ""} <a href={jl("facility")}>Edit</a></dd></div>
+            <div><dt>DSR</dt><dd>{r.preliminary?.dsr ? `${r.preliminary.dsr}% (threshold ${r.preliminary.maxPercent ?? "?"}%)` : "not calculated yet"} <a href={jl("affordability")}>Edit</a></dd></div>
+            <div><dt>Repayment account</dt><dd>{rep.accountNumber ? `${rep.bankName} · ${rep.accountNumber}` : "not entered (can be added before the offer is prepared)"} <a href={jl("repayment")}>Edit</a></dd></div>
+            {props.beneficiaryRequired && <div><dt>Beneficiary</dt><dd>{account ? `${vendor?.vendorName} · ${account.bank} · ${account.number}` : "not selected"} <a href={jl("beneficiary")}>Edit</a></dd></div>}
+            {isRmChannel && <div><dt>Location</dt><dd>{props.rmLocations.find((l) => l.id === t.originationLocationId)?.label ?? "not selected"} <a href={jl("origination")}>Edit</a></dd></div>}
+            {isDo && <div><dt>Outlet / RM</dt><dd>{props.locations.find((l) => l.id === t.outletLocationId)?.name ?? "outlet not selected"} · {props.rms.find((x) => x.id === t.assignedRmId)?.label ?? "RM not assigned"} <a href={jl("origination")}>Edit</a></dd></div>}
+            <div><dt>Credit proposal</dt><dd>{r.proposal.required ? (r.proposal.present ? `version ${r.proposal.versionNo}${r.proposal.missing.length ? ` (incomplete: ${r.proposal.missing.join(", ")})` : ""}` : "not written yet") : "not required"} <a href={jl("proposal")}>Edit</a></dd></div>
           </dl>
           {(Object.keys(r.fieldErrors).length > 0 || r.blockers.length > 0) && (
             <div className="alert alert-error" role="status">

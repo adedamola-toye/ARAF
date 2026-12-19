@@ -1391,3 +1391,4 @@ table.data td > .row { flex-wrap: nowrap; justify-content: flex-end; }
 .fn-offer.ok a { color: var(--success, #1f8a4c); }
 .fn-offer.danger a { color: var(--danger, #b42318); }
 .fn-offer.warn a { color: var(--warn, #9a5b00); }
+.journey-form [hidden] { display: none !important; }

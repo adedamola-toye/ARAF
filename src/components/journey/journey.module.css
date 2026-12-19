@@ -1,0 +1,65 @@
+/* One-step journey: ivory background, charcoal story panel, champagne-gold accents. */
+.journey { --j-ink: #121318; --j-gold: #ffc928; --j-gold-text: #9a7514; margin: calc(var(--space-4) * -1) 0 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.steps { list-style: none; margin: 0; padding: 5px; display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; overflow-x: auto; max-width: 100%; }
+.steps li { display: flex; }
+.steps li, .steps a { font: 700 12px var(--font); color: var(--muted); white-space: nowrap; text-decoration: none; display: flex; gap: 6px; align-items: center; border-radius: 999px; }
+.steps a, .steps li.more, .steps > li.done:first-child:not(:has(a)) { padding: 7px 11px; }
+.steps i { width: 18px; height: 18px; border-radius: 50%; background: var(--surface-2); font: 800 10px var(--font); font-style: normal; display: inline-flex; align-items: center; justify-content: center; }
+.steps i svg { width: 11px; height: 11px; }
+.done, .done a { color: #0f7a47; }
+.steps > li.done:first-child { padding: 7px 11px; color: var(--muted); }
+.done i { background: #e7f6ee; color: #0f7a47; }
+.warn a { color: #8a5b00; }
+.warn i { background: #fff1cc; color: #8a5b00; }
+.on { background: var(--j-ink); }
+.on a { color: #fff; }
+.on i { background: var(--j-gold); color: var(--j-ink); }
+.topRight { display: flex; gap: 10px; align-items: center; }
+.classic { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.close { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 9px 14px; font: 700 12.5px var(--font); color: var(--ink-2); cursor: pointer; }
+
+.stage { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
+.story { position: sticky; top: 76px; height: calc(100dvh - 120px); min-height: 520px; max-height: 760px; border-radius: 28px; background: radial-gradient(130% 120% at 100% 0%, #3b3112 0%, #1a1b21 48%, #121318 100%); color: #fff; display: flex; flex-direction: column; overflow: hidden; }
+.ch { position: absolute; margin: 20px 22px; z-index: 2; font: 800 11.5px var(--font); letter-spacing: 0.09em; text-transform: uppercase; color: var(--j-gold); }
+.port { position: relative; flex: 1; min-height: 0; display: flex; justify-content: center; overflow: hidden; }
+.port img { height: 100%; width: auto; object-fit: cover; -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18%, #000 70%, transparent 100%), linear-gradient(90deg, transparent 0, #000 16%, #000 84%, transparent 100%); -webkit-mask-composite: source-in; mask-image: linear-gradient(180deg, transparent 0, #000 18%, #000 70%, transparent 100%), linear-gradient(90deg, transparent 0, #000 16%, #000 84%, transparent 100%); mask-composite: intersect; }
+.plate { position: absolute; left: 22px; bottom: 12px; background: var(--j-gold); color: var(--j-ink); padding: 6px 14px; transform: skewX(-10deg); border-left: 5px solid var(--j-ink); }
+.plate b, .plate span { display: block; transform: skewX(10deg); }
+.plate b { font: 800 15px var(--font-display); }
+.plate span { font: 700 11px var(--font); }
+.say { margin: 0 16px; background: #fff; color: #1d1f26; border-radius: 20px 20px 20px 6px; padding: 14px 16px; box-shadow: 0 18px 40px -18px rgb(0 0 0 / 60%); }
+.say p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.5; }
+.who { font: 800 10.5px var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--j-gold-text); }
+.mini { display: none; }
+.chips { list-style: none; margin: 0; padding: 14px 22px 18px; display: flex; gap: 6px; overflow: hidden; }
+.chips li { flex: none; display: flex; gap: 5px; align-items: center; font: 700 11.5px var(--font); background: rgb(255 255 255 / 8%); border: 1px solid rgb(255 255 255 / 10%); border-radius: 999px; padding: 5px 10px; color: #ede6d2; }
+.chips svg { width: 11px; height: 11px; color: #7ce3ae; }
+.plain .port { flex: 1; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 28px; padding: 26px 30px 0; min-width: 0; }
+.eyebrow { display: block; font: 800 12px var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--j-gold-text); margin-bottom: 8px; }
+.panel :global(.card) { border: 0; padding: 0; box-shadow: none; background: transparent; }
+.panel :global(.card > h2) { font: 800 30px/1.12 var(--font-display) !important; letter-spacing: -0.025em; margin: 0 0 14px; }
+.foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px -30px 0; padding: 16px 26px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 28px 28px; }
+.footLeft { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.note { font-size: 12px; color: var(--muted); }
+.ghost, .gold { display: inline-flex; align-items: center; gap: 8px; border-radius: 16px; padding: 12px 20px; font: 800 14.5px var(--font); cursor: pointer; border: 0; }
+.ghost { background: var(--surface-2); color: var(--ink); }
+.gold { background: var(--j-gold); color: var(--j-ink); box-shadow: 0 10px 24px -12px rgb(255 201 40 / 90%); }
+.ghost:disabled, .gold:disabled { opacity: 0.6; cursor: progress; }
+.banner { margin-bottom: 14px; }
+
+@media (max-width: 1100px) {
+  .stage { grid-template-columns: 1fr; }
+  .story { position: relative; top: 0; height: auto; min-height: 0; max-height: none; flex-direction: row; align-items: center; gap: 12px; padding: 14px; border-radius: 22px; }
+  .ch, .port, .chips { display: none; }
+  .mini:not([hidden]) { display: block; width: 52px; height: 52px; border-radius: 50%; border: 3px solid var(--j-gold); float: left; margin: 0 12px 4px 0; }
+  .say { margin: 0; flex: 1; box-shadow: none; }
+  .panel { padding: 20px 18px 0; border-radius: 22px; }
+  .foot { margin: 18px -18px 0; padding: 12px 16px; border-radius: 0 0 22px 22px; bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .note { display: none; }
+  .ghost, .gold { padding: 11px 16px; }
+  .panel :global(.card > h2) { font-size: 24px !important; }
+}
+@media (prefers-reduced-motion: reduce) { .gold { box-shadow: none; } }
