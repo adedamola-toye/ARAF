@@ -5,6 +5,7 @@ import { audits, resetDb, staffId } from "./helpers";
 import {
   companionFor,
   companionHistory,
+  companionRoster,
   ensureCompanion,
   experiencePrefs,
   guideProgress,
@@ -136,5 +137,26 @@ describe("ARAF Team", () => {
     await expect(recordGuide(db, ctx, "../etc", 1, "START")).rejects.toMatchObject({ code: "VALIDATION" });
     expect(await guideProgress(db, rm)).toEqual([expect.objectContaining({ guide_id: "rm.first-request", status: "COMPLETED", last_step: 5 })]);
     expect(await guideProgress(db, await staffId("div.head@altbank.ng"))).toEqual([]);
+  });
+
+  it("each companion has a voice a Super Admin can change, with a reason; unknown voices are refused", async () => {
+    expect(Object.fromEntries((await teamMembers(db)).map((m) => [m.code, m.voice]))).toEqual({ tomiwa: "SHORTCUTS", paul: "ONE_STEP", damilola: "NOTHING_MISSED", chioma: "CUSTOMER_SIDE" });
+    const sa = await ctxFor(SA);
+    await updateTeamMember(sa, "paul", { voice: "NOTHING_MISSED" }, "Trying a different voice");
+    expect((await teamMembers(db)).find((m) => m.code === "paul")?.voice).toBe("NOTHING_MISSED");
+    await expect(updateTeamMember(sa, "paul", { voice: "LOUD" as never }, "Bad voice")).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await audits("ARAF_TEAM_MEMBER_UPDATED"))[0].details).toMatchObject({ before: { voice: "ONE_STEP" }, after: { voice: "NOTHING_MISSED" } });
+  });
+
+  it("the roster is Super Admin only, lists active staff with their companion, and searches safely", async () => {
+    const [p] = await newStaff(1, "roster");
+    await ensureCompanion(ctxOf(p), () => 0);
+    await expect(companionRoster(await ctxFor("div.head@altbank.ng"))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const sa = await ctxFor(SA);
+    const r = await companionRoster(sa, { search: "roster0@" });
+    expect(r.total).toBe(1);
+    expect(r.rows[0]).toMatchObject({ email: "roster0@altbank.ng", member_code: "chioma", method: "BALANCED" });
+    expect((await companionRoster(sa, { search: "%" })).total).toBe(0); // wildcards are literal
+    expect((await companionRoster(sa)).total).toBeGreaterThan(1);
   });
 });

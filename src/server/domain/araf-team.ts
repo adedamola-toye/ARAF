@@ -15,6 +15,7 @@ import type { Ctx } from "../context";
 import { audit } from "../audit";
 import { forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
+import { VOICES, type Voice } from "@/lib/araf-team/voices";
 
 export interface TeamMember {
   code: string;
@@ -24,6 +25,7 @@ export interface TeamMember {
   portrait_path: string;
   active: boolean;
   accepts_new: boolean;
+  voice: Voice;
 }
 
 export interface Companion extends TeamMember {
@@ -34,7 +36,7 @@ export interface Companion extends TeamMember {
 export type GuidanceMode = "ASK" | "SHOW" | "GUIDE";
 export const GUIDANCE_MODES: readonly GuidanceMode[] = ["ASK", "SHOW", "GUIDE"];
 
-const MEMBER_COLS = "m.code, m.display_name, m.designation, m.avatar_path, m.portrait_path, m.active, m.accepts_new";
+const MEMBER_COLS = "m.code, m.display_name, m.designation, m.avatar_path, m.portrait_path, m.active, m.accepts_new, m.voice";
 
 export async function teamMembers(q: Db, opts: { activeOnly?: boolean } = {}): Promise<TeamMember[]> {
   return (await q.query<TeamMember>(`SELECT ${MEMBER_COLS} FROM araf_team_members m ${opts.activeOnly ? "WHERE m.active" : ""} ORDER BY m.sort, m.code`)).rows;
@@ -145,7 +147,7 @@ export async function reassignCompanion(ctx: Ctx, staffId: string, memberCode: s
 export async function updateTeamMember(
   ctx: Ctx,
   code: string,
-  change: { displayName?: string; designation?: string; active?: boolean; acceptsNew?: boolean },
+  change: { displayName?: string; designation?: string; active?: boolean; acceptsNew?: boolean; voice?: Voice },
   reason: string,
 ) {
   return withTx(async (tx) => {
@@ -157,6 +159,8 @@ export async function updateTeamMember(
     const title = change.designation === undefined ? before.designation : change.designation.trim();
     if (name.length < 2 || name.length > 80) throw invalid("Enter the name.", { displayName: "2 to 80 characters." });
     if (title.length < 2 || title.length > 80) throw invalid("Enter the designation.", { designation: "2 to 80 characters." });
+    const voice = change.voice ?? before.voice;
+    if (!VOICES.includes(voice)) throw invalid("Choose a voice.", { voice: "Unknown voice." });
     const active = change.active ?? before.active;
     const acceptsNew = active ? (change.acceptsNew ?? before.accepts_new) : false;
     if (!active) {
@@ -164,14 +168,14 @@ export async function updateTeamMember(
       if (!others) throw invalid("At least one companion must stay active.", { active: "Keep one companion active." });
     }
     await tx.query(
-      "UPDATE araf_team_members SET display_name = $2, designation = $3, active = $4, accepts_new = $5, updated_by = $6, updated_at = $7 WHERE code = $1",
-      [code, name, title, active, acceptsNew, actor.staffId, ctx.now],
+      "UPDATE araf_team_members SET display_name = $2, designation = $3, active = $4, accepts_new = $5, voice = $8, updated_by = $6, updated_at = $7 WHERE code = $1",
+      [code, name, title, active, acceptsNew, actor.staffId, ctx.now, voice],
     );
     await audit(tx, ctx, {
       action: "ARAF_TEAM_MEMBER_UPDATED",
       actorRole: "SUPER_ADMIN",
       reason: why,
-      details: { code, before: { name: before.display_name, designation: before.designation, active: before.active, acceptsNew: before.accepts_new }, after: { name, designation: title, active, acceptsNew } },
+      details: { code, before: { name: before.display_name, designation: before.designation, active: before.active, acceptsNew: before.accepts_new, voice: before.voice }, after: { name, designation: title, active, acceptsNew, voice } },
     });
   });
 }
@@ -251,4 +255,28 @@ export async function guideProgress(q: Db, staffId: string) {
       [staffId],
     )
   ).rows;
+}
+
+/** Super Admin roster: active staff and their companion, searchable by name or email. */
+export async function companionRoster(ctx: Ctx, opts: { search?: string; limit?: number; offset?: number } = {}) {
+  return withTx(async (tx) => {
+    await requireSuperAdmin(tx, ctx);
+    const q = (opts.search ?? "").trim().toLowerCase().slice(0, 80);
+    const like = q ? `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const offset = Math.max(opts.offset ?? 0, 0);
+    const rows = (
+      await tx.query<{ staff_id: string; full_name: string; email: string; member_code: string | null; method: string | null; assigned_at: Date | null }>(
+        `SELECT s.id AS staff_id, s.full_name, s.email, a.member_code, a.method, a.assigned_at
+           FROM staff s LEFT JOIN companion_assignments a ON a.staff_id = s.id
+          WHERE s.status = 'ACTIVE' AND ($3::text IS NULL OR lower(s.full_name) LIKE $3 OR s.email LIKE $3)
+          ORDER BY s.full_name LIMIT $1 OFFSET $2`,
+        [limit, offset, like],
+      )
+    ).rows;
+    const total = Number(
+      (await tx.query<{ n: string }>("SELECT count(*) AS n FROM staff s WHERE s.status = 'ACTIVE' AND ($1::text IS NULL OR lower(s.full_name) LIKE $1 OR s.email LIKE $1)", [like])).rows[0].n,
+    );
+    return { rows, total };
+  });
 }

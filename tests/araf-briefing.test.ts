@@ -24,7 +24,7 @@ describe("ARAF Team briefing", () => {
       ["drafts", 1, "/requests"],
       ["elsewhere", 1, "/requests"],
     ]);
-    expect(mine.items.find((i) => i.key === "elsewhere")?.label).toBe("request with reviewers, nothing needed from you");
+    expect(mine.items.find((i) => i.key === "elsewhere")?.label).toBe("request with reviewers");
 
     const later = new Date(Date.now() + 3 * 86_400_000);
     const theirs = await briefingFor(db, reviewer, later, { exceptions: 2 });

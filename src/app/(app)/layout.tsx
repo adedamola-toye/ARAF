@@ -27,7 +27,7 @@ import { onboardingDue } from "@/server/domain/onboarding";
 import { tourFor } from "@/lib/onboarding/tours";
 import { OnboardingRoot } from "@/components/Onboarding";
 import { ArafCompanion } from "@/components/ArafCompanion";
-import { ensureCompanion, experiencePrefs } from "@/server/domain/araf-team";
+import { ensureCompanion, experiencePrefs, teamMembers } from "@/server/domain/araf-team";
 import { briefingDueToday, briefingFor, greeting } from "@/server/domain/araf-briefing";
 import { executiveAccess } from "@/server/executive";
 import { crmNavCounts, crmPrincipal, isOversight } from "@/server/crm/core";
@@ -90,9 +90,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         const companion = await ensureCompanion(ctx);
         if (!companion) return null;
         const prefs = await experiencePrefs(db, session.staffId);
+        const members = await teamMembers(db, { activeOnly: true });
         const now = new Date();
         const brief = await briefingFor(db, session.staffId, now, { exceptions: pendingExceptions, wakeelboost: wbQueue, altphones: altReviewCount });
-        return { companion, prefs, brief, now, showWelcome: !prefs.welcomed_at, showBriefing: !!prefs.welcomed_at && briefingDueToday(prefs.last_briefing_at, now) };
+        return { companion, members, prefs, brief, now, showWelcome: !prefs.welcomed_at, showBriefing: !!prefs.welcomed_at && briefingDueToday(prefs.last_briefing_at, now) };
       })().catch((e) => {
         console.error("[araf-team] companion unavailable", e instanceof Error ? e.message : "error");
         return null;
@@ -526,6 +527,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/feature-controls" icon={<ToggleRight {...ic} />}>
               Feature controls
             </NavLink>
+            <NavLink href="/admin/araf-team" icon={<Users {...ic} />}>
+              ARAF Team
+            </NavLink>
             <NavLink href="/admin/bouquet-settings" icon={<SlidersHorizontal {...ic} />}>
               Bouquet settings
             </NavLink>
@@ -644,11 +648,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <OnboardingRoot role={tourRole} roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""} showWelcome={welcomeDue && !team?.showWelcome} tours={tours} />
         {team && (
           <ArafCompanion
-            companion={{ name: team.companion.display_name, designation: team.companion.designation, avatar: team.companion.avatar_path, portrait: team.companion.portrait_path }}
+            companion={{ code: team.companion.code, name: team.companion.display_name, designation: team.companion.designation, avatar: team.companion.avatar_path, portrait: team.companion.portrait_path, voice: team.companion.voice }}
+            team={team.members.map((m) => ({ code: m.code, name: m.display_name, designation: m.designation, avatar: m.avatar_path }))}
             firstName={session.fullName.split(/\s+/)[0]}
             greeting={greeting(team.now)}
             role={tourRole}
-            roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""}
             newToAraf={welcomeDue}
             showWelcome={team.showWelcome}
             showBriefing={team.showBriefing && !returns.length && !summary}

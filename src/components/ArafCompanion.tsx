@@ -5,13 +5,22 @@ import Link from "next/link";
 import { startTour, TOUR_STATE_EVENT } from "./Onboarding";
 import { companionEventAction } from "@/app/(app)/companion-actions";
 import { onboardingEventAction } from "@/app/(app)/help/actions";
+import { briefingLine, ITEM_HINT, MODE_HINT, VOICE_LABEL, welcomeLine, type Voice } from "@/lib/araf-team/voices";
 import s from "./ArafCompanion.module.css";
 
 export interface CompanionView {
+  code: string;
   name: string;
   designation: string;
   avatar: string;
   portrait: string;
+  voice: Voice;
+}
+export interface TeamView {
+  code: string;
+  name: string;
+  designation: string;
+  avatar: string;
 }
 export interface BriefingView {
   key: string;
@@ -24,22 +33,23 @@ type Mode = "ASK" | "SHOW" | "GUIDE";
 type Mood = "attention" | "clear" | "guiding" | "cheer";
 
 const MOOD_LABEL: Record<Mood, string> = { attention: "Needs you", clear: "All clear", guiding: "Guiding you", cheer: "Nice work" };
-const MODES: { mode: Mode; label: string; hint: string }[] = [
-  { mode: "ASK", label: "Ask me", hint: "Answers when you ask; I stay out of the way." },
-  { mode: "SHOW", label: "Show me", hint: "I point things out on the screen when it helps." },
-  { mode: "GUIDE", label: "Guide me through it", hint: "Step by step, I highlight each thing to do next. You always do the final step." },
+const MODES: { mode: Mode; label: string }[] = [
+  { mode: "ASK", label: "Ask me" },
+  { mode: "SHOW", label: "Show me" },
+  { mode: "GUIDE", label: "Guide me through it" },
 ];
+const firstOf = (n: string) => n.split(/\s+/)[0];
 
 /**
- * The ARAF Team companion: a first-time welcome, a once-a-day briefing and a small companion in the corner.
- * It only guides and links. It never submits, approves, declines or changes anything.
+ * The ARAF Team companion: a first-time welcome that introduces the team, a once-a-day briefing and a small
+ * companion in the corner. It only guides and links. It never submits, approves, declines or changes anything.
  */
 export function ArafCompanion(props: {
   companion: CompanionView;
+  team: TeamView[];
   firstName: string;
   greeting: string;
   role: string | null;
-  roleLabel: string;
   newToAraf: boolean;
   showWelcome: boolean;
   showBriefing: boolean;
@@ -49,7 +59,7 @@ export function ArafCompanion(props: {
   minimised: boolean;
 }) {
   const { companion: c, items } = props;
-  const first = c.name.split(/\s+/)[0];
+  const first = firstOf(c.name);
   const welcome = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(props.mode);
@@ -104,20 +114,22 @@ export function ArafCompanion(props: {
     void companionEventAction("MINIMISE", v);
   };
 
-  const list = items.length ? (
-    <ul className={s.items}>
-      {items.map((i) => (
-        <li key={i.key}>
-          <Link href={i.href} className={`${s.item} ${i.tone === "action" ? s.itemAction : ""}`} onClick={() => setOpen(false)}>
-            <b>{i.count}</b>
-            <span>{i.label}</span>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  ) : (
-    <p className={s.empty}>Nothing is waiting for you right now.</p>
-  );
+  const list = (grid: boolean) =>
+    items.length ? (
+      <ul className={`${s.items} ${grid ? s.itemsGrid : ""}`}>
+        {items.map((i) => (
+          <li key={i.key}>
+            <Link href={i.href} className={`${s.item} ${i.tone === "action" ? s.itemAction : ""}`} onClick={() => setOpen(false)}>
+              <b>{i.count}</b>
+              <span>
+                {i.label}
+                {ITEM_HINT[i.key] && <em>{ITEM_HINT[i.key]}</em>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    ) : null;
 
   return (
     <>
@@ -126,32 +138,38 @@ export function ArafCompanion(props: {
           <div className={s.wBg} aria-hidden />
           <img className={s.wPortrait} src={c.portrait} alt="" />
           <button type="button" className={s.skip} onClick={() => closeWelcome(false)}>
-            Skip intro
+            Skip
           </button>
           <div className={s.wCopy}>
-            <span className={s.tag}>The ARAF Team · your companion</span>
+            <ul className={s.team} aria-label="The ARAF Team">
+              {props.team.map((m) => (
+                <li key={m.code} className={m.code === c.code ? s.teamMe : undefined} aria-current={m.code === c.code ? "true" : undefined}>
+                  <img src={m.avatar} alt="" />
+                  <b>{firstOf(m.name)}</b>
+                  <span>{m.designation}</span>
+                </li>
+              ))}
+            </ul>
+            <span className={s.tag}>The ARAF Team</span>
             <h2 id="araf-welcome-title" className={s.wTitle}>
-              {props.greeting}, {props.firstName}.
+              {props.firstName}, meet {first}.
             </h2>
-            <div className={s.who}>
-              <img src={c.avatar} alt="" />
-              <div>
-                <b>{c.name}</b>
-                <span>{c.designation} · your ARAF companion</span>
-              </div>
-            </div>
-            <p id="araf-welcome-say" className={s.say}>
-              {props.newToAraf ? `Welcome to ARAF. I'm ${first}. ` : `Meet your ARAF companion. I'm ${first}. `}
-              I&apos;ll help you find your way around, finish your work and sort out anything that gets in the way.
-              {props.roleLabel ? ` Here's what's waiting for you as ${/^[AEIOU]/.test(props.roleLabel) ? "an" : "a"} ${props.roleLabel}.` : ""}
+            <p className={s.sub}>
+              Everyone on ARAF has someone from the ARAF Team in their corner. {first} is yours.
             </p>
-            {list}
+            <p id="araf-welcome-say" className={s.say}>
+              <span className={s.voice}>
+                {first} · {VOICE_LABEL[c.voice]}
+              </span>
+              {welcomeLine(c.voice)}
+            </p>
+            {list(true)}
             <div className={s.ctas}>
               <button type="button" className={s.primary} onClick={() => closeWelcome(true)}>
                 Show me around
               </button>
               <button type="button" className={s.secondary} onClick={() => closeWelcome(false)}>
-                Take me to my workspace
+                Go to my workspace
               </button>
             </div>
           </div>
@@ -176,12 +194,12 @@ export function ArafCompanion(props: {
               </button>
             </header>
             <p className={s.pSay}>
-              {props.greeting}, {props.firstName}.{" "}
-              {actionCount > 0
-                ? `Here's what needs you${props.oldestDays && props.oldestDays > 0 ? `. The oldest has waited ${props.oldestDays} day${props.oldestDays === 1 ? "" : "s"}` : ""}.`
-                : "You're all caught up."}
+              <span className={s.voice}>
+                {props.greeting}, {props.firstName}
+              </span>
+              {briefingLine(c.voice, { action: actionCount, oldestDays: props.oldestDays })}
             </p>
-            {list}
+            {list(false)}
             <div className={s.modes} role="radiogroup" aria-label="How would you like help?">
               {MODES.map((m) => (
                 <button key={m.mode} type="button" role="radio" aria-checked={mode === m.mode} className={`${s.mode} ${mode === m.mode ? s.modeOn : ""}`} onClick={() => chooseMode(m.mode)}>
@@ -189,7 +207,7 @@ export function ArafCompanion(props: {
                 </button>
               ))}
             </div>
-            <p className={s.hint}>{MODES.find((m) => m.mode === mode)?.hint}</p>
+            <p className={s.hint}>{MODE_HINT[mode]}</p>
             <div className={s.pActions}>
               {props.role && (
                 <button type="button" className={s.primary} onClick={() => props.role && startTour(props.role)}>

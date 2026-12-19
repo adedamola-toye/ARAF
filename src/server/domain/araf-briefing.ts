@@ -55,7 +55,7 @@ export async function briefingFor(q: Db, staffId: string, now: Date, extra: Extr
   add("wakeelboost", extra.wakeelboost ?? 0, "WakeelBoost " + plural(extra.wakeelboost ?? 0, "item in your queue", "items in your queue"), "/wakeelboost", "action");
   add("altphones", extra.altphones ?? 0, "Altphones " + plural(extra.altphones ?? 0, "review waiting", "reviews waiting"), "/altphones", "action");
   add("drafts", a.drafts, plural(a.drafts, "draft to finish", "drafts to finish"), "/requests", "info");
-  add("elsewhere", a.elsewhere, plural(a.elsewhere, "request with reviewers, nothing needed from you", "requests with reviewers, nothing needed from you"), "/requests", "info");
+  add("elsewhere", a.elsewhere, plural(a.elsewhere, "request with reviewers", "requests with reviewers"), "/requests", "info");
   const oldestDays = t.oldest ? Math.max(0, Math.floor((now.getTime() - new Date(t.oldest).getTime()) / 86_400_000)) : null;
   return { items, oldestDays };
 }
