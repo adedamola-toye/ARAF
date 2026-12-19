@@ -1,4 +1,5 @@
 "use client";
+import { pct as fmtPct } from "@/lib/percent";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -119,7 +120,7 @@ export function WhatIf({ analysisId, principal, tenor }: { analysisId: string; p
             {r && (
               <div role="status" className="card" style={{ background: "var(--surface-2, transparent)" }}>
                 <p className="small" style={{ margin: 0 }}>
-                  <strong>{r.outcomeLabel}</strong> · repayment {naira(r.proposedMonthlyKobo)} a month · DSR {r.dsr.percent ? `${r.dsr.percent}%` : "—"} (limit {r.dsr.thresholdPercent ?? "—"}%)
+                  <strong>{r.outcomeLabel}</strong> · repayment {naira(r.proposedMonthlyKobo)} a month · DSR {r.dsr.percent ? `${fmtPct(r.dsr.percent)}%` : "—"} (limit {r.dsr.thresholdPercent ?? "—"}%)
                 </p>
                 <p className="small muted" style={{ margin: "4px 0 0" }}>
                   Maximum supported over {r.requested.tenorMonths ?? "—"} months: {naira(r.maxEligiblePrincipalKobo)}. Scenario only; nothing was saved.

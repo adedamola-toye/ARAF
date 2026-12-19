@@ -9,6 +9,7 @@ import { formatDuration, formatLagos } from "@/server/time";
 import { insuranceFundingQuote, insuranceInstruction, handledByDesk } from "@/server/domain/insurance";
 import type { AffordabilityOutput } from "@/server/domain/affordability";
 import { RETAIL_MILESTONES } from "./RetailCase";
+import { pct as fmtPct } from "@/lib/percent";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 type Task = NonNullable<Case["openTask"]>;
@@ -70,7 +71,7 @@ export async function RetailHeader({
         : byDesk
           ? "Don't process it. Just make sure the customer has credited this amount."
           : "You process it on this request";
-  const insChip = ins ? (ins.confirmed ? "Confirmed" : ins.noFunds ? "Waiting for funds" : byDesk ? "With the Insurance desk" : "With you") : "Quote";
+  const insChip = ins ? (ins.confirmed ? "Confirmed" : ins.noFunds ? "Waiting for funds" : byDesk ? "With the Insurance desk" : "With you") : "To fund";
 
   const activeDocs = c.documents.filter((d) => !d.superseded_at);
   const ended = ENDED.includes(app.stage);
@@ -161,7 +162,7 @@ export async function RetailHeader({
             <div className="rh-tile rh-peach">
               <span className="rh-ic"><Gauge {...ic} /></span>
               <span className="rh-tl">Preliminary DSR</span>
-              <span className="rh-tf tnum">{prelim?.dsr ? `${Number(prelim.dsr.percent)}%` : "—"}</span>
+              <span className="rh-tf tnum">{prelim?.dsr ? `${fmtPct(prelim.dsr.percent)}%` : "—"}</span>
               <span className="rh-tc">{prelim?.dsr ? (prelim.dsr.maxPercent ? (prelim.dsr.pass ? `Within the ${prelim.dsr.maxPercent}% threshold` : `Above the ${prelim.dsr.maxPercent}% threshold`) : "No threshold configured") : "No preliminary assessment yet"}</span>
             </div>
           </div>

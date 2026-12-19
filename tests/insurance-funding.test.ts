@@ -10,7 +10,8 @@ import { setCreditBureauForTests } from "@/server/altphones/integrations";
 import { TestBureau } from "@/server/demo/altphones-scenario";
 import { ctxFor } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
-import { insuranceFundingQuote, recordInsuranceFundingAdvice } from "@/server/domain/insurance";
+import { insuranceFundingQuote, recordInsuranceFundingAdvice, takafulLabel } from "@/server/domain/insurance";
+import { pct } from "@/lib/percent";
 import { auditLabel } from "@/lib/audit-events";
 
 const N = (n: number) => n * 100;
@@ -38,11 +39,23 @@ describe("insurance funding prompt", () => {
     // The Super Admin rate is used, not a fixed 1%.
     await db.query("UPDATE insurance_settings SET total_bp = 150 WHERE id = 1");
     expect((await insuranceFundingQuote(db, id))?.insuranceKobo).toBe(N(150_000));
+    // Staff see the Takaful rate and amount instead of the product's own insurance wording.
+    expect(await takafulLabel(db, id)).toBe("Takaful 1.5% · ₦150,000.00, funded by the customer");
   });
 
   it("asks for nothing when the insurance instruction is switched off", async () => {
     await db.query("UPDATE insurance_settings SET enabled = false WHERE id = 1");
     const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });
     expect(await insuranceFundingQuote(db, id)).toBeNull();
+    expect(await takafulLabel(db, id)).toBeNull();
+  });
+});
+
+describe("percentages as staff read them", () => {
+  it("drops trailing zeros and keeps real decimals", () => {
+    expect(pct("6.1500")).toBe("6.15");
+    expect(pct("5.1250")).toBe("5.125");
+    expect(pct("30.0000")).toBe("30");
+    expect(pct(null)).toBe("—");
   });
 });

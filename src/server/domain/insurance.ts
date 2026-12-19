@@ -859,3 +859,23 @@ export async function deskInsuranceState(
     ).rows[0] ?? null;
   return { byDesk, confirmed: c };
 }
+
+/**
+ * What staff see for "Insurance" on a request while the Takaful instruction is on: the percentage and amount the
+ * customer funds (on the approved amount once there is one, else the requested amount). Null when the instruction
+ * is off, so the product configuration's own wording applies.
+ */
+export async function takafulLabel(q: Db, appId: string): Promise<string | null> {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return null;
+  const app = (
+    await q.query<{ id: string; workflow: string; requested_amount_kobo: string | null }>(
+      "SELECT id, workflow, requested_amount_kobo FROM applications WHERE id = $1",
+      [appId],
+    )
+  ).rows[0];
+  if (!app) return null;
+  const amount = await approvedAmountKobo(q, app);
+  if (!amount) return null;
+  return `Takaful ${pct(s.total_bp)} · ${formatKobo(insuranceSplit(amount, s).totalKobo)}, funded by the customer`;
+}

@@ -1,3 +1,4 @@
+import { pct as fmtPct } from "@/lib/percent";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Cpu, Info } from "lucide-react";
 import { ROLE_LABELS, type Role } from "@/server/domain/roles";
@@ -671,7 +672,7 @@ function PrimarySummary({ r }: { r: Recommendation }) {
             <Row k={r.income.basis} v={money(r.income.monthlyKobo)} />
             <Row k={`Existing obligations (${r.obligations.source === "STATEMENTS" ? "from statements" : r.obligations.source === "DECLARED" ? "declared" : "none"})`} v={money(r.obligations.usedMonthlyKobo)} />
             <Row k="Proposed monthly repayment" v={money(r.proposedMonthlyKobo)} />
-            <Row k="Statement-analysis DSR (ARAF Statement Analysis income)" v={r.dsr.percent ? `${r.dsr.percent}% (limit ${r.dsr.thresholdPercent}%)` : "Not calculated"} strong />
+            <Row k="Statement-analysis DSR (ARAF Statement Analysis income)" v={r.dsr.percent ? `${fmtPct(r.dsr.percent)}% (limit ${r.dsr.thresholdPercent}%)` : "Not calculated"} strong />
             <Row k="Available monthly capacity" v={money(r.availableCapacityKobo)} />
             <Row k={`Maximum supported over ${r.requested.tenorMonths ?? "—"} months`} v={money(r.maxEligiblePrincipalKobo)} />
             <Row k="Recommended amount" v={money(r.recommendedPrincipalKobo)} strong />
@@ -1109,7 +1110,7 @@ export function FinancialIntelligenceCard({ s, href }: { s: FiState; href: strin
               <span className={`badge ${GRADE_BADGE[s.risk.grade]}`}>{s.risk.gradeLabel}</span>
             </>
           )}
-          {s.detail && r?.dsr.percent && <span className="muted"> · DSR {r.dsr.percent}%</span>}
+          {s.detail && r?.dsr.percent && <span className="muted"> · DSR {fmtPct(r.dsr.percent)}%</span>}
           {s.freshness?.current === false && (
             <>
               {" "}
