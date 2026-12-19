@@ -26,6 +26,9 @@ import { unreadCount } from "@/server/domain/notifications";
 import { onboardingDue } from "@/server/domain/onboarding";
 import { tourFor } from "@/lib/onboarding/tours";
 import { OnboardingRoot } from "@/components/Onboarding";
+import { ArafCompanion } from "@/components/ArafCompanion";
+import { ensureCompanion, experiencePrefs } from "@/server/domain/araf-team";
+import { briefingDueToday, briefingFor, greeting } from "@/server/domain/araf-briefing";
 import { executiveAccess } from "@/server/executive";
 import { crmNavCounts, crmPrincipal, isOversight } from "@/server/crm/core";
 import Link from "next/link";
@@ -45,7 +48,7 @@ const ic = { className: "icon", "aria-hidden": true } as const;
 const APPROVER_NAV_ROLES: readonly string[] = ["RBE", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "TEAM_LEAD", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "OUTLET_SERVICE_SUPERVISOR", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "CX_CREDIT_REVIEWER", "CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "INVOICE_CONFIRMATION_OFFICER"];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { session, roles } = await requireUser();
+  const { session, roles, ctx } = await requireUser();
   const theme = await themePreference();
   const ws = session.activeRole as Role | null;
   const queueCount = Number((await db.query("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = $1", [session.staffId])).rows[0].n);
@@ -81,6 +84,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Returned requests come first after the welcome guide; the daily summary waits for the next page load.
   const returns = welcomeDue ? [] : await pendingReturnPrompts(db, session.staffId);
   const summary = !welcomeDue && !returns.length && (await summaryDue(db, session.staffId, new Date())) ? await dailySummary(db, session.staffId, new Date()) : null;
+  // The ARAF Team companion (off until a Super Admin turns it on). It must never take the app down.
+  const team = (await isEnabled(db, "ARAF_TEAM"))
+    ? await (async () => {
+        const companion = await ensureCompanion(ctx);
+        if (!companion) return null;
+        const prefs = await experiencePrefs(db, session.staffId);
+        const now = new Date();
+        const brief = await briefingFor(db, session.staffId, now, { exceptions: pendingExceptions, wakeelboost: wbQueue, altphones: altReviewCount });
+        return { companion, prefs, brief, now, showWelcome: !prefs.welcomed_at, showBriefing: !!prefs.welcomed_at && briefingDueToday(prefs.last_briefing_at, now) };
+      })().catch((e) => {
+        console.error("[araf-team] companion unavailable", e instanceof Error ? e.message : "error");
+        return null;
+      })
+    : null;
   const perfTargets = await targetAccess(db, session.staffId);
   const showPerformance = roles.includes("RM") || roles.includes("TEAM_LEAD") || perfTargets.propose || perfTargets.approve;
   const showTracker = isAdmin || (retailScope?.kind === "ALL" && (await isEnabled(db, "REPAYMENT_TRACKER")));
@@ -624,9 +641,25 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </header>
       <main className="main" id="main">
         {children}
-        <OnboardingRoot role={tourRole} roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""} showWelcome={welcomeDue} tours={tours} />
-        {returns.length > 0 && <ReturnPromptDialog items={returns.map((r) => ({ ...r, returnedAt: formatLagos(r.returnedAt) }))} />}
-        {summary && (
+        <OnboardingRoot role={tourRole} roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""} showWelcome={welcomeDue && !team?.showWelcome} tours={tours} />
+        {team && (
+          <ArafCompanion
+            companion={{ name: team.companion.display_name, designation: team.companion.designation, avatar: team.companion.avatar_path, portrait: team.companion.portrait_path }}
+            firstName={session.fullName.split(/\s+/)[0]}
+            greeting={greeting(team.now)}
+            role={tourRole}
+            roleLabel={tourRole ? (ROLE_LABELS[tourRole as Role] ?? tourRole) : ""}
+            newToAraf={welcomeDue}
+            showWelcome={team.showWelcome}
+            showBriefing={team.showBriefing && !returns.length && !summary}
+            items={team.brief.items}
+            oldestDays={team.brief.oldestDays}
+            mode={team.prefs.guidance_mode}
+            minimised={team.prefs.companion_minimised}
+          />
+        )}
+        {returns.length > 0 && !team?.showWelcome && <ReturnPromptDialog items={returns.map((r) => ({ ...r, returnedAt: formatLagos(r.returnedAt) }))} />}
+        {summary && !team?.showWelcome && (
           <DailySummaryDialog name={session.fullName}>
             <PerformanceSummary s={summary} />
           </DailySummaryDialog>

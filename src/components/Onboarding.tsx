@@ -11,6 +11,8 @@ export interface RoleTour {
 }
 
 const START_EVENT = "araf:start-tour";
+/** Fired with `true` when a tour starts and `false` when it ends. */
+export const TOUR_STATE_EVENT = "araf:tour-state";
 /** Start a role's tour from anywhere (e.g. Help & Guides). */
 export function startTour(role: string) {
   window.dispatchEvent(new CustomEvent(START_EVENT, { detail: role }));
@@ -51,6 +53,12 @@ export function OnboardingRoot({ role, roleLabel, showWelcome, tours }: { role: 
     },
     [tours],
   );
+
+  // Lets the ARAF Team companion show that it is guiding while a tour runs.
+  const running = !!tour;
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(TOUR_STATE_EVENT, { detail: running }));
+  }, [running]);
 
   useEffect(() => {
     const h = (e: Event) => begin((e as CustomEvent<string>).detail);
