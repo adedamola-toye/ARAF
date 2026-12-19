@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { toActionError, type ActionState } from "../../_lib/action";
-import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, saveOfferPackDetails, type ProposalContent } from "@/server/domain/retail";
+import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, closeRequestAsAdmin, saveOfferPackDetails, type ProposalContent } from "@/server/domain/retail";
 import { submitApplication, performTaskAction } from "@/server/domain/workflow";
 import { proposeBeneficiary } from "@/server/domain/vendors";
 import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure, confirmTransactionConclusion } from "@/server/domain/retail-ops";
@@ -240,6 +240,16 @@ export async function withdrawAction(_p: ActionState, fd: FormData): Promise<Act
   try {
     await withdrawApplication(ctx, str(fd, "applicationId"), str(fd, "reason"));
     return { ok: true, message: "Request withdrawn.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function closeRequestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  try {
+    await closeRequestAsAdmin(ctx, str(fd, "applicationId"), str(fd, "reason"));
+    return { ok: true, message: "Request closed. Closure feedback is shown on the request.", nonce: Date.now() };
   } catch (e) {
     return toActionError(e);
   }

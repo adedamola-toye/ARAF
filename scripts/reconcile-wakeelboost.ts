@@ -30,18 +30,27 @@ const ARAF_ENV = process.env.ARAF_ENV_FILE ?? ".env";
 const WB_ENV = process.env.WB_ENV_FILE ?? ".env.wakeelboost-prod";
 const BATCH = 400;
 
-function loadEnv(file: string): Env {
+function loadEnv(file: string, prefix = ""): Env {
   const p = path.resolve(process.cwd(), file);
-  if (!existsSync(p)) throw new Error(`Missing env file ${file}`);
-  const out: Env = {};
-  for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
-    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-    if (!m || line.trim().startsWith("#")) continue;
-    let v = m[2];
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-    out[m[1]] = v;
+  if (existsSync(p)) {
+    const out: Env = {};
+    for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
+      const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+      if (!m || line.trim().startsWith("#")) continue;
+      let v = m[2];
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      out[m[1]] = v;
+    }
+    return out;
   }
-  return out;
+  const out: Env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (!prefix) out[k] = v;
+    else if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
+  }
+  if (out.DATABASE_URL) return out;
+  throw new Error(`Missing env file ${file} and no ${prefix}DATABASE_URL in the environment`);
 }
 function pgClient(raw: string): Client {
   const u = new URL(raw);
@@ -54,7 +63,7 @@ function key32(value: string, name: string): Buffer {
   return b;
 }
 const aEnv = loadEnv(ARAF_ENV);
-const wEnv = loadEnv(WB_ENV);
+const wEnv = loadEnv(WB_ENV, "WB_");
 const aDb = pgClient(aEnv.DATABASE_URL);
 const wDb = pgClient(wEnv.DATABASE_URL);
 
@@ -63,9 +72,11 @@ const wFieldKey = key32(wEnv.FIELD_ENCRYPTION_KEY, "WB FIELD_ENCRYPTION_KEY");
 const wPrevFieldKeys = (wEnv.FIELD_ENCRYPTION_KEYS_PREVIOUS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => key32(x, "WB previous field key"));
 const wHmacKey = key32(wEnv.APP_HMAC_KEY, "WB APP_HMAC_KEY");
 
-function decryptField(enc: string, keys: Buffer[]): string {
+const keyFp = (k: Buffer) => createHash("sha256").update(k).digest("hex").slice(0, 12);
+
+function decryptField(enc: string, keys: Buffer[], ctx = ""): string {
   const [v, iv, tag, ct] = enc.split(":");
-  if (v !== "v1") throw new Error(`Unknown field encryption version ${v}`);
+  if (v !== "v1") throw new Error(`Unknown field encryption version ${v}${ctx ? ` (${ctx})` : ""}`);
   let last: unknown;
   for (const key of keys) {
     try {
@@ -74,7 +85,8 @@ function decryptField(enc: string, keys: Buffer[]): string {
       return Buffer.concat([d.update(Buffer.from(ct, "base64")), d.final()]).toString("utf8");
     } catch (e) { last = e; }
   }
-  throw last instanceof Error ? last : new Error("decryption failed");
+  const reason = last instanceof Error ? last.message : "decryption failed";
+  throw new Error(`${reason}${ctx ? ` (${ctx})` : ""}; key fingerprints tried: [${keys.map(keyFp).join(", ")}]`);
 }
 function encryptField(plain: string, key: Buffer): string {
   const iv = randomBytes(12);
@@ -136,15 +148,21 @@ class Target {
     if (!rows.length) return 0;
     const cols = await this.columns(table);
     const json = await this.json(table);
-    const keys = Object.keys(rows[0]).filter((k) => cols.has(k) && rows[0][k] !== undefined);
+    const keySet = new Set<string>();
+    for (const r of rows) for (const k of Object.keys(r)) if (cols.has(k) && r[k] !== undefined) keySet.add(k);
+    const keys = [...keySet];
     if (!keys.length) return 0;
     let n = 0;
     for (let i = 0; i < rows.length; i += BATCH) {
       const chunk = rows.slice(i, i + BATCH);
       const params: unknown[] = [];
       const tuples = chunk.map((r) => `(${keys.map((k) => { const v = r[k] ?? null; params.push(v !== null && json.has(k) ? JSON.stringify(v) : v); return "$" + params.length; }).join(",")})`);
-      const res = await this.db.query(`INSERT INTO ${quoteIdent(table)} (${keys.map(quoteIdent).join(",")}) VALUES ${tuples.join(",")} ON CONFLICT DO NOTHING`, params);
-      n += res.rowCount ?? 0;
+      try {
+        const res = await this.db.query(`INSERT INTO ${quoteIdent(table)} (${keys.map(quoteIdent).join(",")}) VALUES ${tuples.join(",")} ON CONFLICT DO NOTHING`, params);
+        n += res.rowCount ?? 0;
+      } catch (e) {
+        throw new Error(`insert ${table} failed (${chunk.length} rows, sample id=${chunk[0]?.id}): ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     return n;
   }
@@ -152,7 +170,9 @@ class Target {
     if (!rows.length) return 0;
     const cols = await this.columns(table);
     const json = await this.json(table);
-    const keys = Object.keys(rows[0]).filter((k) => cols.has(k) && rows[0][k] !== undefined);
+    const keySet = new Set<string>();
+    for (const r of rows) for (const k of Object.keys(r)) if (cols.has(k) && r[k] !== undefined) keySet.add(k);
+    const keys = [...keySet];
     if (!keys.length) return 0;
     const updateCols = keys.filter((k) => k !== key && k !== "seq");
     let n = 0;
@@ -161,8 +181,12 @@ class Target {
       const params: unknown[] = [];
       const tuples = chunk.map((r) => `(${keys.map((k) => { const v = r[k] ?? null; params.push(v !== null && json.has(k) ? JSON.stringify(v) : v); return "$" + params.length; }).join(",")})`);
       const conflict = updateCols.length ? `DO UPDATE SET ${updateCols.map((k) => `${quoteIdent(k)} = EXCLUDED.${quoteIdent(k)}`).join(", ")}` : "DO NOTHING";
-      const res = await this.db.query(`INSERT INTO ${quoteIdent(table)} (${keys.map(quoteIdent).join(",")}) VALUES ${tuples.join(",")} ON CONFLICT (${quoteIdent(key)}) ${conflict}`, params);
-      n += res.rowCount ?? 0;
+      try {
+        const res = await this.db.query(`INSERT INTO ${quoteIdent(table)} (${keys.map(quoteIdent).join(",")}) VALUES ${tuples.join(",")} ON CONFLICT (${quoteIdent(key)}) ${conflict}`, params);
+        n += res.rowCount ?? 0;
+      } catch (e) {
+        throw new Error(`upsert ${table} failed (${chunk.length} rows, sample id=${chunk[0]?.id}): ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     return n;
   }
@@ -172,8 +196,12 @@ class Target {
       const chunk = values.slice(i, i + BATCH);
       const params: unknown[] = [];
       const tuples = chunk.map((v) => { params.push(v.id, v.value); return `($${params.length - 1}::uuid, $${params.length}::uuid)`; });
-      const res = await this.db.query(`UPDATE ${quoteIdent(table)} t SET ${quoteIdent(column)} = v.value FROM (VALUES ${tuples.join(",")}) AS v(id, value) WHERE t.id = v.id`, params);
-      n += res.rowCount ?? 0;
+      try {
+        const res = await this.db.query(`UPDATE ${quoteIdent(table)} t SET ${quoteIdent(column)} = v.value FROM (VALUES ${tuples.join(",")}) AS v(id, value) WHERE t.id = v.id`, params);
+        n += res.rowCount ?? 0;
+      } catch (e) {
+        throw new Error(`update ${table}.${column} failed (${chunk.length} rows, sample id=${chunk[0]?.id}): ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     return n;
   }
@@ -236,15 +264,153 @@ async function copyObjects() {
   return { copied, skipped, failed };
 }
 
+// ---------------------------------------------------------------- bulk source cache
+interface SourceData {
+  apps: Map<string, Row>;
+  versions: Map<string, Row[]>;
+  directors: Map<string, Row[]>;
+  tasks: Map<string, Row[]>;
+  decisions: Map<string, Row[]>;
+  corrections: Map<string, Row[]>;
+  assessments: Map<string, Row[]>;
+  reminders: Map<string, Row[]>;
+  documents: Map<string, Row[]>;
+  disbursements: Map<string, Row[]>;
+  instalments: Map<string, Row[]>;
+  closures: Map<string, Row[]>;
+  assignmentChanges: Map<string, Row[]>;
+}
+const emptySource = (): SourceData => ({
+  apps: new Map(), versions: new Map(), directors: new Map(), tasks: new Map(), decisions: new Map(), corrections: new Map(),
+  assessments: new Map(), reminders: new Map(), documents: new Map(), disbursements: new Map(), instalments: new Map(), closures: new Map(), assignmentChanges: new Map(),
+});
+const srcCache: Record<"a" | "w", SourceData> = { a: emptySource(), w: emptySource() };
+function groupRows(rows: Row[], key: string): Map<string, Row[]> {
+  const out = new Map<string, Row[]>();
+  for (const r of rows) {
+    const k = String(r[key]);
+    const list = out.get(k);
+    if (list) list.push(r); else out.set(k, [r]);
+  }
+  return out;
+}
+async function preloadSource(src: "a" | "w", ids: string[]): Promise<void> {
+  const cache = srcCache[src];
+  for (const m of Object.values(cache)) m.clear();
+  if (!ids.length) return;
+  const db = src === "a" ? aDb : wDb;
+  const apps = (await db.query("SELECT * FROM applications WHERE id = ANY($1::uuid[])", [ids])).rows;
+  for (const r of apps) cache.apps.set(r.id, r);
+  cache.versions = groupRows((await db.query("SELECT * FROM application_versions WHERE application_id = ANY($1::uuid[]) ORDER BY version_no", [ids])).rows, "application_id");
+  cache.directors = groupRows(
+    (await db.query("SELECT d.* FROM application_directors d JOIN application_versions v ON v.id=d.version_id WHERE v.application_id = ANY($1::uuid[]) ORDER BY d.version_id, d.position", [ids])).rows,
+    "version_id",
+  );
+  cache.tasks = groupRows((await db.query("SELECT * FROM tasks WHERE application_id = ANY($1::uuid[]) ORDER BY seq", [ids])).rows, "application_id");
+  cache.decisions = groupRows((await db.query("SELECT * FROM decisions WHERE application_id = ANY($1::uuid[]) ORDER BY seq", [ids])).rows, "application_id");
+  cache.corrections = groupRows((await db.query("SELECT * FROM corrections WHERE application_id = ANY($1::uuid[]) ORDER BY seq", [ids])).rows, "application_id");
+  cache.assessments = groupRows((await db.query("SELECT * FROM credit_assessments WHERE application_id = ANY($1::uuid[]) ORDER BY created_at", [ids])).rows, "application_id");
+  cache.reminders = groupRows((await db.query("SELECT * FROM reminders WHERE application_id = ANY($1::uuid[]) ORDER BY sent_at", [ids])).rows, "application_id");
+  cache.documents = groupRows((await db.query("SELECT * FROM documents WHERE application_id = ANY($1::uuid[]) ORDER BY uploaded_at", [ids])).rows, "application_id");
+  cache.disbursements = groupRows((await db.query("SELECT * FROM disbursements WHERE application_id = ANY($1::uuid[]) ORDER BY recorded_at", [ids])).rows, "application_id");
+  cache.instalments = groupRows((await db.query("SELECT * FROM repayment_instalments WHERE application_id = ANY($1::uuid[]) ORDER BY seq", [ids])).rows, "application_id");
+  cache.closures = groupRows((await db.query("SELECT * FROM closure_events WHERE application_id = ANY($1::uuid[]) ORDER BY completed_at", [ids])).rows, "application_id");
+  cache.assignmentChanges = groupRows(
+    (await db.query("SELECT ac.*, t.application_id FROM assignment_changes ac JOIN tasks t ON t.id=ac.task_id WHERE t.application_id = ANY($1::uuid[])", [ids])).rows,
+    "application_id",
+  );
+}
+
+// ---------------------------------------------------------------- customers
+const aCustomers = new Map<string, Row>();
+const wCustomers = new Map<string, Row>();
+async function loadCustomers() {
+  aCustomers.clear(); wCustomers.clear();
+  for (const r of (await aDb.query("SELECT * FROM customers")).rows) aCustomers.set(r.id, r);
+  for (const r of (await wDb.query("SELECT * FROM customers")).rows) wCustomers.set(r.id, r);
+}
+
+// ---------------------------------------------------------------- bulk target state & writes
+interface TargetDocs {
+  ids: Set<string>;
+  used: Set<string>;
+  maxVersion: Map<string, number>;
+}
+interface TargetState {
+  versions: Map<string, Row[]>;
+  openTasks: Map<string, string[]>;
+  docs: Map<string, TargetDocs>;
+}
+const emptyTargetState = (): TargetState => ({ versions: new Map(), openTasks: new Map(), docs: new Map() });
+const targetCache: Record<"a" | "w", TargetState> = { a: emptyTargetState(), w: emptyTargetState() };
+async function preloadTarget(tag: "a" | "w", ids: string[]): Promise<void> {
+  const db = tag === "a" ? aDb : wDb;
+  if (!ids.length) return;
+  targetCache[tag].versions = groupRows((await db.query("SELECT id, application_id, version_no FROM application_versions WHERE application_id = ANY($1::uuid[]) ORDER BY version_no", [ids])).rows, "application_id");
+  const open = await db.query("SELECT id, application_id FROM tasks WHERE application_id = ANY($1::uuid[]) AND status='OPEN'", [ids]);
+  const openMap = new Map<string, string[]>();
+  for (const r of open.rows) {
+    const list = openMap.get(r.application_id) ?? [];
+    list.push(r.id);
+    openMap.set(r.application_id, list);
+  }
+  targetCache[tag].openTasks = openMap;
+  const docs = await db.query("SELECT id, application_id, slot, version_no FROM documents WHERE application_id = ANY($1::uuid[])", [ids]);
+  const docMap = new Map<string, TargetDocs>();
+  for (const r of docs.rows) {
+    let entry = docMap.get(r.application_id);
+    if (!entry) { entry = { ids: new Set(), used: new Set(), maxVersion: new Map() }; docMap.set(r.application_id, entry); }
+    entry.ids.add(r.id);
+    const slot = String(r.slot ?? "");
+    const vno = Number(r.version_no ?? 0);
+    entry.used.add(`${slot}|${vno}`);
+    entry.maxVersion.set(slot, Math.max(entry.maxVersion.get(slot) ?? 0, vno));
+  }
+  targetCache[tag].docs = docMap;
+}
+
+interface BatchState {
+  appInserts: Row[];
+  taskCancels: { id: string; at: unknown }[];
+  versions: Row[];
+  dirs: Row[];
+  tasks: Row[];
+  decisions: Row[];
+  corrections: Row[];
+  corrParents: { id: string; value: string }[];
+  assessments: Row[];
+  reminders: Row[];
+  assignmentChanges: Row[];
+  docUpdates: { id: string; superseded_at: unknown; superseded_by: string | null; scan_status: string; scan_detail: unknown }[];
+  documents: Row[];
+  docSup: { id: string; value: string }[];
+  disbursements: Row[];
+  instalments: Row[];
+  closures: Row[];
+  restores: { id: string; cv: string | null; ac: string | null }[];
+}
+const emptyBatch = (): BatchState => ({
+  appInserts: [], taskCancels: [], versions: [], dirs: [], tasks: [], decisions: [], corrections: [], corrParents: [], assessments: [],
+  reminders: [], assignmentChanges: [], docUpdates: [], documents: [], docSup: [], disbursements: [], instalments: [], closures: [], restores: [],
+});
+
 // ---------------------------------------------------------------- staff & roles
 const aStaffAll = new Map<string, { id: string; email: string }>();
 const wStaffAll = new Map<string, { id: string; email: string }>();
 const wStaffByEmail = new Map<string, string>();
 const aStaffByEmail = new Map<string, string>();
+const activeRolesByStaff = { a: new Map<string, Row[]>(), w: new Map<string, Row[]>() };
 
 async function loadStaff() {
   for (const r of (await aDb.query("SELECT id, email FROM staff")).rows) { aStaffAll.set(r.id, r); aStaffByEmail.set(r.email, r.id); }
   for (const r of (await wDb.query("SELECT id, email FROM staff")).rows) { wStaffAll.set(r.id, r); wStaffByEmail.set(r.email, r.id); }
+  for (const [tag, db] of [["a", aDb], ["w", wDb]] as const) {
+    for (const r of (await db.query("SELECT * FROM role_assignments WHERE active")).rows) {
+      const list = activeRolesByStaff[tag].get(r.staff_id) ?? [];
+      list.push(r);
+      activeRolesByStaff[tag].set(r.staff_id, list);
+    }
+  }
 }
 /** Ensure every referenced source staff member exists in the target; returns source->target map. */
 async function ensureStaff(src: "a" | "w", ids: (string | null | undefined)[]): Promise<Map<string, string>> {
@@ -271,7 +437,7 @@ async function ensureStaff(src: "a" | "w", ids: (string | null | undefined)[]): 
       const newId = src === "a" ? randomUUID() : (dstAll.has(r.id) ? randomUUID() : r.id);
       const targetId = newId;
       map.set(r.id, targetId);
-      created.push({ ...r, id: targetId });
+      created.push({ ...r, id: targetId, created_by: null });
       if (src === "a") wStaffAll.set(targetId, { id: targetId, email: r.email }); else aStaffAll.set(targetId, { id: targetId, email: r.email });
       dstByEmail.set(r.email, targetId);
       srcByEmail.set(r.email, r.id);
@@ -281,7 +447,7 @@ async function ensureStaff(src: "a" | "w", ids: (string | null | undefined)[]): 
   }
   // Ensure active role assignments exist in target for referenced staff.
   const dstT = src === "a" ? wTarget : aTarget;
-  const roleRows = (await srcDb.query("SELECT * FROM role_assignments WHERE staff_id = ANY($1::uuid[]) AND active", [wanted])).rows;
+  const roleRows = wanted.flatMap((id) => activeRolesByStaff[src].get(id) ?? []);
   const roleInserts: Row[] = [];
   const dstTag = src === "a" ? "w" : "a";
   const roleCache: Set<string> | undefined = (globalThis as any).__roleCache?.get(dstTag);
@@ -301,51 +467,59 @@ async function identityForApp(src: "a" | "w", app: Row): Promise<{ type: string;
   if (!app.customer_id) return null;
   const db = src === "a" ? aDb : wDb;
   const keys = src === "a" ? [aFieldKey] : [wFieldKey, ...wPrevFieldKeys];
-  const v = (await db.query("SELECT * FROM application_versions WHERE application_id=$1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
+  const cached = srcCache[src].versions.get(app.id);
+  const v = cached?.length ? cached[cached.length - 1] : (await db.query("SELECT * FROM application_versions WHERE application_id=$1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
   let identity: string | null = null;
   if (app.applicant_type === "LIMITED") {
     const reg = String(v?.data?.registrationNumber ?? "").trim().toUpperCase();
     identity = reg ? `RC:${reg}` : null;
   } else if (v?.bvn_enc) {
-    identity = `BVN:${decryptField(v.bvn_enc, keys)}`;
+    identity = `BVN:${decryptField(v.bvn_enc, keys, `ARAF ${app.ref ?? app.id} version ${v.version_no ?? "?"} bvn_enc`)}`;
   }
   return { type: app.applicant_type, identity };
 }
 
+let wCustomerByHash: Map<string, string> | null = null;
 async function copyCustomerToW(apps: Row[]): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   const ids = [...new Set(apps.map((a) => a.customer_id).filter(Boolean))];
   if (!ids.length) return map;
-  const customers = (await aDb.query("SELECT * FROM customers WHERE id = ANY($1::uuid[])", [ids])).rows;
-  const byHash = new Map((await wDb.query("SELECT id, identity_hash FROM customers WHERE identity_hash IS NOT NULL")).rows.map((c) => [c.identity_hash as string, c.id as string]));
-  const existingById = new Set((await wDb.query("SELECT id FROM customers WHERE id = ANY($1::uuid[])", [ids])).rows.map((c) => c.id as string));
+  if (!wCustomerByHash) {
+    wCustomerByHash = new Map();
+    for (const c of wCustomers.values()) if (c.identity_hash) wCustomerByHash.set(c.identity_hash, c.id);
+  }
+  const byHash = wCustomerByHash;
   const toInsert: Row[] = [];
-  for (const c of customers) {
+  for (const id of ids) {
+    const c = aCustomers.get(id);
+    if (!c) continue;
     const app = apps.find((x) => x.customer_id === c.id);
     const ident = app ? await identityForApp("a", app) : null;
     const hash = ident?.identity ? hmacWith(wHmacKey, ident.identity) : null;
     const hit = hash ? byHash.get(hash) : null;
     if (hit) { map.set(c.id, hit); continue; }
-    const newId = existingById.has(c.id) ? randomUUID() : c.id;
+    const newId = wCustomers.has(c.id) ? randomUUID() : c.id;
     map.set(c.id, newId);
     if (hash) byHash.set(hash, newId);
-    toInsert.push({ ...c, id: newId, identity_hash: hash });
+    const row = { ...c, id: newId, identity_hash: hash };
+    wCustomers.set(newId, row);
+    toInsert.push(row);
   }
   if (toInsert.length) await wTarget.insert("customers", toInsert);
   return map;
 }
 
 /** Re-encrypt version/director identifiers and recompute material digest for the opposite database. */
-function convertVersion(v: Row, directors: Row[], src: "a" | "w", applicantType: string, staffMap: Map<string, string>): { version: Row; dirs: Row[] } {
+function convertVersion(v: Row, directors: Row[], src: "a" | "w", applicantType: string, staffMap: Map<string, string>, ctx: string): { version: Row; dirs: Row[] } {
   const srcKeys = src === "a" ? [aFieldKey] : [wFieldKey, ...wPrevFieldKeys];
   const dstKey = src === "a" ? wFieldKey : aFieldKey;
-  const bvn = v.bvn_enc ? decryptField(v.bvn_enc, srcKeys) : null;
-  const tin = v.tin_enc ? decryptField(v.tin_enc, srcKeys) : null;
-  const nin = src === "w" && v.nin_enc ? decryptField(v.nin_enc, srcKeys) : null;
+  const bvn = v.bvn_enc ? decryptField(v.bvn_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) bvn_enc`) : null;
+  const tin = v.tin_enc ? decryptField(v.tin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) tin_enc`) : null;
+  const nin = src === "w" && v.nin_enc ? decryptField(v.nin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} (${v.id}) nin_enc`) : null;
   const dirsPlain = directors.map((d) => ({
     fullName: d.full_name,
-    bvn: d.bvn_enc ? decryptField(d.bvn_enc, srcKeys) : "",
-    nin: src === "w" && d.nin_enc ? decryptField(d.nin_enc, srcKeys) : null,
+    bvn: d.bvn_enc ? decryptField(d.bvn_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} director pos ${d.position ?? "?"} (${d.id}) bvn_enc`) : "",
+    nin: src === "w" && d.nin_enc ? decryptField(d.nin_enc, srcKeys, `${ctx} version ${v.version_no ?? "?"} director pos ${d.position ?? "?"} (${d.id}) nin_enc`) : null,
   }));
   const digest = v.material_digest
     ? (src === "a"
@@ -380,44 +554,81 @@ function decisionKind(d: Row): string {
   return "OPERATIONAL";
 }
 
+const activeTemplateCache = new Map<"a" | "w", { rows: Row[]; hasDocType: boolean }>();
+const sourceTemplateCache = new Map<string, Row | null>();
 async function targetOfferTemplate(src: "a" | "w", applicantType: string, templateId: string | null): Promise<string | null> {
-  if (!templateId) return null;
   const srcDb = src === "a" ? aDb : wDb;
-  const t = (await srcDb.query("SELECT applicant_type, doc_type FROM offer_templates WHERE id=$1", [templateId]).catch(() => ({ rows: [] }))).rows[0];
-  if (!t) {
-    const dstDb = src === "a" ? wDb : aDb;
-    const h = (await dstDb.query("SELECT id FROM offer_templates WHERE status='ACTIVE' AND coalesce(applicant_type,$2)=$2 LIMIT 1", [null, applicantType]).catch(() => ({ rows: [] }))).rows[0];
-    return h?.id ?? null;
-  }
   const dstDb = src === "a" ? wDb : aDb;
-  const docType = t.doc_type ?? "OFFER_LETTER";
-  const row = (await dstDb.query("SELECT id FROM offer_templates WHERE status='ACTIVE' AND coalesce(applicant_type,$2)=$2 AND coalesce(doc_type,$3)=$3 LIMIT 1", [null, t.applicant_type ?? applicantType, docType]).catch(() => ({ rows: [] }))).rows[0];
-  return row?.id ?? null;
+  const srcTarget = src === "a" ? aTarget : wTarget;
+  const dstTarget = src === "a" ? wTarget : aTarget;
+  const srcCols = await srcTarget.columns("offer_templates");
+  const dstCols = await dstTarget.columns("offer_templates");
+  let t: Row | undefined;
+  if (templateId) {
+    const cacheKey = `${src}:${templateId}`;
+    if (sourceTemplateCache.has(cacheKey)) {
+      t = sourceTemplateCache.get(cacheKey) ?? undefined;
+    } else {
+      const fields = ["id", "name", "format", "applicant_type", ...(srcCols.has("doc_type") ? ["doc_type"] : [])];
+      t = (await srcDb.query(`SELECT ${fields.join(", ")} FROM offer_templates WHERE id=$1`, [templateId])).rows[0];
+      sourceTemplateCache.set(cacheKey, t ?? null);
+    }
+  }
+  let dstCache = activeTemplateCache.get(src === "a" ? "w" : "a");
+  if (!dstCache) {
+    const active = dstCols.has("doc_type") ? "doc_type" : "NULL::text AS doc_type";
+    const rows = (
+      await dstDb.query(`SELECT id, name, format, applicant_type, ${active} FROM offer_templates WHERE status='ACTIVE' ORDER BY activated_at DESC NULLS LAST, created_at DESC`)
+    ).rows as Row[];
+    dstCache = { rows, hasDocType: dstCols.has("doc_type") };
+    activeTemplateCache.set(src === "a" ? "w" : "a", dstCache);
+  }
+  const dstTemplates = dstCache.rows;
+  if (!t) {
+    let candidate = applicantType ? dstTemplates.find((x) => x.applicant_type === applicantType) : undefined;
+    candidate ??= dstTemplates.find((x) => x.doc_type === "OFFER_LETTER") ?? dstTemplates[0];
+    return candidate?.id ?? null;
+  }
+  const wantName = String(t.name ?? "").trim().toLowerCase();
+  const wantDocType = t.doc_type ?? "OFFER_LETTER";
+  const matches =
+    dstTemplates.find(
+      (x) =>
+        String(x.name ?? "").trim().toLowerCase() === wantName &&
+        (x.format ?? null) === (t.format ?? null) &&
+        (x.applicant_type ?? null) === (t.applicant_type ?? null) &&
+        (!dstCache!.hasDocType || (x.doc_type ?? "OFFER_LETTER") === wantDocType),
+    ) ??
+    dstTemplates.find((x) => (x.applicant_type ?? null) === (t.applicant_type ?? applicantType) && (!dstCache!.hasDocType || (x.doc_type ?? "OFFER_LETTER") === wantDocType)) ??
+    dstTemplates.find((x) => (x.applicant_type ?? null) === (t.applicant_type ?? applicantType)) ??
+    (t.applicant_type || applicantType ? dstTemplates.find((x) => x.doc_type === "OFFER_LETTER" && x.applicant_type) : undefined);
+  return matches?.id ?? null;
 }
 
 /** Copy one application aggregate from source DB into target DB (new rows; existing rows for shared apps are upserted). */
-async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }): Promise<{ inserted: Record<string, number> }> {
+async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }, batch: BatchState): Promise<{ inserted: Record<string, number> }> {
   const srcDb = src === "a" ? aDb : wDb;
   const dstDb = src === "a" ? wDb : aDb;
+  const dstTag: "a" | "w" = src === "a" ? "w" : "a";
   const dstT = src === "a" ? wTarget : aTarget;
   const inserted: Record<string, number> = {};
   const bump = (k: string, n: number) => { if (n) inserted[k] = (inserted[k] ?? 0) + n; };
 
-  const app = (await srcDb.query("SELECT * FROM applications WHERE id=$1", [appId])).rows[0];
+  const cache = srcCache[src];
+  const app = cache.apps.get(appId) ?? (await srcDb.query("SELECT * FROM applications WHERE id=$1", [appId])).rows[0];
   if (!app) throw new Error(`Application ${appId} missing in source ${src}`);
-  const versions = (await srcDb.query("SELECT * FROM application_versions WHERE application_id=$1 ORDER BY version_no", [appId])).rows;
-  const versionIds = versions.map((v) => v.id);
-  const directors = versionIds.length ? (await srcDb.query("SELECT * FROM application_directors WHERE version_id = ANY($1::uuid[]) ORDER BY version_id, position", [versionIds])).rows : [];
-  const tasks = (await srcDb.query("SELECT * FROM tasks WHERE application_id=$1 ORDER BY seq", [appId])).rows;
-  const decisions = (await srcDb.query("SELECT * FROM decisions WHERE application_id=$1 ORDER BY seq", [appId])).rows;
-  const corrections = (await srcDb.query("SELECT * FROM corrections WHERE application_id=$1 ORDER BY seq", [appId])).rows;
-  const assessments = (await srcDb.query("SELECT * FROM credit_assessments WHERE application_id=$1 ORDER BY created_at", [appId])).rows;
-  const reminders = (await srcDb.query("SELECT * FROM reminders WHERE application_id=$1 ORDER BY sent_at", [appId])).rows;
-  const documents = (await srcDb.query("SELECT * FROM documents WHERE application_id=$1 ORDER BY uploaded_at", [appId])).rows;
-  const disbursements = (await srcDb.query("SELECT * FROM disbursements WHERE application_id=$1", [appId])).rows;
-  const instalments = (await srcDb.query("SELECT * FROM repayment_instalments WHERE application_id=$1 ORDER BY seq", [appId])).rows;
-  const closures = (await srcDb.query("SELECT * FROM closure_events WHERE application_id=$1", [appId])).rows;
-  const assignmentChanges = (await srcDb.query("SELECT ac.* FROM assignment_changes ac JOIN tasks t ON t.id=ac.task_id WHERE t.application_id=$1", [appId]).catch(() => ({ rows: [] }))).rows;
+  const versions = cache.versions.get(appId) ?? (await srcDb.query("SELECT * FROM application_versions WHERE application_id=$1 ORDER BY version_no", [appId])).rows;
+  const directors = versions.flatMap((v) => cache.directors.get(v.id) ?? []);
+  const tasks = cache.tasks.get(appId) ?? (await srcDb.query("SELECT * FROM tasks WHERE application_id=$1 ORDER BY seq", [appId])).rows;
+  const decisions = cache.decisions.get(appId) ?? (await srcDb.query("SELECT * FROM decisions WHERE application_id=$1 ORDER BY seq", [appId])).rows;
+  const corrections = cache.corrections.get(appId) ?? (await srcDb.query("SELECT * FROM corrections WHERE application_id=$1 ORDER BY seq", [appId])).rows;
+  const assessments = cache.assessments.get(appId) ?? (await srcDb.query("SELECT * FROM credit_assessments WHERE application_id=$1 ORDER BY created_at", [appId])).rows;
+  const reminders = cache.reminders.get(appId) ?? (await srcDb.query("SELECT * FROM reminders WHERE application_id=$1 ORDER BY sent_at", [appId])).rows;
+  const documents = cache.documents.get(appId) ?? (await srcDb.query("SELECT * FROM documents WHERE application_id=$1 ORDER BY uploaded_at", [appId])).rows;
+  const disbursements = cache.disbursements.get(appId) ?? (await srcDb.query("SELECT * FROM disbursements WHERE application_id=$1", [appId])).rows;
+  const instalments = cache.instalments.get(appId) ?? (await srcDb.query("SELECT * FROM repayment_instalments WHERE application_id=$1 ORDER BY seq", [appId])).rows;
+  const closures = cache.closures.get(appId) ?? (await srcDb.query("SELECT * FROM closure_events WHERE application_id=$1", [appId])).rows;
+  const assignmentChanges = cache.assignmentChanges.get(appId) ?? [];
 
   const staffIds: (string | null | undefined)[] = [
     app.initiator_id, app.selected_rbe_id, app.endorser_id, app.first_reviewer_id, app.second_reviewer_id, app.pack_co3_id, app.do1_id, app.do2_id,
@@ -440,11 +651,24 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }):
     const cmap = await copyCustomerToW([app]);
     customerId = app.customer_id ? cmap.get(app.customer_id) ?? null : null;
   }
-  const templateId = await targetOfferTemplate(src, app.applicant_type, app.offer_template_id);
+  const templateId = app.offer_template_id ? await targetOfferTemplate(src, app.applicant_type, app.offer_template_id) : null;
+
+  const targetStatus = (value: string): string =>
+    dstDb === wDb && ["COMPLETED", "WITHDRAWN", "EXPIRED"].includes(value) ? "CLOSED" : value;
+  const targetInitiatorRole = (value: string): string => {
+    if (dstDb !== wDb) return value;
+    const allowed = ["RM", "ANM", "MERCHANT_OFFICER", "MERCHANT_OFFICER_LEAD", "MERCHANT_HEAD"];
+    if (allowed.includes(value)) return value;
+    if (value === "MERCHANT_OFFICER_HEAD" || value === "UNIT_HEAD") return "MERCHANT_HEAD";
+    if (value === "TEAM_LEAD") return "MERCHANT_OFFICER_LEAD";
+    return "ANM";
+  };
 
   // Application row.
   const appRow: Row = {
     ...app,
+    status: targetStatus(app.status),
+    initiator_role: targetInitiatorRole(app.initiator_role),
     ...(src === "a" && opts.isNew ? { ref: (globalThis as any).__aToWRef?.get(appId) ?? app.ref } : {}),
     initiator_id: m(app.initiator_id)!,
     customer_id: customerId,
@@ -467,13 +691,14 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }):
     cx_reviewer_id: m(app.cx_reviewer_id),
     pdo_id: m(app.pdo_id),
     routing_unit_head_id: m(app.routing_unit_head_id),
-    offer_template_id: templateId ?? app.offer_template_id ?? null,
+    offer_template_id: templateId ?? (opts.isNew ? null : undefined),
     current_version_id: null,
     active_correction_id: null,
   };
   if (opts.isNew) {
     delete appRow.workflow;
-    bump("applications", await dstT.insert("applications", [appRow]));
+    batch.appInserts.push(appRow);
+    bump("applications", 1);
   } else {
     // Only update columns that exist in the target; preserve target-only product/workflow columns and identity.
     const cols = await dstT.columns("applications");
@@ -488,25 +713,38 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }):
     if (sets.length) await dstDb.query(`UPDATE applications SET ${sets.join(", ")} WHERE id = $1`, params);
   }
 
-  // Versions and directors.
-  const existingVersions = new Set((await dstDb.query("SELECT id FROM application_versions WHERE application_id=$1", [appId])).rows.map((r) => r.id as string));
+  // Versions and directors. The two databases may have diverged numbering for a shared case, so an
+  // incoming version whose version_no is already taken is appended at the next free number.
+  const targetVersions = targetCache[dstTag].versions.get(appId) ?? [];
+  const existingVersions = new Set(targetVersions.map((r) => r.id as string));
+  const usedVersionNos = new Set(targetVersions.map((r) => Number(r.version_no)));
+  let maxVersionNo = targetVersions.reduce((m, r) => Math.max(m, Number(r.version_no)), 0);
   const newVersions: Row[] = [], newDirs: Row[] = [];
   for (const v of versions) {
     if (existingVersions.has(v.id)) continue;
     const dirs = directors.filter((d) => d.version_id === v.id);
-    const c = convertVersion(v, dirs, src, app.applicant_type, map);
+    const c = convertVersion(v, dirs, src, app.applicant_type, map, `${src === "a" ? "ARAF" : "WB"} ${app.ref ?? appId}`);
+    let vno = Number(c.version.version_no);
+    if (usedVersionNos.has(vno)) {
+      vno = ++maxVersionNo;
+      while (usedVersionNos.has(vno)) vno = ++maxVersionNo;
+      c.version.version_no = vno;
+    }
+    usedVersionNos.add(vno);
+    maxVersionNo = Math.max(maxVersionNo, vno);
     newVersions.push(c.version);
     newDirs.push(...c.dirs);
   }
-  if (newVersions.length) bump("application_versions", await dstT.insert("application_versions", newVersions));
-  if (newDirs.length) bump("application_directors", await dstT.insert("application_directors", newDirs));
+  if (newVersions.length) { batch.versions.push(...newVersions); bump("application_versions", newVersions.length); }
+  if (newDirs.length) { batch.dirs.push(...newDirs); bump("application_directors", newDirs.length); }
 
   // Tasks: upsert source tasks and cancel target-only open tasks.
   const srcTaskIds = new Set(tasks.map((t) => t.id));
-  const dstOpenTasks = (await dstDb.query("SELECT id FROM tasks WHERE application_id=$1 AND status='OPEN'", [appId])).rows;
-  for (const t of dstOpenTasks) if (!srcTaskIds.has(t.id)) await dstDb.query("UPDATE tasks SET status='CANCELLED', completed_at=$2, outcome='SUPERSEDED' WHERE id=$1", [t.id, app.updated_at]);
+  for (const taskId of targetCache[dstTag].openTasks.get(appId) ?? []) {
+    if (!srcTaskIds.has(taskId)) batch.taskCancels.push({ id: taskId, at: app.updated_at });
+  }
   const taskRows = tasks.map((t) => ({ ...t, seq: undefined, assignee_id: m(t.assignee_id), completed_by: m(t.completed_by), version_id: t.version_id ?? null }));
-  bump("tasks", await dstT.upsert("tasks", taskRows));
+  if (taskRows.length) { batch.tasks.push(...taskRows); bump("tasks", taskRows.length); }
 
   // Decisions (immutable; insert missing only). ARAF's decisions table needs decision_kind.
   const decRows = decisions.map((d) => ({
@@ -517,34 +755,55 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }):
     assessment_id: d.assessment_id ?? null,
     ...(src === "w" ? { decision_kind: decisionKind(d) } : {}),
   }));
-  bump("decisions", await dstT.insert("decisions", decRows));
+  if (decRows.length) { batch.decisions.push(...decRows); bump("decisions", decRows.length); }
 
   // Corrections.
   const corrRows = corrections.map((c) => ({ ...c, seq: undefined, parent_id: null, from_assignee_id: m(c.from_assignee_id), requested_by: m(c.requested_by)!, recipient_id: src === "a" ? undefined : null }));
-  bump("corrections", await dstT.upsert("corrections", corrRows));
+  if (corrRows.length) { batch.corrections.push(...corrRows); bump("corrections", corrRows.length); }
   const corrParents = corrections.filter((c) => c.parent_id).map((c) => ({ id: c.id, value: c.parent_id }));
-  if (corrParents.length) await dstT.updateByValues("corrections", "parent_id", corrParents);
+  if (corrParents.length) batch.corrParents.push(...corrParents);
 
   // Assessments, reminders, assignment changes.
-  bump("credit_assessments", await dstT.upsert("credit_assessments", assessments.map((a) => ({ ...a, assessor_id: m(a.assessor_id)!, pricing_settings_id: null }))));
-  bump("reminders", await dstT.insert("reminders", reminders.map((r) => ({ ...r, sent_by: m(r.sent_by)! }))));
-  bump("assignment_changes", await dstT.insert("assignment_changes", assignmentChanges.map((c) => ({ ...c, from_staff_id: m(c.from_staff_id), to_staff_id: m(c.to_staff_id), changed_by: m(c.changed_by) }))));
+  const assessRows = assessments.map((a) => ({ ...a, assessor_id: m(a.assessor_id)!, pricing_settings_id: null }));
+  if (assessRows.length) { batch.assessments.push(...assessRows); bump("credit_assessments", assessRows.length); }
+  const reminderRows = reminders.map((r) => ({ ...r, sent_by: m(r.sent_by)! }));
+  if (reminderRows.length) { batch.reminders.push(...reminderRows); bump("reminders", reminderRows.length); }
+  const assignRows = assignmentChanges.map((c) => ({ ...c, from_staff_id: m(c.from_staff_id), to_staff_id: m(c.to_staff_id), changed_by: m(c.changed_by) }));
+  if (assignRows.length) { batch.assignmentChanges.push(...assignRows); bump("assignment_changes", assignRows.length); }
 
   // Documents metadata + file copy list.
-  const existingDocIds = new Set((await dstDb.query("SELECT id FROM documents WHERE application_id=$1", [appId])).rows.map((r) => r.id as string));
+  const targetDocs = targetCache[dstTag].docs.get(appId) ?? { ids: new Set<string>(), used: new Set<string>(), maxVersion: new Map<string, number>() };
+  const existingDocIds = targetDocs.ids;
   const newDocs: Row[] = [];
+  const docCols = await dstT.columns("documents");
   for (const d of documents) {
     if (existingDocIds.has(d.id)) {
       // Keep supersession/scan state aligned with the newer source for shared documents.
-      if (!opts.isNew) {
-        const cols = await dstT.columns("documents");
-        if (cols.has("superseded_at")) await dstDb.query("UPDATE documents SET superseded_at=$2, superseded_by=$3, scan_status=$4, scan_detail=$5 WHERE id=$1", [d.id, d.superseded_at ?? null, d.superseded_by ?? null, d.scan_status, d.scan_detail ?? null]);
+      if (!opts.isNew && docCols.has("superseded_at")) {
+        batch.docUpdates.push({
+          id: d.id,
+          superseded_at: d.superseded_at ?? null,
+          superseded_by: d.superseded_by ?? null,
+          scan_status: d.scan_status ?? null,
+          scan_detail: d.scan_detail ?? null,
+        });
       }
       continue;
     }
     const docTpl = await targetOfferTemplate(src, app.applicant_type, d.template_id);
+    const slot = String(d.slot ?? "");
+    let vno = Number(d.version_no ?? 1);
+    if (targetDocs.used.has(`${slot}|${vno}`)) {
+      let next = targetDocs.maxVersion.get(slot) ?? vno;
+      do { next++; } while (targetDocs.used.has(`${slot}|${next}`));
+      vno = next;
+    }
+    targetDocs.used.add(`${slot}|${vno}`);
+    targetDocs.maxVersion.set(slot, Math.max(targetDocs.maxVersion.get(slot) ?? 0, vno));
+    existingDocIds.add(d.id);
     newDocs.push({
       ...d,
+      version_no: vno,
       uploaded_by: m(d.uploaded_by) ?? m(app.initiator_id),
       app_version_id: d.app_version_id ?? null,
       template_id: docTpl,
@@ -552,24 +811,107 @@ async function syncApp(src: "a" | "w", appId: string, opts: { isNew: boolean }):
     });
     docCopies.push({ id: d.id, key: d.storage_key, size: Number(d.size_bytes), sha: d.sha256, from: src });
   }
-  bump("documents", await dstT.insert("documents", newDocs));
+  if (newDocs.length) { batch.documents.push(...newDocs); bump("documents", newDocs.length); }
   const docSup = documents.filter((d) => d.superseded_by && newDocs.some((x) => x.id === d.id)).map((d) => ({ id: d.id, value: d.superseded_by }));
-  if (docSup.length) await dstT.updateByValues("documents", "superseded_by", docSup);
+  if (docSup.length) batch.docSup.push(...docSup);
 
   // Disbursements, instalments, closure events.
-  bump("disbursements", await dstT.upsert("disbursements", disbursements.map((d) => ({ ...d, recorded_by: m(d.recorded_by)!, facility_id: undefined }))));
-  bump("repayment_instalments", await dstT.insert("repayment_instalments", instalments.map((i) => ({ ...i, facility_id: undefined }))));
-  bump("closure_events", await dstT.upsert("closure_events", closures.map((c) => ({ ...c, completed_by: m(c.completed_by)!, outbox_id: src === "a" ? null : null }))));
+  const disbRows = disbursements.map((d) => ({ ...d, recorded_by: m(d.recorded_by)!, facility_id: undefined }));
+  if (disbRows.length) { batch.disbursements.push(...disbRows); bump("disbursements", disbRows.length); }
+  const instRows = instalments.map((i) => ({ ...i, facility_id: undefined }));
+  if (instRows.length) { batch.instalments.push(...instRows); bump("repayment_instalments", instRows.length); }
+  const closureRows = closures.map((c) => ({ ...c, completed_by: m(c.completed_by)!, outbox_id: null }));
+  if (closureRows.length) { batch.closures.push(...closureRows); bump("closure_events", closureRows.length); }
 
   // Restore circular references.
-  if (app.current_version_id) await dstDb.query("UPDATE applications SET current_version_id=$2 WHERE id=$1", [appId, app.current_version_id]);
-  if (app.active_correction_id) await dstDb.query("UPDATE applications SET active_correction_id=$2 WHERE id=$1", [appId, app.active_correction_id]);
+  if (app.current_version_id || app.active_correction_id) {
+    batch.restores.push({ id: appId, cv: app.current_version_id ?? null, ac: app.active_correction_id ?? null });
+  }
   return { inserted };
+}
+
+async function flushBatch(tag: "a" | "w", b: BatchState): Promise<Record<string, number>> {
+  const db = tag === "a" ? aDb : wDb;
+  const t = tag === "a" ? aTarget : wTarget;
+  const out: Record<string, number> = {};
+  const add = (k: string, n: number) => { if (n) out[k] = (out[k] ?? 0) + n; };
+
+  if (b.appInserts.length) add("applications", await t.insert("applications", b.appInserts));
+
+  if (b.taskCancels.length) {
+    for (let i = 0; i < b.taskCancels.length; i += BATCH) {
+      const chunk = b.taskCancels.slice(i, i + BATCH);
+      const params: unknown[] = [];
+      const tuples = chunk.map((x) => { params.push(x.id, x.at); return `($${params.length - 1}::uuid, $${params.length}::timestamptz)`; });
+      const res = await db.query(
+        `UPDATE tasks t SET status='CANCELLED', completed_at=v.at, outcome='SUPERSEDED' FROM (VALUES ${tuples.join(",")}) AS v(id, at) WHERE t.id=v.id AND t.status='OPEN'`,
+        params,
+      );
+      add("task_cancels", res.rowCount ?? 0);
+    }
+  }
+  if (b.versions.length) add("application_versions", await t.insert("application_versions", b.versions));
+  if (b.dirs.length) add("application_directors", await t.insert("application_directors", b.dirs));
+  if (b.tasks.length) add("tasks", await t.upsert("tasks", b.tasks));
+  if (b.decisions.length) add("decisions", await t.insert("decisions", b.decisions));
+  if (b.corrections.length) add("corrections", await t.upsert("corrections", b.corrections));
+  if (b.corrParents.length) add("corrections_parent", await t.updateByValues("corrections", "parent_id", b.corrParents));
+  if (b.assessments.length) add("credit_assessments", await t.upsert("credit_assessments", b.assessments));
+  if (b.reminders.length) add("reminders", await t.insert("reminders", b.reminders));
+  if (b.assignmentChanges.length) add("assignment_changes", await t.insert("assignment_changes", b.assignmentChanges));
+
+  if (b.documents.length) add("documents", await t.insert("documents", b.documents));
+  if (b.docUpdates.length) {
+    for (let i = 0; i < b.docUpdates.length; i += BATCH) {
+      const chunk = b.docUpdates.slice(i, i + BATCH);
+      const params: unknown[] = [];
+      const tuples = chunk.map((x) => {
+        params.push(x.id, x.superseded_at, x.superseded_by, x.scan_status, x.scan_detail);
+        return `($${params.length - 4}::uuid, $${params.length - 3}::timestamptz, $${params.length - 2}::uuid, $${params.length - 1}::text, $${params.length}::text)`;
+      });
+      const res = await db.query(
+        `UPDATE documents d SET superseded_at=v.superseded_at, superseded_by=v.superseded_by, scan_status=v.scan_status, scan_detail=v.scan_detail
+           FROM (VALUES ${tuples.join(",")}) AS v(id, superseded_at, superseded_by, scan_status, scan_detail) WHERE d.id=v.id`,
+        params,
+      );
+      add("documents_updated", res.rowCount ?? 0);
+    }
+  }
+  if (b.docSup.length) add("documents_superseded", await t.updateByValues("documents", "superseded_by", b.docSup));
+  if (b.disbursements.length) add("disbursements", await t.upsert("disbursements", b.disbursements));
+  if (b.instalments.length) add("repayment_instalments", await t.insert("repayment_instalments", b.instalments));
+  if (b.closures.length) add("closure_events", await t.upsert("closure_events", b.closures));
+
+  if (b.restores.length) {
+    for (let i = 0; i < b.restores.length; i += BATCH) {
+      const chunk = b.restores.slice(i, i + BATCH);
+      const params: unknown[] = [];
+      const tuples = chunk.map((x) => {
+        params.push(x.id, x.cv, x.ac);
+        return `($${params.length - 2}::uuid, $${params.length - 1}::uuid, $${params.length}::uuid)`;
+      });
+      const res = await db.query(
+        `UPDATE applications a SET current_version_id=v.cv, active_correction_id=v.ac FROM (VALUES ${tuples.join(",")}) AS v(id, cv, ac) WHERE a.id=v.id`,
+        params,
+      );
+      add("applications_restored", res.rowCount ?? 0);
+    }
+  }
+  return out;
 }
 
 async function main() {
   await aDb.connect(); await wDb.connect();
-  console.log(`Source ARAF: ${ARAF_ENV} | Target WakeelBoost: ${WB_ENV} | Mode: ${APPLY ? "APPLY" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip docs" : ""}`);
+  aDb.on("error", (e) => console.error("ARAF DB connection error:", e.message));
+  wDb.on("error", (e) => console.error("WakeelBoost DB connection error:", e.message));
+  const lock = await aDb.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtext('wakeelboost-reconcile')) AS ok");
+  if (!lock.rows[0]?.ok) {
+    console.log("Another WakeelBoost reconciliation is already running; skipping this run.");
+    return;
+  }
+  const envLabel = (file: string, missing: string) => `${file} (${existsSync(path.resolve(process.cwd(), file)) ? "file" : missing})`;
+  console.log(`Source ARAF: ${envLabel(ARAF_ENV, "process env")} | Target WakeelBoost: ${envLabel(WB_ENV, "WB_* env")} | Mode: ${APPLY ? "APPLY" : "DRY RUN (rollback)"}${SKIP_DOCS ? " | skip docs" : ""}`);
+  console.log(`Key fingerprints: ARAF field ${keyFp(aFieldKey)} | WB field ${keyFp(wFieldKey)} | WB previous [${wPrevFieldKeys.map(keyFp).join(", ") || "none"}]`);
   await loadStaff();
 
   const aApps = (await aDb.query("SELECT id, ref, stage, status, updated_at, originator FROM applications WHERE workflow='WAKEELBOOST' ORDER BY created_at")).rows;
@@ -612,29 +954,54 @@ async function main() {
 
   (globalThis as any).__aToWRef = aToWRef;
   (globalThis as any).__roleCache = new Map();
-  for (const [tag, db] of [["a", aDb], ["w", wDb]] as const) {
+  for (const tag of ["a", "w"] as const) {
     const set = new Set<string>();
-    for (const r of (await db.query("SELECT staff_id, role FROM role_assignments WHERE active")).rows) set.add(r.staff_id + ":" + r.role);
+    for (const [staffId, list] of activeRolesByStaff[tag]) for (const r of list) set.add(staffId + ":" + r.role);
     (globalThis as any).__roleCache.set(tag, set);
   }
+  await loadCustomers();
+  await preloadSource("a", [...aToWNew, ...aToWShared]);
+  await preloadSource("w", wToAShared);
+  await preloadTarget("w", [...aToWNew, ...aToWShared]);
+  await preloadTarget("a", wToAShared);
+  console.log(`Preloaded ${aToWNew.length + aToWShared.length} ARAF cases and ${wToAShared.length} WakeelBoost updates.`);
   if (APPLY) {
     await aDb.query("BEGIN"); await wDb.query("BEGIN");
     try {
       const log: string[] = [];
+      let done = 0;
+      const totalApps = aToWNew.length + aToWShared.length + wToAShared.length;
+      const tick = (label: string) => {
+        done++;
+        if (done % 25 === 0 || done === totalApps) console.log(`progress ${done}/${totalApps} (${label})`);
+      };
+      const batchW = emptyBatch();
+      const batchA = emptyBatch();
       for (const id of aToWNew) {
-        const r = await syncApp("a", id, { isNew: true });
+        const r = await syncApp("a", id, { isNew: true }, batchW);
         log.push(`A->W new ${aById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
+        tick(`A->W new ${aById.get(id)?.ref}`);
       }
-      console.log(`A->W new apps done`);
+      console.log(`A->W new prepared`);
       for (const id of aToWShared) {
-        const r = await syncApp("a", id, { isNew: false });
+        const r = await syncApp("a", id, { isNew: false }, batchW);
         if (Object.keys(r.inserted).length) log.push(`A->W shared ${aById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
+        tick(`A->W shared ${aById.get(id)?.ref}`);
       }
-      console.log(`A->W shared done; W->A shared ${wToAShared.length}`);
+      const wSummary = await flushBatch("w", batchW);
+      log.push(`A->W writes: ${JSON.stringify(wSummary)}`);
+      console.log(`A->W flush done; W->A shared ${wToAShared.length}`);
       for (const id of wToAShared) {
-        const r = await syncApp("w", id, { isNew: false });
-        if (Object.keys(r.inserted).length) log.push(`W->A shared ${wById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
+        try {
+          const r = await syncApp("w", id, { isNew: false }, batchA);
+          if (Object.keys(r.inserted).length) log.push(`W->A shared ${wById.get(id)?.ref}: ${JSON.stringify(r.inserted)}`);
+          tick(`W->A shared ${wById.get(id)?.ref}`);
+        } catch (e) {
+          throw new Error(`W->A shared ${wById.get(id)?.ref ?? id} (${id}) failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
+      const aSummary = await flushBatch("a", batchA);
+      log.push(`W->A writes: ${JSON.stringify(aSummary)}`);
       // Bump reference sequences past imported refs.
       const maxRef = (refs: string[]) => refs.reduce((m, r) => { const n = Number(/(\d+)$/.exec(r ?? "")?.[1] ?? 0); return Math.max(m, n); }, 0);
       const wMax = Math.max(maxRef((await wDb.query("SELECT ref FROM applications")).rows.map((r) => r.ref)), maxRef(aToWNew.map((id) => aById.get(id)?.ref)));
@@ -654,9 +1021,18 @@ async function main() {
     await aDb.query("BEGIN"); await wDb.query("BEGIN");
     try {
       let count = 0;
-      for (const id of aToWNew) { const r = await syncApp("a", id, { isNew: true }); if (Object.keys(r.inserted).length) count++; }
-      for (const id of aToWShared) await syncApp("a", id, { isNew: false });
-      for (const id of wToAShared) await syncApp("w", id, { isNew: false });
+      let done = 0;
+      const totalApps = aToWNew.length + aToWShared.length + wToAShared.length;
+      const tick = () => { done++; if (done % 25 === 0 || done === totalApps) console.log(`progress ${done}/${totalApps}`); };
+      const batchW = emptyBatch();
+      const batchA = emptyBatch();
+      for (const id of aToWNew) { const r = await syncApp("a", id, { isNew: true }, batchW); if (Object.keys(r.inserted).length) count++; tick(); }
+      for (const id of aToWShared) { await syncApp("a", id, { isNew: false }, batchW); tick(); }
+      const wSummary = await flushBatch("w", batchW);
+      console.log(`Dry run A->W writes (rolled back): ${JSON.stringify(wSummary)}`);
+      for (const id of wToAShared) { await syncApp("w", id, { isNew: false }, batchA); tick(); }
+      const aSummary = await flushBatch("a", batchA);
+      console.log(`Dry run W->A writes (rolled back): ${JSON.stringify(aSummary)}`);
       console.log(`Dry run: prepared ${count} ARAF-only apps plus shared updates; changes rolled back. Pending S3 copies: ${docCopies.length} objects.`);
     } finally {
       await aDb.query("ROLLBACK").catch(() => undefined); await wDb.query("ROLLBACK").catch(() => undefined);
@@ -670,6 +1046,10 @@ async function main() {
   } else if (docCopies.length) {
     console.log(`S3 copies pending (dry run): ${docCopies.length}`);
   }
-  await aDb.end(); await wDb.end();
 }
-main().catch((e) => { console.error("\nRECONCILIATION FAILED:", e instanceof Error ? e.message : e); process.exitCode = 1; });
+main()
+  .catch((e) => { console.error("\nRECONCILIATION FAILED:", e instanceof Error ? e.message : e); process.exitCode = 1; })
+  .finally(async () => {
+    await aDb.end().catch(() => undefined);
+    await wDb.end().catch(() => undefined);
+  });

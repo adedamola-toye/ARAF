@@ -82,10 +82,11 @@ export async function ClosingDocuments({ appId, canEdit, canSign = false, link, 
       <h3 style={{ margin: "14px 0 6px", fontSize: 14 }}>Closing checklist</h3>
       <ul className="checklist small">
         {checklist.map((c) => (
-          <li key={c.code} className={c.onFile ? "ok" : c.required ? "todo" : "opt"}>
-            <span aria-hidden="true">{c.onFile ? "✓" : c.required ? "○" : "–"}</span> {c.label}
+          <li key={c.code} className={c.onFile ? "ok" : c.deskHandled ? "opt" : c.required ? "todo" : "opt"}>
+            <span aria-hidden="true">{c.onFile ? "✓" : c.deskHandled ? "…" : c.required ? "○" : "–"}</span> {c.label}
+            {c.deskHandled && !c.onFile && <span className="muted"> (with the Insurance desk)</span>}
             {!c.required && <span className="muted"> (optional)</span>}
-            <span className="sr-only">{c.onFile ? " — on file" : " — not yet uploaded"}</span>
+            <span className="sr-only">{c.onFile ? " — on file" : c.deskHandled ? " — handled by the Insurance desk" : " — not yet uploaded"}</span>
           </li>
         ))}
       </ul>

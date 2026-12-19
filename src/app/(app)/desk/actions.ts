@@ -8,8 +8,9 @@ import { recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/s
 import type { TaskAction } from "@/server/domain/stages";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "");
-const done = (message: string): ActionState => {
+const done = (message: string, appId?: string): ActionState => {
   revalidatePath("/desk");
+  if (appId) revalidatePath(`/requests/${appId}`);
   return { ok: true, message, nonce: Date.now() };
 };
 
@@ -22,7 +23,7 @@ export async function deskTaskAction(_p: ActionState, fd: FormData): Promise<Act
     const action = s(fd, "action") as TaskAction;
     if (!DESK_ACTIONS.includes(action)) throw new Error("Not available here.");
     const r = await performTaskAction(ctx, { taskId: s(fd, "taskId"), action, idempotencyKey: s(fd, "key") || randomUUID(), reason: s(fd, "reason") || null });
-    return done(r.message ?? "Done.");
+    return done(r.message ?? "Done.", s(fd, "appId") || undefined);
   } catch (e) {
     return toActionError(e);
   }
@@ -32,7 +33,7 @@ export async function invoiceAction(_p: ActionState, fd: FormData): Promise<Acti
   const { ctx } = await requireUser();
   try {
     await recordInvoiceConfirmation(ctx, s(fd, "appId"), { remarks: s(fd, "remarks"), emailed: fd.get("emailed") === "on" });
-    return done("Invoice confirmation recorded.");
+    return done("Invoice confirmation recorded.", s(fd, "appId"));
   } catch (e) {
     return toActionError(e);
   }
@@ -42,7 +43,7 @@ export async function crmsAction(_p: ActionState, fd: FormData): Promise<ActionS
   const { ctx } = await requireUser();
   try {
     await recordCrms(ctx, s(fd, "appId"));
-    return done("CRMS recorded.");
+    return done("CRMS recorded.", s(fd, "appId"));
   } catch (e) {
     return toActionError(e);
   }
@@ -51,7 +52,7 @@ export async function crmsAction(_p: ActionState, fd: FormData): Promise<ActionS
 export async function remindRmAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const { ctx } = await requireUser();
   try {
-    return done(await remindRmForDocuments(ctx, s(fd, "appId")));
+    return done(await remindRmForDocuments(ctx, s(fd, "appId")), s(fd, "appId"));
   } catch (e) {
     return toActionError(e);
   }

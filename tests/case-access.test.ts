@@ -5,11 +5,12 @@ import { createSubmittedCase, ctxFor } from "@/server/demo/scenario";
 import { createDraft } from "@/server/domain/workflow";
 import { getCase } from "@/server/domain/views";
 import { caseAccess } from "@/server/domain/access";
+import { icQueue } from "@/server/domain/invoice-confirmation";
 import { listDocuments, readDocumentForActor } from "@/server/domain/documents";
 import { setOrgLink } from "@/server/domain/org";
 import { setRmClassification } from "@/server/domain/rm-routing";
 import { financingFacts, reportScope } from "@/server/performance-report";
-import { act, driveToOffer, openTaskOf } from "@/server/demo/scenario";
+import { act, approveFirstReview, DEMO_INVOICE_OFFICER, driveToOffer, openTaskOf } from "@/server/demo/scenario";
 import { reviewedRequests } from "@/server/domain/views";
 import { adminAssignTask, grantRole } from "@/server/domain/admin";
 import { applyConfig, createRetailCase, syntheticConfig } from "@/server/demo/retail-scenario";
@@ -117,6 +118,26 @@ describe("Who can open a request", () => {
     }
     await adminAssignTask(await ctxFor(ADMIN), t.id, others[0].staff_id, "Rebalancing the credit queue for leave.");
     expect(await view(first, id)).toContain("APPROVER");
+  });
+
+  it("the invoice confirmation officer notified of a logged invoice can open the request before dispatch", async () => {
+    await db.query("UPDATE invoice_confirmation_settings SET officer_emails = $1", [[DEMO_INVOICE_OFFICER]]);
+    const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
+    for (let i = 0; i < 3; i++) {
+      const t = await openTaskOf(id);
+      if (!t || !["BUSINESS_ENDORSEMENT", "MO_HEAD_REVIEW"].includes(t.stage)) break;
+      await act(id, "ENDORSE", t.stage === "MO_HEAD_REVIEW" ? { reason: "Merchant Officer Head review completed; endorsed." } : {});
+    }
+    await approveFirstReview(id);
+    const officer = await sid(DEMO_INVOICE_OFFICER);
+    expect((await db.query("SELECT 1 FROM notifications WHERE kind = 'INVOICE_LOGGED' AND application_id = $1 AND recipient_id = $2", [id, officer])).rowCount).toBe(1);
+    expect(await view(officer, id)).toContain("INVOICE_CONFIRMATION");
+    await expect(getCase(await ctxFor(DEMO_INVOICE_OFFICER), id)).resolves.toBeTruthy();
+    const confirmation = (await db.query("SELECT id, status, officer_id FROM invoice_confirmations WHERE application_id = $1", [id])).rows[0];
+    expect(confirmation).toMatchObject({ status: "PENDING", officer_id: officer });
+    expect((await icQueue(db, officer, false, ["PENDING"])).map((r) => r.application_id)).toContain(id);
+    const notification = (await db.query("SELECT link FROM notifications WHERE kind = 'INVOICE_LOGGED' AND application_id = $1 AND recipient_id = $2", [id, officer])).rows[0];
+    expect(notification.link).toBe(`/invoice-confirmation/${confirmation.id}`);
   });
 
   it("the assigned CX reviewer and CX oversight roles can download documents on a WakeelBoost CX-reviewed request", async () => {

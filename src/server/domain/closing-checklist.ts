@@ -97,6 +97,8 @@ export interface ChecklistStatus {
   onFile: boolean;
   /** Tick-box confirmations: who ticked and when. */
   confirmation?: { text: string; by: string | null; at: Date | null };
+  /** The Insurance desk handles this document when the insurance instruction is on for the request. */
+  deskHandled?: boolean;
 }
 
 /** The checklist for a request with what is on file (contract evidence is added when the structure has a contract sequence). */
@@ -114,14 +116,14 @@ export async function checklistStatus(q: Db, app: ChecklistApp, contractSequence
     (await q.query<{ code: string; at: Date; by: string }>("SELECT c.code, c.confirmed_at AS at, s.full_name AS by FROM closing_confirmations c JOIN staff s ON s.id = c.confirmed_by WHERE c.application_id = $1", [app.id])).rows.map((r) => [r.code, r]),
   );
   return items.map((i) => {
-    if (!isConfirmation(i.code)) return { code: i.code, label: CHECKLIST_LABELS[i.code] ?? i.code, required: i.required, onFile: cats.has(i.code) };
+    if (!isConfirmation(i.code)) return { code: i.code, label: CHECKLIST_LABELS[i.code] ?? i.code, required: i.required, onFile: cats.has(i.code), deskHandled: byDesk && i.code === "INSURANCE_SIGNED" };
     const t = ticks.get(i.code);
     return { code: i.code, label: CHECKLIST_LABELS[i.code], required: i.required, onFile: !!t, confirmation: { text: CONFIRMATION_TEXT[i.code], by: t?.by ?? null, at: t?.at ?? null } };
   });
 }
 
 export async function missingRequired(q: Db, app: ChecklistApp, contractSequence = false): Promise<string[]> {
-  return (await checklistStatus(q, app, contractSequence)).filter((i) => i.required && !i.onFile).map((i) => i.label);
+  return (await checklistStatus(q, app, contractSequence)).filter((i) => i.required && !i.onFile && !i.deskHandled).map((i) => i.label);
 }
 
 /** Disbursement readiness: the closing checklist and the invoice confirmation. */

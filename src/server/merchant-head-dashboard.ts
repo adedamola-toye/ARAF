@@ -128,6 +128,7 @@ export interface MerchantHeadDashboardData {
     inProgress: number;
     approved: number;
     rejected: number;
+    rejectedKobo: number;
     disbursed: number;
     disbursedKobo: number;
     merchantOfficerSubmitted: number;
@@ -467,6 +468,7 @@ export async function merchantHeadDashboard(q: Db, staffId: string, filter: Merc
       inProgress: requests.filter((r) => r.pending).length,
       approved: requests.filter((r) => r.approved).length,
       rejected: requests.filter((r) => r.declined).length,
+      rejectedKobo: sum(requests.filter((r) => r.declined).map((r) => ({ kobo: r.requestedKobo }))),
       disbursed: requests.filter((r) => r.disbursed).length,
       disbursedKobo: sum(requests.filter((r) => r.disbursed).map((r) => ({ kobo: r.disbursedKobo }))),
       merchantOfficerSubmitted: officerRequests.length,

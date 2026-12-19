@@ -6,9 +6,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { resetDb } from "./helpers";
 import { ctxFor, makePdf } from "@/server/demo/scenario";
-import { applyConfig, createRetailCase, driveBusinessReview, driveCredit, syntheticConfig } from "@/server/demo/retail-scenario";
+import { applyConfig, createRetailCase, driveBusinessReview, driveCredit, syntheticConfig, uploadRequiredPack } from "@/server/demo/retail-scenario";
 import { uploadDocument } from "@/server/domain/documents";
-import { missingRequired, setClosingConfirmation } from "@/server/domain/closing-checklist";
+import { CONFIRMATION_CODES, checklistStatus, missingRequired, setClosingConfirmation } from "@/server/domain/closing-checklist";
+import { generateOffer } from "@/server/domain/offer";
+import { act } from "@/server/demo/scenario";
 import { deskInsuranceState, INSURANCE_DESK_START, insuranceDeskQueue, onInsuranceDesk } from "@/server/domain/insurance";
 import { caseAccess } from "@/server/domain/access";
 
@@ -56,6 +58,23 @@ describe("Insurance desk", () => {
     // The desk cannot upload once it is confirmed, and a request not on the desk cannot be confirmed.
     await expect(uploadDocument(desk, { applicationId: first, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "again.pdf", data: makePdf("x") })).rejects.toThrow();
     await expect(setClosingConfirmation(desk, pending, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/not waiting on the Insurance desk/);
+  });
+
+  it("the RM can submit the pack once the desk confirms, before the insurer issues the certificate", async () => {
+    const id = await approved();
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    await generateOffer(rm, id);
+    await uploadRequiredPack(rm, id);
+    for (const code of CONFIRMATION_CODES) if (code !== "INSURANCE_TRANSACTIONS") await setClosingConfirmation(rm, id, code, true);
+    const desk = await ctxFor(DESK);
+    await uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
+    // The desk confirms when the money moves; the Noor Takaful certificate follows when the insurer issues it.
+    const app = (await db.query("SELECT * FROM applications WHERE id = $1", [id])).rows[0];
+    expect((await checklistStatus(db, app)).find((i) => i.code === "INSURANCE_SIGNED")).toMatchObject({ onFile: false, required: true, deskHandled: true });
+    expect(await missingRequired(db, app)).not.toContain("Noor Takaful certificate (The Alternative Bank as first-loss payee) · Insurance desk");
+    await act(id, "SUBMIT_PACK", { contractStepsConfirmed: true });
+    expect((await db.query("SELECT stage FROM applications WHERE id = $1", [id])).rows[0].stage).not.toBe("OFFER_PREPARATION");
   });
 
   it("only requests that reach insurance from the 15 Dec 2026 00:00 Lagos cutover go on the desk; older cases stay on the old flow", async () => {

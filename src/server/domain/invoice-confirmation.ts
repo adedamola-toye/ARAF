@@ -50,45 +50,65 @@ async function chooseOfficer(tx: Tx, initiatorId: string): Promise<{ id: string;
 
 const link = (id: string) => `${config.appUrl.replace(/\/$/, "")}/invoice-confirmation/${id}`;
 
+async function currentCleanInvoice(tx: Tx, appId: string) {
+  return (
+    await tx.query<{ id: string; version_no: number; category: string; filename: string }>(
+      `SELECT id, version_no, category, filename FROM documents WHERE application_id = $1 AND category = ANY($2) AND superseded_at IS NULL AND scan_status = 'CLEAN'
+        ORDER BY uploaded_at DESC LIMIT 1`,
+      [appId, INVOICE_CATEGORIES],
+    )
+  ).rows[0];
+}
+
+/** Open (or reopen after a failed dispatch) the confirmation for this invoice; a newer invoice supersedes older open ones. */
+async function ensureConfirmation(
+  tx: Tx,
+  ctx: Ctx,
+  app: { id: string },
+  inv: { id: string; version_no: number },
+  officer: { id: string } | null,
+  now: Date,
+): Promise<{ id: string; created: boolean }> {
+  const already = (await tx.query<{ id: string; status: string }>("SELECT id, status FROM invoice_confirmations WHERE invoice_document_id = $1", [inv.id])).rows[0];
+  if (already && already.status !== "DISPATCH_FAILED") return { id: already.id, created: false };
+  if (already && !officer) return { id: already.id, created: false };
+  const superseded = await tx.query(
+    `UPDATE invoice_confirmations SET status = 'SUPERSEDED', lock_version = lock_version + 1 WHERE application_id = $1 AND status = ANY($2) AND invoice_document_id <> $3 RETURNING id, officer_id`,
+    [app.id, OPEN, inv.id],
+  );
+  for (const s of superseded.rows) await audit(tx, ctx, { action: "INVOICE_CONFIRMATION_SUPERSEDED", applicationId: app.id, details: { confirmationId: s.id, newInvoiceDocumentId: inv.id } });
+  if (already) {
+    await tx.query("UPDATE invoice_confirmations SET status = 'PENDING', officer_id = $2, dispatched_at = $3, assigned_at = $3, lock_version = lock_version + 1 WHERE id = $1", [already.id, officer!.id, now]);
+    return { id: already.id, created: true };
+  }
+  const id = (
+    await tx.query<{ id: string }>(
+      `INSERT INTO invoice_confirmations (application_id, invoice_document_id, invoice_version, status, officer_id, dispatched_at, assigned_at, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$6,$7) RETURNING id`,
+      [app.id, inv.id, inv.version_no, officer ? "PENDING" : "DISPATCH_FAILED", officer?.id ?? null, officer ? now : null, now],
+    )
+  ).rows[0].id;
+  return { id, created: true };
+}
+
 /** Send the current invoice for confirmation if it has not been sent (idempotent; called after approval, uploads and by the worker). */
 export async function dispatchForApplication(appId: string, now = new Date()): Promise<"SENT" | "FAILED" | "NONE"> {
   return withTx(async (tx) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const app = (await tx.query<Record<string, any>>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
-    if (!app || !CLOSING_STAGES.includes(app.stage)) return "NONE";
+    if (!app) return "NONE";
+    const started = (await tx.query("SELECT 1 FROM invoice_confirmations WHERE application_id = $1 LIMIT 1", [appId])).rowCount! > 0;
+    const logged = (await tx.query("SELECT 1 FROM notifications WHERE application_id = $1 AND kind = 'INVOICE_LOGGED' LIMIT 1", [appId])).rowCount! > 0;
+    if (!CLOSING_STAGES.includes(app.stage) && !started && !logged) return "NONE";
     if (await pdoConfirmsInvoice(tx, appId)) return "NONE"; // the Pre-disbursement Officer calls the vendor instead
-    const inv = (
-      await tx.query<{ id: string; version_no: number; category: string; filename: string }>(
-        `SELECT id, version_no, category, filename FROM documents WHERE application_id = $1 AND category = ANY($2) AND superseded_at IS NULL AND scan_status = 'CLEAN'
-          ORDER BY uploaded_at DESC LIMIT 1`,
-        [appId, INVOICE_CATEGORIES],
-      )
-    ).rows[0];
+    const inv = await currentCleanInvoice(tx, appId);
     if (!inv) return "NONE";
     const ctx = systemCtx(now);
     const already = (await tx.query("SELECT id, status FROM invoice_confirmations WHERE invoice_document_id = $1", [inv.id])).rows[0];
     if (already && already.status !== "DISPATCH_FAILED") return "NONE";
-    // A newer invoice supersedes whatever is still open for an older one.
-    const superseded = await tx.query(
-      `UPDATE invoice_confirmations SET status = 'SUPERSEDED', lock_version = lock_version + 1 WHERE application_id = $1 AND status = ANY($2) AND invoice_document_id <> $3 RETURNING id, officer_id`,
-      [appId, OPEN, inv.id],
-    );
-    for (const s of superseded.rows) await audit(tx, ctx, { action: "INVOICE_CONFIRMATION_SUPERSEDED", applicationId: appId, details: { confirmationId: s.id, newInvoiceDocumentId: inv.id } });
     const officer = await chooseOfficer(tx, app.initiator_id);
-    let id: string;
-    if (already) {
-      id = already.id;
-      if (!officer) return "FAILED";
-      await tx.query("UPDATE invoice_confirmations SET status = 'PENDING', officer_id = $2, dispatched_at = $3, assigned_at = $3, lock_version = lock_version + 1 WHERE id = $1", [id, officer.id, now]);
-    } else {
-      id = (
-        await tx.query<{ id: string }>(
-          `INSERT INTO invoice_confirmations (application_id, invoice_document_id, invoice_version, status, officer_id, dispatched_at, assigned_at, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$6,$7) RETURNING id`,
-          [appId, inv.id, inv.version_no, officer ? "PENDING" : "DISPATCH_FAILED", officer?.id ?? null, officer ? now : null, now],
-        )
-      ).rows[0].id;
-    }
+    if (already && !officer) return "FAILED";
+    const { id } = await ensureConfirmation(tx, ctx, { id: appId }, inv, officer, now);
     if (!officer) {
       await audit(tx, ctx, { action: "INVOICE_CONFIRMATION_DISPATCH_FAILED", applicationId: appId, details: { confirmationId: id, reason: "No active Invoice Confirmation Officer is configured." } });
       const admins = (await tx.query<{ id: string; email: string }>("SELECT s.id, s.email FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id WHERE ra.active AND ra.role = 'SUPER_ADMIN' AND s.status = 'ACTIVE'")).rows;
@@ -112,6 +132,47 @@ export async function dispatchForApplication(appId: string, now = new Date()): P
     await audit(tx, ctx, { action: "INVOICE_CONFIRMATION_DISPATCHED", applicationId: appId, documentId: inv.id, documentVersion: inv.version_no, details: { confirmationId: id, officerId: officer.id } });
     return "SENT";
   });
+}
+
+/**
+ * The credit reviewer confirmed the invoice was logged on the invoice portal. Tell the Invoice Confirmation
+ * Officer at once (in-app and email) so they can start the confirmation with the issuer, without waiting for
+ * the request to reach offer preparation. Idempotent per credit review task.
+ */
+export async function notifyInvoiceLogged(
+  tx: Tx,
+  ctx: Ctx,
+  app: { id: string; ref: string; initiator_id: string; customer_name?: string | null },
+  taskId: string,
+): Promise<void> {
+  if (await pdoConfirmsInvoice(tx, app.id)) return; // the Pre-disbursement Officer calls the vendor instead
+  const officer = await chooseOfficer(tx, app.initiator_id);
+  if (!officer) return;
+  const inv = await currentCleanInvoice(tx, app.id);
+  const confirmation = inv ? await ensureConfirmation(tx, ctx, app, inv, officer, ctx.now) : null;
+  const customer = app.customer_name ?? app.ref;
+  const base = config.appUrl.replace(/\/$/, "");
+  const dedupeKey = `ic-logged:${app.id}:${taskId}`;
+  await notify(tx, ctx.now, {
+    recipientId: officer.id,
+    kind: "INVOICE_LOGGED",
+    title: `Invoice logged — ${app.ref}`,
+    body: confirmation
+      ? `The invoice for ${customer} has been logged on the invoice portal and is now in your Invoice confirmation queue. Confirm it with the issuer before disbursement.`
+      : `The invoice for ${customer} has been logged on the invoice portal. Confirm it with the issuer before disbursement.`,
+    applicationId: app.id,
+    link: confirmation ? `/invoice-confirmation/${confirmation.id}` : `/requests/${app.id}?tab=documents`,
+    dedupeKey,
+  });
+  await enqueueEmail(tx, ctx.now, {
+    kind: "INVOICE_LOGGED",
+    dedupeKey,
+    applicationId: app.id,
+    to: [officer.email],
+    subject: `Invoice logged — ${customer} — ${app.ref}`,
+    text: `Dear ${officer.full_name},\n\n${app.ref} for ${customer} has been logged on the invoice portal and will need confirmation with the issuer before disbursement.\n\n${confirmation ? `Open the confirmation: ${base}/invoice-confirmation/${confirmation.id}` : `Open the request: ${base}/requests/${app.id}?tab=documents`}\n\nRegards,\nARAF — Retail Asset Factory\nThe Alternative Bank`,
+  });
+  await audit(tx, ctx, { action: "INVOICE_LOGGED_NOTIFIED", applicationId: app.id, details: { confirmationId: confirmation?.id ?? null, officerId: officer.id, taskId } });
 }
 
 /** Worker: dispatch anything outstanding (new invoices after approval, retries when no officer was available). */

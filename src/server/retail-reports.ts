@@ -78,7 +78,7 @@ export async function retailDashboard(q: Db, scope: RetailScope, f: RetailFilter
     `SELECT a.product_label AS product, a.customer_profile AS profile, a.initiator_role AS channel, a.stage, count(*)::text AS n FROM applications a WHERE ${sql} GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`,
   );
   const amounts = (
-    await run<{ requested: string; approved: string; booked: string; disbursed: string; submitted: string; business_approved: string; credit_approved: string; booked_n: string; disbursed_n: string; declined: string; withdrawn: string; completed: string }>(
+    await run<{ requested: string; approved: string; booked: string; disbursed: string; submitted: string; business_approved: string; credit_approved: string; booked_n: string; disbursed_n: string; declined: string; declined_amount: string; withdrawn: string; completed: string }>(
       `SELECT
          coalesce((SELECT sum(l.requested_amount_kobo) FROM request_ledger l JOIN applications a ON a.id = l.application_id WHERE ${sql}),0)::text AS requested,
          coalesce((SELECT sum(coalesce((SELECT (rv.inputs->>'principalKobo')::bigint FROM amount_proposals p JOIN retail_assessments rv ON rv.id = p.assessment_id WHERE p.application_id = a.id AND p.status = 'ACCEPTED' AND p.created_at > d.created_at ORDER BY p.decided_at DESC LIMIT 1), (ra.inputs->>'principalKobo')::bigint)) FROM applications a JOIN decisions d ON d.application_id = a.id AND d.stage = 'FIRST_CREDIT_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL
@@ -91,6 +91,7 @@ export async function retailDashboard(q: Db, scope: RetailScope, f: RetailFilter
          (SELECT count(*) FROM facilities fa JOIN applications a ON a.id = fa.application_id WHERE ${sql})::text AS booked_n,
          (SELECT count(*) FROM disbursements di JOIN applications a ON a.id = di.application_id WHERE ${sql})::text AS disbursed_n,
          (SELECT count(*) FROM applications a WHERE ${sql} AND (a.status = 'REJECTED' OR a.stage = 'REJECTED'))::text AS declined,
+         coalesce((SELECT sum(a.requested_amount_kobo) FROM applications a WHERE ${sql} AND (a.status = 'REJECTED' OR a.stage = 'REJECTED')),0)::text AS declined_amount,
          (SELECT count(*) FROM applications a WHERE ${sql} AND (a.status = 'WITHDRAWN' OR a.stage = 'WITHDRAWN'))::text AS withdrawn,
          (SELECT count(*) FROM applications a WHERE ${sql} AND a.status IN ('COMPLETED','CLOSED'))::text AS completed`,
     )
@@ -195,12 +196,13 @@ const DIM_SQL: Record<BreakdownDimension, string> = {
 export async function retailBreakdown(q: Db, scope: RetailScope, f: RetailFilters, dim: BreakdownDimension) {
   const { sql, params } = where(scope, f);
   const rows = (
-    await q.query<{ k: string; submitted: string; requested: string; approved: string; declined: string; disbursed_n: string; disbursed: string; in_progress: string }>(
+    await q.query<{ k: string; submitted: string; requested: string; approved: string; declined: string; declined_value: string; disbursed_n: string; disbursed: string; in_progress: string }>(
       `SELECT ${DIM_SQL[dim]} AS k,
               count(*) FILTER (WHERE a.submitted_at IS NOT NULL)::text AS submitted,
               coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.submitted_at IS NOT NULL),0)::text AS requested,
               count(*) FILTER (WHERE a.business_approved_at IS NOT NULL)::text AS approved,
               count(*) FILTER (WHERE a.status = 'REJECTED' OR a.stage = 'REJECTED')::text AS declined,
+              coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.status = 'REJECTED' OR a.stage = 'REJECTED'),0)::text AS declined_value,
               count(*) FILTER (WHERE a.status = 'IN_PROGRESS' AND a.stage <> 'DRAFT')::text AS in_progress,
               count(di.id)::text AS disbursed_n,
               coalesce(sum(di.amount_kobo),0)::text AS disbursed
@@ -221,7 +223,7 @@ export async function retailBreakdown(q: Db, scope: RetailScope, f: RetailFilter
     )
   ).rows[0];
   return {
-    rows: rows.map((r) => ({ key: r.k, submitted: Number(r.submitted), requestedKobo: Number(r.requested), approved: Number(r.approved), declined: Number(r.declined), inProgress: Number(r.in_progress), disbursedCount: Number(r.disbursed_n), disbursedKobo: Number(r.disbursed) })),
+    rows: rows.map((r) => ({ key: r.k, submitted: Number(r.submitted), requestedKobo: Number(r.requested), approved: Number(r.approved), declined: Number(r.declined), declinedKobo: Number(r.declined_value), inProgress: Number(r.in_progress), disbursedCount: Number(r.disbursed_n), disbursedKobo: Number(r.disbursed) })),
     freshness: { lastApplicationChange: fresh?.apps ?? null, lastDisbursementRecorded: fresh?.disb ?? null },
   };
 }

@@ -64,7 +64,7 @@ export default async function MerchantHeadDashboardPage({ searchParams }: { sear
       <TileRow label="Request status">
         <StatTile tone="yellow" icon={<Clock {...ic} />} label="In progress" value={s.inProgress} hint="Awaiting a decision or disbursement" />
         <StatTile tone="green" icon={<CheckCircle2 {...ic} />} label="Fully approved" value={s.approved} hint="Past final approval" />
-        <StatTile tone="red" icon={<XCircle {...ic} />} label="Rejected" value={s.rejected} hint="Declined or rejected" />
+        <StatTile tone="red" icon={<XCircle {...ic} />} label="Rejected" value={s.rejected} hint={formatKobo(s.rejectedKobo)} privateValue />
         <StatTile tone="violet" icon={<Banknote {...ic} />} label="Disbursed" value={s.disbursed} hint={formatKobo(s.disbursedKobo)} privateValue />
       </TileRow>
 

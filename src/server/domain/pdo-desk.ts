@@ -175,6 +175,11 @@ export async function decidePreDisbursement(tx: Tx, ctx: Ctx, app: AppRow, task:
   }
   await recordDecision(tx, ctx, app, task, "CLEAR_PACK", reason);
   await completeTask(tx, ctx, task, "CLEAR_PACK");
+  // The officer who clears the pack owns the case after disbursement, even if a Super Admin rerouted the task.
+  if (task.assignee_id && app.pdo_id !== task.assignee_id) {
+    app.pdo_id = task.assignee_id;
+    await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, task.assignee_id]);
+  }
   await audit(tx, ctx, { action: "PDO_PACK_CLEARED", applicationId: app.id, stage: task.stage, reason, details: { invoice: how.method } });
   const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CHECK", { preferred: app.do1_id });
   app.do1_id = chosen.staffId;

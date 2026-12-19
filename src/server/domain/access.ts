@@ -94,9 +94,14 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   // A Unit Head notified that a Team Lead skipped the business photograph can open that request (read access).
   const notified = await q.query("SELECT 1 FROM notifications n WHERE n.recipient_id = $1 AND n.application_id = $2 AND n.kind = 'VF_PHOTO_SKIPPED' AND EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.staff_id = $1 AND ra.role = 'UNIT_HEAD' AND ra.active)", [staffId, appId]);
   if (notified.rowCount) capacities.push("NOTIFIED_UNIT_HEAD");
-  // The Invoice Confirmation Officer a confirmation is (or was) assigned to.
+  // The Invoice Confirmation Officer a confirmation is (or was) assigned to, or who was notified when the
+  // credit reviewer logged the invoice before the confirmation is dispatched after final approval.
   const ico = await q.query(
-    "SELECT 1 FROM invoice_confirmations ic WHERE ic.application_id = $2 AND ic.officer_id = $1 AND EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.staff_id = $1 AND ra.role = 'INVOICE_CONFIRMATION_OFFICER' AND ra.active)",
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.staff_id = $1 AND ra.role = 'INVOICE_CONFIRMATION_OFFICER' AND ra.active)
+        AND (
+          EXISTS (SELECT 1 FROM invoice_confirmations ic WHERE ic.application_id = $2 AND ic.officer_id = $1)
+          OR EXISTS (SELECT 1 FROM notifications n WHERE n.application_id = $2 AND n.recipient_id = $1 AND n.kind IN ('INVOICE_LOGGED', 'INVOICE_CONFIRMATION_ASSIGNED'))
+        )`,
     [staffId, appId],
   );
   if (ico.rowCount) capacities.push("INVOICE_CONFIRMATION");

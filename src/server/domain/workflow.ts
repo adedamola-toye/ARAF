@@ -93,7 +93,7 @@ export async function persistApp(tx: Tx, app: AppRow, now: Date) {
        active_correction_id=$15, customer_id=$16, lock_version = lock_version + 1, updated_at=$17,
        oss_reviewer_id=$18, team_lead_id=$19, hrs_id=$20, hou_id=$21, team=$22, outlet_location_id=$23, assigned_rm_id=$24,
        customer_profile=$25, financing_structure=$26, product_config_id=$27, location_snapshot=$28, origination_location_id=$29,
-       mo_head_id=$30, region=$31, business_unit=$32
+       mo_head_id=$30, region=$31, business_unit=$32, cx_reviewer_id=$33
      WHERE id=$1`,
     [
       app.id, app.stage, app.status, app.route, app.current_version_id, app.requested_amount_kobo, app.customer_name,
@@ -104,6 +104,7 @@ export async function persistApp(tx: Tx, app: AppRow, now: Date) {
       app.location_snapshot ? JSON.stringify(app.location_snapshot) : null, app.origination_location_id ?? null,
       app.mo_head_id ?? null,
       app.region ?? null, app.business_unit ?? null,
+      app.cx_reviewer_id ?? null,
     ],
   );
 }
@@ -682,7 +683,10 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       return `${app.routing_segment === "NON_DBC" ? "Approved by the RBE." : "Endorsed."} ${await advance(tx, ctx, app, "BUSINESS_ENDORSEMENT")}`;
     }
     case "CX_CREDIT_REVIEW": {
-      if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
+      if (a === "RETURN") {
+        await setCxReviewer(tx, app, ctx.actor!.staffId);
+        return returnToInitiator(tx, ctx, app, task, reason!);
+      }
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
       await setCxReviewer(tx, app, ctx.actor!.staffId);
@@ -736,6 +740,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         assessmentId: assessment.id,
         ...(dsrException ? { dsrException: { justification: dsrException, evidenceDocumentIds: docs.filter((d) => d.category === "DSR_EXCEPTION_EVIDENCE").map((d) => d.id) } } : {}),
       });
+      await (await import("./invoice-confirmation")).notifyInvoiceLogged(tx, ctx, app, task.id);
       if (dsrException) {
         await audit(tx, ctx, {
           action: "DSR_EXCEPTION_APPROVED",
@@ -768,7 +773,8 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       if (reassessed) {
         await invalidateCreditApprovals(tx, ctx, app, "Credit assessment or credit reports changed during correction");
         await resolveAllCorrections(tx, ctx, app, "REASSESSED");
-        const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: ctx.actor!.staffId });
+        const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: ctx.actor!.staffId, requirePreferred: true });
+        if (chosen.staffId) app.first_reviewer_id = chosen.staffId;
         await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Re-review after reassessment");
         return "Underwriting changed: returned to first credit review for fresh approval.";
       }
@@ -1026,7 +1032,8 @@ async function enterStage(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, note?: st
     return app.routing_segment === "NON_DBC" ? "Sent to the RBE for approval." : "Sent for business endorsement.";
   }
   if (stage === "CX_CREDIT_REVIEW") {
-    const cx = await chooseAssignee(tx, app, "CX_CREDIT_REVIEW", { preferred: app.cx_reviewer_id ?? null });
+    const cx = await chooseAssignee(tx, app, "CX_CREDIT_REVIEW", { preferred: app.cx_reviewer_id ?? null, requirePreferred: !!app.cx_reviewer_id });
+    if (cx.staffId) await setCxReviewer(tx, app, cx.staffId);
     await moveTo(tx, ctx, app, "CX_CREDIT_REVIEW", cx, note);
     return cx.staffId ? "Sent to CX credit review." : queued("CX Credit Reviewer");
   }
@@ -1078,6 +1085,17 @@ async function notifyInitiatorCorrection(tx: Tx, ctx: Ctx, app: AppRow, fromStag
 }
 
 export async function returnToInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, reason: string): Promise<string> {
+  // Record the CX reviewer who is returning the request before the correction is raised. Whoever clears the
+  // correction must come back to this same reviewer, whichever stage the request passes through on the way.
+  const returning = ctx.actor?.staffId ?? null;
+  if (returning) {
+    if (task.stage === "CX_CREDIT_REVIEW") await setCxReviewer(tx, app, returning);
+    else if (task.stage === "FIRST_CREDIT_REVIEW" || task.stage === "CREDIT_CORRECTION") {
+      app.first_reviewer_id = returning;
+      await tx.query("UPDATE applications SET first_reviewer_id = $2 WHERE id = $1", [app.id, returning]);
+      if (task.assignee_role === "CX_CREDIT_REVIEWER") await setCxReviewer(tx, app, returning);
+    }
+  }
   const parent = task.stage === "CREDIT_CORRECTION" ? app.active_correction_id : null;
   await createCorrection(tx, ctx, app, task, "INITIATOR_CORRECTION", reason, parent, app.initiator_id);
   await recordDecision(tx, ctx, app, task, task.stage === "CREDIT_CORRECTION" ? "REQUEST_INITIATOR" : "RETURN", reason);

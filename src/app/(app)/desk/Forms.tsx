@@ -4,7 +4,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { crmsAction, deskTaskAction, invoiceAction, remindRmAction } from "./actions";
 
 /** One-click desk decision (Send to Disbursement Officer 1 / Verified: send for final booking). */
-export function DeskDecision({ taskId, action, label, disabled }: { taskId: string; action: "CLEAR_PACK" | "VERIFY_DOCUMENTS"; label: string; disabled?: boolean }) {
+export function DeskDecision({ taskId, appId, action, label, disabled }: { taskId: string; appId: string; action: "CLEAR_PACK" | "VERIFY_DOCUMENTS"; label: string; disabled?: boolean }) {
   const [key] = useState(() => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now())));
   if (disabled)
     return (
@@ -15,6 +15,7 @@ export function DeskDecision({ taskId, action, label, disabled }: { taskId: stri
   return (
     <ActionForm action={deskTaskAction} className="dk-inline">
       <input type="hidden" name="taskId" value={taskId} />
+      <input type="hidden" name="appId" value={appId} />
       <input type="hidden" name="action" value={action} />
       <input type="hidden" name="key" value={key} />
       <SubmitButton className="dk-go">{label}</SubmitButton>

@@ -25,6 +25,7 @@ import { last4 } from "../mask";
 import { formatKobo } from "../money";
 import { lagosDate } from "../time";
 import { enqueueEmail } from "../notify/outbox";
+import { notify } from "./notifications";
 import { caseLink, simpleEmail } from "../notify/templates";
 import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
@@ -64,6 +65,7 @@ import {
   recordDecision,
   resolveAllCorrections,
   resolveCorrection,
+  retentionDate,
   returnToInitiator,
   setCxReviewer,
   staffEmail,
@@ -771,7 +773,9 @@ export async function teamLeadFor(tx: Tx, app: AppRow): Promise<string | null> {
 /** Assign a business-review stage to the right person (preferring whoever held it before). */
 async function enterBusinessStage(tx: Tx, ctx: Ctx, app: AppRow, stage: Stage, note?: string) {
   if (stage === "BUSINESS_ENDORSEMENT" || stage === "CX_CREDIT_REVIEW") {
-    const chosen = await chooseAssignee(tx, app, stage, { preferred: stage === "BUSINESS_ENDORSEMENT" ? app.selected_rbe_id : (app.cx_reviewer_id ?? null), requirePreferred: stage === "BUSINESS_ENDORSEMENT" });
+    const preferred = stage === "BUSINESS_ENDORSEMENT" ? app.selected_rbe_id : (app.cx_reviewer_id ?? null);
+    const chosen = await chooseAssignee(tx, app, stage, { preferred, requirePreferred: stage === "BUSINESS_ENDORSEMENT" || !!preferred });
+    if (stage === "CX_CREDIT_REVIEW" && chosen.staffId) await setCxReviewer(tx, app, chosen.staffId);
     await moveTo(tx, ctx, app, stage, chosen, note);
     return chosen;
   }
@@ -870,6 +874,14 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   // A correction raised by the first credit reviewer returns to that same reviewer when the case reaches
   // credit again, even if the correction restarts an earlier stage. Never silently hand it to a different one.
   const returningFirstReviewer = corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION" ? corr.from_assignee_id : null;
+  // Preserve the returning credit reviewer before any other branch can redirect the request (for example
+  // a merchant-line resubmission that must first pass the Merchant Officer Head). The case must come back
+  // to this reviewer when it reaches credit again, never to another CX reviewer.
+  if (returningFirstReviewer) {
+    app.first_reviewer_id = returningFirstReviewer;
+    if (isCx(app)) await setCxReviewer(tx, app, returningFirstReviewer);
+  }
+  if (corr.from_stage === "CX_CREDIT_REVIEW" && corr.from_assignee_id) await setCxReviewer(tx, app, corr.from_assignee_id);
   // Follow the initiator's current state/team: a move during the correction must not send the case back to
   // the reviewer who held it in the previous state.
   await refreshInitiatorScope(tx, app);
@@ -900,14 +912,8 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", chosen, "Resubmitted; the Merchant Officer Head must review before the request continues.");
     return "Resubmitted to the Merchant Officer Head.";
   }
-  void returningFirstReviewer;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
-  // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
-  // does not exclude them from their own correction (a first-review or credit-correction return).
-  if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
-  // The CX reviewer who raised the correction must be exempt from separation-of-duties for their own case.
-  if (corr.from_stage === "CX_CREDIT_REVIEW" && corr.from_assignee_id) await setCxReviewer(tx, app, corr.from_assignee_id);
   // Credit reviews return to the same reviewer strictly (four-eyes). Business reviews return to the same
   // reviewer when they are still in scope, but fall back to the current scope's reviewer rather than leaving
   // the case unassigned when the initiator's state/team has moved.
@@ -928,8 +934,8 @@ async function enterCredit(tx: Tx, ctx: Ctx, app: AppRow): Promise<string> {
     await tx.query("UPDATE applications SET business_approved_at = $2 WHERE id = $1", [app.id, ctx.now]);
     app.endorser_id = app.team_lead_id ?? null;
     app.route = null;
-    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id });
-    app.first_reviewer_id = chosen.staffId;
+    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !!app.first_reviewer_id });
+    if (chosen.staffId) app.first_reviewer_id = chosen.staffId;
     await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen);
     return chosen.staffId ? "Sent to CX credit review." : "No eligible CX Credit Reviewer is available; the request is in the assignment exception queue.";
   }
@@ -1003,6 +1009,9 @@ async function returnToUnitHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, re
   await tx.query("UPDATE decisions SET invalidated_at = $2, invalidated_reason = $3 WHERE id = $1", [uh.id, ctx.now, "Returned to the Unit Head by the CX reviewer"]);
   await completeTask(tx, ctx, task, "RETURN_TO_UH");
   await audit(tx, ctx, { action: "RETURNED_TO_UNIT_HEAD", actorRole: task.assignee_role, applicationId: app.id, stage: task.stage, reason, details: { unitHeadId: uh.actor_id } });
+  // Record the CX reviewer who is returning the case so it comes straight back to them after the Unit Head.
+  app.first_reviewer_id = ctx.actor!.staffId;
+  if (isCx(app)) await setCxReviewer(tx, app, ctx.actor!.staffId);
   const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW", { preferred: uh.actor_id });
   await moveTo(tx, ctx, app, "UNIT_HEAD_REVIEW", chosen, `Returned by the CX reviewer: ${reason}`);
   return `Returned to ${chosen.staffId === uh.actor_id ? uh.actor_name : "the Unit Head"}. Once they clear it, it comes straight back to you.`;
@@ -1025,7 +1034,10 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     case "HEAD_OF_UNIT_APPROVAL": {
       if (task.stage === "TEAM_LEAD_REVIEW") await assertPhotoReviewDone(tx, app.id);
       if (a === "REJECT") return null; // shared decline handling
-      if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
+      if (a === "RETURN") {
+        if (task.stage === "CX_CREDIT_REVIEW") await setCxReviewer(tx, app, ctx.actor!.staffId);
+        return returnToInitiator(tx, ctx, app, task, reason!);
+      }
       const pre = await preliminaryOk(tx, app);
       if (!pre.ok) throw gate(pre.message);
       const { cfg, rules } = await currentConfigFor(tx, app, ctx.now);
@@ -1097,7 +1109,8 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
           [app.id, ctx.now, "Final assessment changed during credit correction"],
         );
         await resolveAllCorrections(tx, ctx, app, "REASSESSED");
-        const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: ctx.actor!.staffId });
+        const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: ctx.actor!.staffId, requirePreferred: true });
+        if (chosen.staffId) app.first_reviewer_id = chosen.staffId;
         await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Re-review after reassessment");
         return "Assessment changed: returned to first credit review for fresh approval.";
       }
@@ -1504,6 +1517,55 @@ export async function withdrawApplication(ctx: Ctx, appId: string, reason: strin
     await moveTo(tx, ctx, app, "WITHDRAWN", null);
     await persistApp(tx, app, ctx.now);
     await audit(tx, ctx, { action: "REQUEST_WITHDRAWN", actorRole: app.initiator_role, applicationId: appId, reason: reason.trim() });
+  });
+}
+
+/** Super Admin closes a request early and records closure feedback shown on the request. */
+export async function closeRequestAsAdmin(ctx: Ctx, appId: string, feedback: string) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const note = String(feedback ?? "").trim();
+  if (note.length < 5) throw invalid("Give closure feedback for the request (at least 5 characters).", { reason: "Closure feedback is required." });
+  if (note.length > 2000) throw invalid("Keep closure feedback under 2000 characters.", { reason: "Too long." });
+  return withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only a Super Admin can close a request.");
+    const app = await lockApp(tx, appId);
+    if (["COMPLETED", "CLOSED", "REJECTED", "WITHDRAWN", "EXPIRED"].includes(app.stage)) throw conflict("This request is already closed.");
+    const open = (await tx.query<{ assignee_id: string | null }>("SELECT assignee_id FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [appId])).rows;
+    await tx.query("UPDATE tasks SET status = 'CANCELLED', completed_at = $2, completed_by = $3, outcome = 'CLOSED_BY_ADMIN' WHERE application_id = $1 AND status = 'OPEN'", [appId, ctx.now, actor.staffId]);
+    await resolveAllCorrections(tx, ctx, app, "CLOSED_BY_ADMIN");
+    await tx.query(
+      `UPDATE applications
+          SET closed_at = $2, closed_by = $3, closure_feedback = $4, retention_until = coalesce(retention_until, $5),
+              suspended_at = NULL, suspended_by = NULL, suspension_reason = NULL
+        WHERE id = $1`,
+      [appId, ctx.now, actor.staffId, note, retentionDate(ctx.now)],
+    );
+    await moveTo(tx, ctx, app, "CLOSED", null, note);
+    await persistApp(tx, app, ctx.now);
+    await audit(tx, ctx, { action: "REQUEST_CLOSED_BY_ADMIN", actorRole: "SUPER_ADMIN", applicationId: appId, stage: "CLOSED", reason: note });
+    const recipients = [...new Set([app.initiator_id, ...open.map((t) => t.assignee_id)].filter((id): id is string => !!id && id !== actor.staffId))];
+    for (const recipientId of recipients)
+      await notify(tx, ctx.now, {
+        recipientId,
+        kind: "REQUEST_CLOSED",
+        title: `${app.ref} was closed`,
+        body: `Closed by the Super Admin. Closure feedback: ${note}`,
+        applicationId: appId,
+        link: `/requests/${appId}`,
+        dedupeKey: `request-closed:${appId}:${recipientId}:${ctx.now.getTime()}`,
+      });
+    const initiatorEmail = app.initiator_id !== actor.staffId ? await staffEmail(tx, app.initiator_id) : null;
+    if (initiatorEmail)
+      await enqueueEmail(tx, ctx.now, {
+        kind: "REQUEST_CLOSED",
+        dedupeKey: `request-closed-email:${appId}:${ctx.now.getTime()}`,
+        applicationId: appId,
+        to: [initiatorEmail],
+        subject: `${PLATFORM_NAME} ${app.ref}: request closed`,
+        text: simpleEmail([`Request ${app.ref} has been closed by the Super Admin.`, `Closure feedback: ${note}`, "", `View the request: ${caseLink(appId)}`]),
+      });
+    return { closedAt: ctx.now.toISOString() };
   });
 }
 

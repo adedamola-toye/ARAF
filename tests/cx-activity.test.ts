@@ -61,6 +61,8 @@ describe("CX reviewer activity", () => {
       reason: "Add the latest bank statement page.",
     });
     expect(data.summary).toMatchObject({ total: 1, corrections: 1, positive: 0, declines: 0, reviewers: 1 });
+    expect(data.returns).toMatchObject({ accounts: 1, requests: 1, times: 1 });
+    expect(data.returns.byAccount[0]).toMatchObject({ requests: 1, times: 1 });
     expect(Number(data.rows[0].turnaround_ms)).toBeGreaterThanOrEqual(0);
     expect(data.reviewerOptions.map((r) => r.name)).toEqual(["Ada CX-Reviewer"]);
   });
@@ -88,11 +90,34 @@ describe("CX reviewer activity", () => {
 
     const data = await cxReviewerActivity(db, {});
     expect(data.rows).toHaveLength(2);
-    expect(data.summary).toMatchObject({ total: 1, corrections: 1, actions: 2, positive: 0 });
-    expect(data.reviewers[0]).toMatchObject({ total: 1, corrections: 1, actions: 2 });
+    expect(data.summary).toMatchObject({ total: 1, corrections: 1, return_actions: 2, actions: 2, positive: 0 });
+    expect(data.reviewers[0]).toMatchObject({ total: 1, corrections: 1, return_actions: 2, actions: 2 });
+    expect(data.returns).toMatchObject({ accounts: 1, requests: 1, times: 2 });
+    expect(data.returns.byAccount[0]).toMatchObject({ requests: 1, times: 2 });
     expect(data.stageTat.some((s) => s.stage === "FIRST_CREDIT_REVIEW" && s.reviews >= 2)).toBe(true);
     expect((await cxReviewerActivity(db, { outcome: "corrections" })).rows).toHaveLength(2);
     expect((await cxReviewerActivity(db, { outcome: "positive" })).rows).toHaveLength(0);
+  });
+
+  it("counts every return for correction, including returns to the Unit Head, across all requests", async () => {
+    await cxConfig();
+    const first = await vfCase();
+    await act(first, "APPROVE", {});
+    await act(first, "RETURN_TO_UH", { reason: "The business address does not match the visit report." });
+    await act(first, "APPROVE", {});
+    await act(first, "RETURN", { reason: "Still missing the statement page." });
+
+    const second = await vfCase();
+    await act(second, "APPROVE", {});
+    await act(second, "RETURN", { reason: "Add the latest bank statement page." });
+
+    const data = await cxReviewerActivity(db, {});
+    expect(data.summary).toMatchObject({ total: 2, corrections: 2, return_actions: 3, actions: 3 });
+    expect(data.reviewers[0]).toMatchObject({ total: 2, corrections: 2, return_actions: 3, actions: 3 });
+    expect(data.returns).toMatchObject({ accounts: 1, requests: 2, times: 2 });
+    expect(data.returns.byAccount[0]).toMatchObject({ requests: 2, times: 2 });
+    expect(data.rows.map((r) => r.action).sort()).toEqual(["RETURN", "RETURN", "RETURN_TO_UH"]);
+    expect(data.reviewerOptions.map((r) => r.name)).toEqual(["Ada CX-Reviewer"]);
   });
 
   it("gives credit leads visibility into disbursement officer activity, never to ordinary requesters", async () => {

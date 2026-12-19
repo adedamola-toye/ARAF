@@ -223,6 +223,10 @@ describe("SLA, escalation and analytics", () => {
   it("counts resolutions and closures by when they happened, including tickets raised earlier and oversight closures", async () => {
     const t = await raise("rm.ade@altbank.ng", T0); // Monday 16 November, in the ops queue
     await cxCloseTicket(await at("cx.head@altbank.ng", fromLagos(2026, 11, 20, 12, 0)), t.id, "Duplicate of a complaint already being handled.");
+    const closed = (await db.query("SELECT closure_feedback FROM crm_tickets WHERE id = $1", [t.id])).rows[0];
+    expect(closed.closure_feedback).toBe("Duplicate of a complaint already being handled.");
+    const closedDetail = await ticketDetail(db, (await ctxFor("rm.ade@altbank.ng")).actor!.staffId, t.id);
+    expect(closedDetail?.ticket.closure_feedback).toBe("Duplicate of a complaint already being handled.");
     const later = fromLagos(2026, 11, 20, 18, 0);
     const m = await crmAnalytics(db, { from: "2026-11-20", to: "2026-11-20" }, later);
     expect(m.totals.received).toBe(0);
@@ -268,6 +272,25 @@ describe("SLA, escalation and analytics", () => {
 });
 
 describe("CX Head, configuration, reports and access", () => {
+  it("the assigned Disbursement Officer can close the ticket with feedback; other officers cannot", async () => {
+    const doId = await person("do.ticket@altbank.ng", "Dapo Disbursement", "DISBURSEMENT_OFFICER_2");
+    await setTeamMember(await at(ADMIN, T0), { teamId: ops, email: "do.ticket@altbank.ng", memberRole: "OFFICER", reason: REASON });
+    const t = await raise("rm.ade@altbank.ng", T0);
+    await assignTicket(await at("lead.ops@altbank.ng", T0), t.id, doId);
+    await resolveTicket(await at("do.ticket@altbank.ng", new Date(T0.getTime() + H)), t.id, "Confirmed the disbursement and shared the payment reference with the complainant.");
+    const feedback = "Disbursement completed after verifying the account details.";
+    await cxCloseTicket(await at("do.ticket@altbank.ng", new Date(T0.getTime() + 2 * H)), t.id, feedback);
+    const row = (await db.query("SELECT status, closed_by, closure_feedback FROM crm_tickets WHERE id = $1", [t.id])).rows[0];
+    expect(row).toMatchObject({ status: "CLOSED", closed_by: doId, closure_feedback: feedback });
+    const detail = await ticketDetail(db, (await ctxFor("rm.ade@altbank.ng")).actor!.staffId, t.id);
+    expect(detail?.ticket.closure_feedback).toBe(feedback);
+
+    const officerA = (await db.query("SELECT id FROM staff WHERE email='officer.a@altbank.ng'")).rows[0].id;
+    const other = await raise("rm.bola@altbank.ng", T0);
+    await assignTicket(await at("lead.ops@altbank.ng", T0), other.id, officerA);
+    await expect(cxCloseTicket(await at("officer.a@altbank.ng", new Date(T0.getTime() + H)), other.id, "This officer is not a Disbursement Officer.")).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("the CX Head sees every ticket and can override routing; normal users cannot", async () => {
     const t = await raise("rm.ade@altbank.ng", T0);
     const cx = (await db.query("SELECT id FROM staff WHERE email='cx.head@altbank.ng'")).rows[0].id;

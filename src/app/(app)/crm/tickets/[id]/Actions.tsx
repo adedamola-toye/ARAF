@@ -53,7 +53,9 @@ export interface ActionProps {
   /** The assigned officer handing the ticket to a colleague in the same team. */
   canHandOn?: boolean;
   canWork: boolean;
-  /** CX Head or Super Admin: may reroute, comment, request action and close. */
+  /** CX Head, Super Admin or a Disbursement Officer working the ticket: may close it with feedback. */
+  canClose: boolean;
+  /** CX Head or Super Admin: may reroute, comment and request action. */
   isOversight: boolean;
   /** Super Admin closes from oversight; no reassignment/rerouting controls. */
   isAdmin: boolean;
@@ -325,21 +327,22 @@ export function TicketActions(p: ActionProps) {
         </Op>
       </Fold>,
     );
-    if (p.status !== "CLOSED")
-      blocks.push(
-        <Fold key="cxclose" label="Close ticket">
-          <Op op="cxclose" id={p.id}>
-            <div className="field">
-              <label htmlFor="cc-why">Reason for closing (required)</label>
-              <textarea id="cc-why" name="reason" rows={2} required minLength={10} />
-            </div>
-            <div>
-              <SubmitButton confirm="Close this ticket? The complainant and the assigned officer will be notified, and the complainant can ask for it to be reopened.">Close ticket</SubmitButton>
-            </div>
-          </Op>
-        </Fold>,
-      );
   }
+
+  if (p.canClose && p.status !== "CLOSED")
+    blocks.push(
+      <Fold key="cxclose" label="Close ticket">
+        <Op op="cxclose" id={p.id}>
+          <div className="field">
+            <label htmlFor="cc-why">Closure feedback (required — shown on the ticket)</label>
+            <textarea id="cc-why" name="reason" rows={2} required minLength={10} />
+          </div>
+          <div>
+            <SubmitButton confirm="Close this ticket? The closure feedback will be shown on the ticket, the complainant and the assigned officer will be notified, and the complainant can ask for it to be reopened.">Close ticket</SubmitButton>
+          </div>
+        </Op>
+      </Fold>,
+    );
 
   if (p.canManage || p.isOversight)
     blocks.push(

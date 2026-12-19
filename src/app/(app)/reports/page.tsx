@@ -101,7 +101,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       <div className="metric-grid" style={{ marginBottom: 16 }}>
         <div className="metric"><div className="k">Requests</div><div className="v">{t.requests}</div></div>
         <div className="metric"><div className="k">Approvals (valid)</div><div className="v">{t.approvals}</div></div>
-        <div className="metric"><div className="k">Rejections</div><div className="v">{t.rejections}</div></div>
+        <div className="metric"><div className="k">Rejections ({t.rejections})</div><div className="v tnum">{formatKobo(t.rejectionsKobo)}</div></div>
         <div className="metric"><div className="k">Corrections</div><div className="v">{t.corrections}</div></div>
         <div className="metric"><div className="k">Disbursed ({t.disbursedCount})</div><div className="v">{formatKobo(t.disbursedKobo)}</div></div>
         <div className="metric"><div className="k">Outstanding queue items</div><div className="v">{t.outstandingTasks}</div></div>

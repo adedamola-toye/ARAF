@@ -58,7 +58,7 @@ export default async function WakeelboostReports({ searchParams }: { searchParam
         <StatTile tone="blue" icon={<FileText {...ic} />} label="Created" value={r.totals.created} hint={PERIODS.find(([d]) => Number(d) === days)?.[1]} />
         <StatTile tone="yellow" icon={<Inbox {...ic} />} label="Submitted" value={r.totals.submitted} />
         <StatTile tone="green" icon={<CheckCircle2 {...ic} />} label="Completed" value={r.totals.completed} />
-        <StatTile tone="red" icon={<XCircle {...ic} />} label="Rejected" value={r.totals.rejected} />
+        <StatTile tone="red" icon={<XCircle {...ic} />} label="Rejected" value={r.totals.rejected} hint={formatKobo(r.totals.rejected_kobo)} privateValue />
         <StatTile tone="violet" icon={<Banknote {...ic} />} label="Disbursed" value={formatKobo(r.totals.disbursed_kobo)} hint={r.totals.avg_days_to_disbursement ? `${r.totals.avg_days_to_disbursement} days average to disbursement` : undefined} privateValue />
         <StatTile tone="neutral" icon={<AlarmClock {...ic} />} label="Open now" value={r.totals.open_now} hint={`${formatKobo(r.totals.amount_in_progress)} requested`} />
       </TileRow>
@@ -132,6 +132,7 @@ export default async function WakeelboostReports({ searchParams }: { searchParam
                   <th scope="col" className="num">Open</th>
                   <th scope="col" className="num">Completed</th>
                   <th scope="col" className="num">Rejected</th>
+                  <th scope="col" className="num">Rejected value</th>
                   <th scope="col" className="num">Open value</th>
                   <th scope="col" className="num">Total value</th>
                 </tr>
@@ -139,7 +140,7 @@ export default async function WakeelboostReports({ searchParams }: { searchParam
               <tbody>
                 {r.byInitiator.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="muted">
+                    <td colSpan={8} className="muted">
                       No WakeelBoost cases in this period.
                     </td>
                   </tr>
@@ -151,6 +152,9 @@ export default async function WakeelboostReports({ searchParams }: { searchParam
                       <td className="num">{x.open}</td>
                       <td className="num">{x.completed}</td>
                       <td className="num">{x.rejected}</td>
+                      <td className="num" data-private="">
+                        {formatKobo(x.rejected_kobo)}
+                      </td>
                       <td className="num" data-private="">
                         {formatKobo(x.open_kobo)}
                       </td>

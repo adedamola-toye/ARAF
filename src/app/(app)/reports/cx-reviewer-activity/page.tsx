@@ -14,6 +14,7 @@ const ACTION_TONE: Record<string, string> = {
   RECOMMEND: "badge-green",
   APPROVE: "badge-green",
   RETURN: "badge-warn",
+  RETURN_TO_UH: "badge-warn",
   REQUEST_INITIATOR: "badge-warn",
   REJECT: "badge-red",
 };
@@ -43,7 +44,8 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
   const tiles: [string, string | number, string | undefined, string][] = [
     ["Requests reviewed", s.total, `${data.from} to ${data.to} · requests, not actions`, `${query()}#cx-decisions`],
     ["Recommended / approved", s.positive, "Requests with a positive recommendation or approval", `${query({ outcome: "positive", action: null })}#cx-decisions`],
-    ["Returned for correction", s.corrections, "Requests returned or sent for information", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
+    ["Requests returned for correction (CX)", s.corrections, "Unique requests returned or sent for information by CX reviewers", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
+    ["Times returned for correction (CX)", s.return_actions, "Every return action by CX reviewers, including repeat returns on the same request", `${query({ outcome: "corrections", action: null })}#cx-decisions`],
     ["Declined", s.declines, "Requests declined", `${query({ outcome: null, action: "REJECT" })}#cx-decisions`],
     ["Actions recorded", s.actions, "All review decisions in the period", `${query()}#cx-decisions`],
     ["CX reviewers active", s.reviewers, "Reviewers with a decision in the period", "#cx-by-reviewer"],
@@ -115,10 +117,62 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
         ))}
       </div>
 
+      <section className="card" aria-labelledby="cx-all-returns" style={{ marginBottom: "var(--space-4)" }}>
+        <div className="card-head">
+          <h2 id="cx-all-returns">Returns for correction - all officers</h2>
+          <span className="small muted">Every return recorded on a request, whichever officer returned it. Same returns count as each request page.</span>
+        </div>
+        <div className="metric-grid" style={{ marginBottom: "var(--space-4)" }}>
+          <Link className="metric" href="#cx-return-accounts" style={{ color: "inherit", textDecoration: "none" }}>
+            <div className="k">Times returned for correction (all officers)</div>
+            <div className="v">{data.returns.times}</div>
+            <div className="small muted">Every return for correction, including repeat returns on the same request</div>
+          </Link>
+          <Link className="metric" href="#cx-return-accounts" style={{ color: "inherit", textDecoration: "none" }}>
+            <div className="k">Accounts returned for correction</div>
+            <div className="v">{data.returns.accounts}</div>
+            <div className="small muted">Customers with at least one request returned for correction</div>
+          </Link>
+          <Link className="metric" href="#cx-return-accounts" style={{ color: "inherit", textDecoration: "none" }}>
+            <div className="k">Requests returned for correction (all officers)</div>
+            <div className="v">{data.returns.requests}</div>
+            <div className="small muted">Unique requests returned for correction by any officer</div>
+          </Link>
+        </div>
+        <div className="table-wrap">
+          <table className="data small">
+            <caption className="sr-only">Times each account was returned for correction</caption>
+            <thead>
+              <tr id="cx-return-accounts">
+                <th scope="col">Account</th>
+                <th scope="col" className="num">Requests returned</th>
+                <th scope="col" className="num">Times returned</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.returns.byAccount.map((r) => (
+                <tr key={r.customer_id}>
+                  <td>{r.customer_name}</td>
+                  <td className="num">{r.requests}</td>
+                  <td className="num">{r.times}</td>
+                </tr>
+              ))}
+              {!data.returns.byAccount.length && (
+                <tr>
+                  <td colSpan={3} className="muted">
+                    No requests were returned for correction in this period.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section className="card" aria-labelledby="cx-by-reviewer">
         <div className="card-head">
           <h2 id="cx-by-reviewer">Activity by reviewer</h2>
-          <span className="small muted">Reviews count requests, not actions</span>
+          <span className="small muted">Requests counted once; returns (times) counts every return action</span>
         </div>
         <div className="table-wrap">
           <table className="data small">
@@ -128,7 +182,8 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
                 <th scope="col" className="num">Requests reviewed</th>
                 <th scope="col" className="num">Actions</th>
                 <th scope="col" className="num">Recommended / approved</th>
-                <th scope="col" className="num">Returned</th>
+                <th scope="col" className="num">Returned (requests)</th>
+                <th scope="col" className="num">Returned (times)</th>
                 <th scope="col" className="num">Declined</th>
                 <th scope="col">Average time to decide</th>
               </tr>
@@ -144,13 +199,14 @@ export default async function CxReviewerActivityPage({ searchParams }: { searchP
                   <td className="num">{r.actions}</td>
                   <td className="num">{r.positive}</td>
                   <td className="num">{r.corrections}</td>
+                  <td className="num">{r.return_actions}</td>
                   <td className="num">{r.declines}</td>
                   <td>{r.avg_hours ? `${r.avg_hours} h` : "—"}</td>
                 </tr>
               ))}
               {!data.reviewers.length && (
                 <tr>
-                  <td colSpan={7} className="muted">
+                  <td colSpan={8} className="muted">
                     No CX reviewer decisions in this period.
                   </td>
                 </tr>

@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { baseCtx } from "../../../_lib/auth";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/session";
 import { db } from "@/server/db";
-import { cxActivityCsv, cxReviewerActivity, requireCxActivityAccess } from "@/server/cx-activity";
+import { cxActivityCsv, cxReviewerActivity, requireCxActivityAccess, type ActivityOutcome } from "@/server/cx-activity";
 import { DomainError } from "@/server/errors";
 import { lagosDate } from "@/server/time";
 
@@ -16,11 +16,14 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   try {
     await requireCxActivityAccess(db, ctx.actor.staffId);
+    const outcomeParam = sp.get("outcome");
+    const outcome: ActivityOutcome | null = outcomeParam === "positive" || outcomeParam === "corrections" || outcomeParam === "declined" ? outcomeParam : null;
     const data = await cxReviewerActivity(db, {
       from: sp.get("from"),
       to: sp.get("to"),
       reviewer: sp.get("reviewer"),
       action: sp.get("action"),
+      outcome,
     });
     return new NextResponse(cxActivityCsv(data), {
       headers: {

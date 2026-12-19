@@ -609,13 +609,14 @@ export interface WbReport {
     submitted: number;
     completed: number;
     rejected: number;
+    rejected_kobo: string;
     open_now: number;
     amount_in_progress: string;
     disbursed_kobo: string;
     avg_days_to_disbursement: number | null;
   };
   byStage: WbStageCount[];
-  byInitiator: { id: string; name: string; total: number; open: number; completed: number; rejected: number; open_kobo: string; total_kobo: string }[];
+  byInitiator: { id: string; name: string; total: number; open: number; completed: number; rejected: number; rejected_kobo: string; open_kobo: string; total_kobo: string }[];
   aging: { bucket: string; count: number }[];
 }
 
@@ -632,6 +633,7 @@ export async function wbReport(q: Db, staffId: string, access: WbAccess, opts: {
               count(*) FILTER (WHERE a.submitted_at >= ${sinceRef}::timestamptz)::int AS submitted,
               count(*) FILTER (WHERE a.closed_at >= ${sinceRef}::timestamptz OR a.completed_at >= ${sinceRef}::timestamptz)::int AS completed,
               count(*) FILTER (WHERE a.rejected_at >= ${sinceRef}::timestamptz)::int AS rejected,
+              coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.rejected_at >= ${sinceRef}::timestamptz),0)::text AS rejected_kobo,
               count(*) FILTER (WHERE a.stage <> 'DRAFT' AND a.stage NOT IN ${WB_TERMINAL_IN})::int AS open_now,
               coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.stage <> 'DRAFT' AND a.stage NOT IN ${WB_TERMINAL_IN}),0)::text AS amount_in_progress,
               coalesce(sum(d.amount_kobo) FILTER (WHERE d.disbursed_on >= ${sinceRef}::date),0)::text AS disbursed_kobo,
@@ -648,6 +650,7 @@ export async function wbReport(q: Db, staffId: string, access: WbAccess, opts: {
               count(*) FILTER (WHERE a.stage <> 'DRAFT' AND a.stage NOT IN ${WB_TERMINAL_IN})::int AS open,
               count(*) FILTER (WHERE a.stage IN ('CLOSED','COMPLETED'))::int AS completed,
               count(*) FILTER (WHERE a.stage = 'REJECTED')::int AS rejected,
+              coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.stage = 'REJECTED'),0)::text AS rejected_kobo,
               coalesce(sum(a.requested_amount_kobo) FILTER (WHERE a.stage <> 'DRAFT' AND a.stage NOT IN ${WB_TERMINAL_IN}),0)::text AS open_kobo,
               coalesce(sum(a.requested_amount_kobo),0)::text AS total_kobo
          FROM applications a JOIN staff i ON i.id = a.initiator_id
