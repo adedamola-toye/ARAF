@@ -33,7 +33,7 @@ async function approveImport(id: string) {
   await submitImport(await ctxFor("superadmin@altbank.ng"), id);
   return commitImport(await ctxFor("unit.head@altbank.ng"), id);
 }
-import { viewableApp } from "@/server/altphones/core";
+import { creditReadiness, currentSettings, viewableApp } from "@/server/altphones/core";
 import { grantRole } from "@/server/domain/admin";
 
 // Valid (Luhn) synthetic IMEIs
@@ -718,5 +718,19 @@ describe("account name enquiry (Paystack)", () => {
     await saveCustomer(ctx, id, { ...CREDIT_CUSTOMER, externalBankCode: undefined, externalBank: "Example Bank" });
     const r = await appRow(id);
     expect([r.accounts_verified_via, r.ab_account_name, r.external_bank_name]).toEqual(["OFFICER", null, "Example Bank"]);
+  });
+});
+
+describe("credit sales ready on installation (product owner, 19 Dec 2026)", () => {
+  it("has the original pricing, the repayment-date rules and a finished contract, so nothing blocks a credit sale", async () => {
+    await resetDb();
+    const s = await currentSettings(db);
+    expect(creditReadiness(s)).toEqual([]);
+    expect([Number(s.outright_price_kobo), Number(s.down_payment_kobo), s.markup_basis]).toEqual([14_500_000, 2_900_000, "FLAT_TOTAL"]);
+    expect(s.markup_rates).toEqual({ "3": 89700, "6": 151000, "12": 234500 });
+    expect([s.weekend_rule, s.short_month_rule]).toEqual(["NEXT_BUSINESS_DAY", "LAST_DAY_OF_MONTH"]);
+    // The customer never sees the draft notices.
+    expect(s.contract_template).toContain("ALTPHONE FINANCING AGREEMENT");
+    expect(s.contract_template).not.toMatch(/\[|DRAFT FOR LEGAL/);
   });
 });
