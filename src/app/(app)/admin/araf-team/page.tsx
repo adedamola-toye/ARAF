@@ -40,6 +40,9 @@ export default async function ArafTeamAdmin({ searchParams }: { searchParams: Pr
         title="ARAF Team"
         intro={`Everyone who uses ARAF has one companion. ${total} ${total === 1 ? "person has" : "people have"} one so far; people get theirs the first time they sign in while the ARAF Team is switched on.`}
       />
+      <p className="small">
+        <Link href="/admin/araf-team/greetings">Signature Greetings: the welcome message library, special occasions and usage</Link>
+      </p>
       {!on && (
         <p className="alert alert-info" role="status">
           The ARAF Team is switched off, so nobody sees a companion yet. Turn it on under <Link href="/admin/feature-controls">Feature controls</Link>.

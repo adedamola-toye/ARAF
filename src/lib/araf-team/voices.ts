@@ -1,65 +1,69 @@
 /**
- * What the ARAF Team says, in each voice. The voice changes how a line is said, never the facts: every line is
- * built from ARAF's own rules and the person's own data passed in. Lines are short, say the next thing to do,
- * never promise an outcome and never name a supplier. No staff names appear here; the companion's name comes
- * from the database.
+ * What the ARAF Team says, in each companion's personality. The personality changes how a line is said, never
+ * the facts: every line is built from ARAF's own rules and the person's own data passed in. All four companions
+ * share the same intelligence and capabilities.
+ *
+ * Communication standards: British English; full stops and commas, never em or en dashes as separators; warm,
+ * refined and professional; no invented customer information, employee activity or responsibilities; never a
+ * promised outcome; no supplier names. No staff names appear here; the companion's name comes from the database.
  */
 
-export type Voice = "SHORTCUTS" | "ONE_STEP" | "NOTHING_MISSED" | "CUSTOMER_SIDE";
-export const VOICES: readonly Voice[] = ["SHORTCUTS", "ONE_STEP", "NOTHING_MISSED", "CUSTOMER_SIDE"];
+export type Voice = "CLARITY" | "PRECISION" | "WARMTH" | "ENERGY";
+export const VOICES: readonly Voice[] = ["CLARITY", "PRECISION", "WARMTH", "ENERGY"];
 export const VOICE_LABEL: Record<Voice, string> = {
-  SHORTCUTS: "Shortcuts",
-  ONE_STEP: "One step at a time",
-  NOTHING_MISSED: "Nothing missed",
-  CUSTOMER_SIDE: "The customer's side",
+  CLARITY: "Clear and confident",
+  PRECISION: "Precise and practical",
+  WARMTH: "Warm and reassuring",
+  ENERGY: "Friendly and organised",
 };
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** First welcome: why this companion is here. */
-export function welcomeLine(v: Voice): string {
+/** First welcome: who the companion is and how they will help. */
+export function welcomeLine(v: Voice, companionFirstName: string): string {
   switch (v) {
-    case "SHORTCUTS":
-      return "I'll show you the quickest way through ARAF. Each morning you'll see what's waiting, and I'll point out the shortcuts as you go.";
-    case "ONE_STEP":
-      return "We'll take ARAF one step at a time. Each morning you'll see what's waiting, and on every screen I'll tell you the one thing to do next.";
-    case "NOTHING_MISSED":
-      return "I'll make sure nothing slips. Each morning you'll see what's waiting, and on every screen I'll tell you exactly what's still needed.";
-    case "CUSTOMER_SIDE":
-      return "Every day a request waits is a day a customer waits. I'll show you what's waiting each morning and walk you through anything new.";
+    case "CLARITY":
+      return `I'm ${companionFirstName}, your ARAF companion. I'll help you find your way, complete your responsibilities and resolve anything that slows you down.`;
+    case "PRECISION":
+      return `I'm ${companionFirstName}, your ARAF companion. I'll show you exactly where everything is and what each step needs, so nothing holds you up.`;
+    case "WARMTH":
+      return `I'm ${companionFirstName}, your ARAF companion. There's no rush. I'll walk with you through each responsibility until it feels familiar.`;
+    case "ENERGY":
+      return `I'm ${companionFirstName}, your ARAF companion. I'll keep your work organised and point you to what needs you first, every time you sign in.`;
   }
 }
 
 /** The opening line of the daily briefing. `action` counts things that need the person. */
-export function briefingLine(v: Voice, f: { action: number; oldestDays: number | null }): string {
+export function briefingLine(v: Voice, f: { action: number; returned?: number; oldestDays: number | null }): string {
   const old = f.oldestDays && f.oldestDays > 0 ? s(f.oldestDays, "day", "days") : null;
+  const ret = f.returned && f.returned > 0 ? `, including ${s(f.returned, "returned request", "returned requests")}` : "";
   if (f.action === 0) {
     switch (v) {
-      case "SHORTCUTS":
-        return "All clear. Nothing's waiting on you.";
-      case "ONE_STEP":
-        return "Nothing needs you right now. When something does, it'll be at the top.";
-      case "NOTHING_MISSED":
-        return "Checked: nothing is waiting for you.";
-      case "CUSTOMER_SIDE":
-        return "Nothing's waiting on you, so no customer is waiting on you either.";
+      case "CLARITY":
+        return "You're all caught up. Nothing is waiting for you.";
+      case "PRECISION":
+        return "Nothing is waiting for you. New items will appear at the top.";
+      case "WARMTH":
+        return "Nothing needs you at the moment. I'll let you know when something arrives.";
+      case "ENERGY":
+        return "All clear. Your queue is empty, so you're free to plan ahead.";
     }
   }
   switch (v) {
-    case "SHORTCUTS":
-      return `Quick one: ${s(f.action, "thing needs", "things need")} you.${old ? ` Start with the oldest; it's waited ${old}.` : ""}`;
-    case "ONE_STEP":
-      return `${s(f.action, "thing needs", "things need")} you. Take them one at a time${old ? `, oldest first (${old})` : ""}.`;
-    case "NOTHING_MISSED":
-      return `${s(f.action, "item needs", "items need")} you today${old ? `; the oldest has waited ${old}` : ""}. Here's the list.`;
-    case "CUSTOMER_SIDE":
-      return `${s(f.action, "request is", "requests are")} waiting on you, and a customer behind each one.${old ? ` The oldest has waited ${old}.` : ""}`;
+    case "CLARITY":
+      return `You have ${s(f.action, "item", "items")} awaiting your attention${ret}. I can guide you through them.`;
+    case "PRECISION":
+      return `${s(f.action, "item needs", "items need")} you${ret}.${old ? ` The oldest has waited ${old}.` : ""} Start at the top.`;
+    case "WARMTH":
+      return `You have ${s(f.action, "item", "items")} waiting${ret}. We'll take them one at a time, and I'm here if anything is unclear.`;
+    case "ENERGY":
+      return `${s(f.action, "item is", "items are")} ready for you${ret}.${old ? ` The oldest has waited ${old}, so let's start there.` : " Let's get them moving."}`;
   }
 }
 
-/** A short second line under each briefing item (same in every voice: it states a fact). */
+/** A short second line under each briefing item (the same in every voice: it states a fact). */
 export const ITEM_HINT: Record<string, string> = {
-  returned: "Fix what the reviewer asked for, then send it back.",
+  returned: "Make the changes requested, then resubmit.",
   review: "Oldest first in your queue.",
   exceptions: "Your decision is needed.",
   wakeelboost: "In your WakeelBoost queue.",
@@ -68,14 +72,13 @@ export const ITEM_HINT: Record<string, string> = {
   elsewhere: "Nothing needed from you.",
 };
 
-/** Help-mode hints, in the person's own words of choice. */
 export const MODE_HINT = {
   ASK: "I stay out of the way until you ask.",
   SHOW: "I point things out when it helps.",
-  GUIDE: "Step by step, I highlight each thing to do next. You always do the final step.",
+  GUIDE: "Step by step, I highlight each thing to do next. You always take the final step.",
 } as const;
 
-// ---- The one-step request journey ----
+// ---- The request journey ----
 
 export type JourneyStep = "customer" | "facility" | "product" | "credit-check" | "amount" | "vendor" | "documents" | "affordability" | "proposal" | "submit";
 
@@ -95,109 +98,110 @@ const lower = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
 
 export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string {
   const who = f.customerName ?? "the customer";
+  const Who = f.customerName ?? "The customer";
   switch (step) {
     case "customer":
       return {
-        SHORTCUTS: "Quick one: pick who the customer is. Every screen after this skips anything that doesn't apply to them.",
-        ONE_STEP: "One decision per screen. Tell me who the customer is, and every screen after this asks only what applies to them.",
-        NOTHING_MISSED: "First, who the customer is. That decides every field and document ARAF will ask for, so nothing extra and nothing missing.",
-        CUSTOMER_SIDE: "Start with who you're helping. ARAF then asks only what applies to them, so you're not asking the customer for things they don't need.",
+        CLARITY: "Start with who the customer is. Every screen after this asks only what applies to them.",
+        PRECISION: "First, the customer type. It decides every field and document ARAF will ask for.",
+        WARMTH: "Let's begin with who you're helping. ARAF will then ask only what applies to them.",
+        ENERGY: "Pick who the customer is and we're off. Each screen after this is shaped around them.",
       }[v];
     case "facility":
       return {
-        SHORTCUTS: "What's the money for? Choose that and ARAF narrows the products for you.",
-        ONE_STEP: "Next, what the money is for. That narrows the products on the next screen.",
-        NOTHING_MISSED: "Pick what the money is for. Only the products that fit will show on the next screen.",
-        CUSTOMER_SIDE: `What does ${who} need the money for? Choose that and only the products that fit will show.`,
+        CLARITY: "Choose what the financing is for. ARAF will narrow the products for you.",
+        PRECISION: "Select the purpose of the financing. Only matching products appear on the next screen.",
+        WARMTH: `What does ${who} need the financing for? Choose that, and only the products that fit will follow.`,
+        ENERGY: "Tell me what the financing is for and I'll line up the products that fit.",
       }[v];
     case "product":
       return {
-        SHORTCUTS: "Limits and pricing come straight from the product settings, so there's nothing to look up.",
-        ONE_STEP: "Choose the product. You can change it until you submit.",
-        NOTHING_MISSED: "Each card shows the product's limit, tenor and pricing from its settings. You can change it until you submit.",
-        CUSTOMER_SIDE: "Pick the product that fits how the customer will repay. You can change it until you submit.",
+        CLARITY: "Choose the product. Limits, tenor and pricing come from the product settings.",
+        PRECISION: "Each card shows the product's limit, tenor and pricing from its settings. You can change it until you submit.",
+        WARMTH: "Take your time choosing. You can change the product at any point before you submit.",
+        ENERGY: "Pick the product that fits how the customer will repay. You can switch until you submit.",
       }[v];
     case "credit-check": {
       const r = f.creditResult;
       if (r && r.pass)
         return {
-          SHORTCUTS: `Quick one: it's a Pass at ${r.score}, valid for ${r.validDays} days, so you won't need to run it again for ${who} in that time.`,
-          ONE_STEP: `It's a Pass at ${r.score}. That's this step done. It stays valid for ${r.validDays} days.`,
-          NOTHING_MISSED: `Pass at ${r.score}, valid for ${r.validDays} days. The result is saved with the request for every reviewer.`,
-          CUSTOMER_SIDE: `Good news to share with ${who}: it's a Pass at ${r.score}. It stays valid for ${r.validDays} days.`,
+          CLARITY: `It's a Pass at ${r.score}, valid for ${r.validDays} days. This step is complete.`,
+          PRECISION: `Pass at ${r.score}. The result is saved with the request and stays valid for ${r.validDays} days.`,
+          WARMTH: `Good news for ${who}. It's a Pass at ${r.score}, and it stays valid for ${r.validDays} days.`,
+          ENERGY: `A Pass at ${r.score}. That's valid for ${r.validDays} days, so no need to run it again in that time.`,
         }[v];
       if (r)
         return {
-          SHORTCUTS: `The result is ${r.score}, below the pass mark. Reviewers will see it; you'll need to explain it in the proposal.`,
-          ONE_STEP: `The result is ${r.score}, below the pass mark. Carry on; you'll explain it in the proposal.`,
-          NOTHING_MISSED: `The result is ${r.score}, below the pass mark. Note why in the proposal so reviewers have the full picture.`,
-          CUSTOMER_SIDE: `The result is ${r.score}, below the pass mark. Tell reviewers what you know about ${who} in the proposal.`,
+          CLARITY: `The result is ${r.score}, below the pass mark. Reviewers will see it, so explain it in the proposal.`,
+          PRECISION: `The result is ${r.score}, below the pass mark. Record your explanation in the proposal.`,
+          WARMTH: `The result is ${r.score}, below the pass mark. Share what you know about ${who} in the proposal.`,
+          ENERGY: `The result is ${r.score}, below the pass mark. Note the reasons in the proposal and carry on.`,
         }[v];
       return {
-        SHORTCUTS: "Quick one: name, BVN and phone came across from the last screen. Add the date of birth and the customer's consent, then run it.",
-        ONE_STEP: "Add the date of birth and the customer's consent, then run the check. The rest is already filled in.",
-        NOTHING_MISSED: "Two things left: date of birth and the customer's consent. Name, BVN and phone are already filled in.",
-        CUSTOMER_SIDE: "Make sure the customer has agreed to the credit check, then add their date of birth and run it.",
+        CLARITY: "Name, BVN and phone are already filled in. Add the date of birth and the customer's consent, then run the check.",
+        PRECISION: "Two things remain: the date of birth and the customer's consent. The rest is already filled in.",
+        WARMTH: "Please confirm the customer has agreed to the credit check, then add their date of birth and run it.",
+        ENERGY: "Nearly there. Add the date of birth, tick the customer's consent and run the check.",
       }[v];
     }
     case "amount":
       return {
-        SHORTCUTS: "Type the amount. The monthly repayment and total update as you type.",
-        ONE_STEP: "Enter the amount and tenor. ARAF works out the repayment as you type.",
-        NOTHING_MISSED: "Amount and tenor. The repayment, total and Takaful are calculated from the product settings.",
-        CUSTOMER_SIDE: `Agree the amount with ${who}. The monthly repayment updates as you type, so you can show them straight away.`,
+        CLARITY: "Enter the amount and tenor. The monthly repayment updates as you type.",
+        PRECISION: "Amount and tenor. The repayment, total and Takaful are calculated from the product settings.",
+        WARMTH: `Agree the amount with ${who}. The monthly repayment updates as you type, so you can share it straight away.`,
+        ENERGY: "Type the amount and watch the repayment update. You can show the customer right away.",
       }[v];
     case "vendor":
       return {
-        SHORTCUTS: "Pick the vendor. The money goes straight to their approved account, so there's no account number to type.",
-        ONE_STEP: "Choose who gets paid. Only approved vendors are listed.",
-        NOTHING_MISSED: "Only approved vendors are listed. The money goes to the vendor's approved account, never to the customer.",
-        CUSTOMER_SIDE: "Choose the vendor the customer is buying from. The money goes straight to them.",
+        CLARITY: "Choose the vendor. Payment goes directly to their approved account.",
+        PRECISION: "Only approved vendors are listed. Payment goes to the vendor's approved account, never to the customer.",
+        WARMTH: "Choose the vendor the customer is buying from. ARAF pays them directly, so the customer has nothing to arrange.",
+        ENERGY: "Pick the vendor from the approved list. ARAF sends payment straight to them.",
       }[v];
     case "documents": {
       const left = f.docsLeft ?? [];
       const skip = f.notNeeded?.length ? ` Not needed${f.amountLabel ? ` at ${f.amountLabel}` : " here"}: ${list(f.notNeeded.map(lower))}.` : "";
       if (!left.length)
         return {
-          SHORTCUTS: "All documents are in. On to the next step.",
-          ONE_STEP: "That's every document. Continue when you're ready.",
-          NOTHING_MISSED: "Checked: every required document is in.",
-          CUSTOMER_SIDE: `Every document is in. ${who === "the customer" ? "The customer is" : `${who} is`} one step closer.`,
+          CLARITY: "Every required document is in. You can move on.",
+          PRECISION: "All required documents are uploaded. Continue when ready.",
+          WARMTH: "That's every document. Well done.",
+          ENERGY: `Every document is in. ${Who} is one step closer.`,
         }[v];
       return {
-        SHORTCUTS: `Quick one: ${s(left.length, "card", "cards")} left. Photos can come straight from your phone's camera.${skip}`,
-        ONE_STEP: `One card at a time. Start with ${lower(left[0])}. Continue opens when ${left.length === 1 ? "it's" : `all ${left.length} are`} in.`,
-        NOTHING_MISSED: `${s(left.length, "card", "cards")} left: ${list(left.map(lower))}.${skip}`,
-        CUSTOMER_SIDE: `${s(left.length, "more document", "more documents")} and this goes to your Team Lead. ${who === "the customer" ? "The customer is" : `${who} is`} waiting.`,
+        CLARITY: `${s(left.length, "document", "documents")} left. Start with ${lower(left[0])}.${skip}`,
+        PRECISION: `${s(left.length, "card", "cards")} left: ${list(left.map(lower))}.${skip}`,
+        WARMTH: `Just ${s(left.length, "document", "documents")} to go. Each card explains what's needed.${skip}`,
+        ENERGY: `${s(left.length, "more document", "more documents")} and this goes to your Team Lead. Photos can come straight from your phone.`,
       }[v];
     }
     case "affordability":
       return f.dsrReady
         ? {
-            SHORTCUTS: "You don't type these. ARAF read them from the statement and the credit check. Continue when you've looked.",
-            ONE_STEP: "ARAF has worked out the DSR from the statement and the credit check. Check it, then continue.",
-            NOTHING_MISSED: "Income and existing loans come from the statement and the credit check. Add other verified income only with its evidence.",
-            CUSTOMER_SIDE: "This is what the customer can afford, worked out from their own statement and credit check.",
+            CLARITY: "ARAF has worked out the DSR from the statement and the credit check. Review it, then continue.",
+            PRECISION: "Income and existing obligations come from the statement and the credit check. Add other verified income only with evidence.",
+            WARMTH: "These figures come from the customer's own statement and credit check, so you don't need to enter them.",
+            ENERGY: "The DSR is ready. Have a look and continue when you're happy.",
           }[v]
         : {
-            SHORTCUTS: "You don't type these. ARAF is reading the statement now. Submit opens when the DSR is ready.",
-            ONE_STEP: "ARAF is working out the DSR from the statement. You can carry on; submit opens when it's ready.",
-            NOTHING_MISSED: "The DSR is still being worked out from the statement. Submit stays closed until it's ready.",
-            CUSTOMER_SIDE: "ARAF is reading the customer's statement to see what they can afford. Submit opens when that's done.",
+            CLARITY: "ARAF is reading the statement now. Submit opens when the DSR is ready.",
+            PRECISION: "The DSR is still being calculated from the statement. Submit remains closed until it's ready.",
+            WARMTH: "ARAF is reading the statement for you. You can carry on, and submit will open when it's done.",
+            ENERGY: "ARAF is working out the DSR. Keep going and submit will open when it's ready.",
           }[v];
     case "proposal":
       return {
-        SHORTCUTS: "ARAF drafted what it could from your answers. Check those sections and fill in the rest.",
-        ONE_STEP: "One question at a time. Check the sections ARAF drafted, then answer the rest.",
-        NOTHING_MISSED: "Every section needs an answer before you submit. The drafted ones still need your check.",
-        CUSTOMER_SIDE: "Tell the customer's story the way you'd tell it in person. Reviewers decide from what you write here.",
+        CLARITY: "Review the sections ARAF drafted from your answers, then complete the rest.",
+        PRECISION: "Every section needs an answer before you submit. Drafted sections still need your check.",
+        WARMTH: "Tell the customer's story as you would in person. Reviewers rely on what you write here.",
+        ENERGY: "Check the drafted sections, fill in the rest, and you're nearly done.",
       }[v];
     case "submit":
       return {
-        SHORTCUTS: "Last look. Tap any card to change it, then submit. It goes to your Team Lead.",
-        ONE_STEP: "Take a last look. Submitting sends it to your Team Lead.",
-        NOTHING_MISSED: "Check each card once more. Submitting sends it to your Team Lead.",
-        CUSTOMER_SIDE: `Read it the way your Team Lead will. A clear story gets ${who} an answer sooner. Nothing goes out without you.`,
+        CLARITY: "Take a final look. Submitting sends it to your Team Lead.",
+        PRECISION: "Check each card once more. Submitting sends it to your Team Lead.",
+        WARMTH: `Read it the way your Team Lead will. A clear story helps ${who} receive an answer sooner. Nothing is sent without you.`,
+        ENERGY: "Last look, then submit when you're comfortable. It goes straight to your Team Lead.",
       }[v];
   }
 }

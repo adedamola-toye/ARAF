@@ -5,7 +5,7 @@ import Link from "next/link";
 import { startTour, TOUR_STATE_EVENT } from "./Onboarding";
 import { companionEventAction } from "@/app/(app)/companion-actions";
 import { onboardingEventAction } from "@/app/(app)/help/actions";
-import { briefingLine, ITEM_HINT, MODE_HINT, VOICE_LABEL, welcomeLine, type Voice } from "@/lib/araf-team/voices";
+import { ITEM_HINT, MODE_HINT, VOICE_LABEL, type Voice } from "@/lib/araf-team/voices";
 import s from "./ArafCompanion.module.css";
 
 export interface CompanionView {
@@ -21,6 +21,11 @@ export interface TeamView {
   name: string;
   designation: string;
   avatar: string;
+}
+export interface GreetingView {
+  headline: string;
+  text: string;
+  followUp: string | null;
 }
 export interface BriefingView {
   key: string;
@@ -48,8 +53,9 @@ export function ArafCompanion(props: {
   companion: CompanionView;
   team: TeamView[];
   firstName: string;
-  greeting: string;
+  greeting: GreetingView;
   role: string | null;
+  roleLabel: string | null;
   newToAraf: boolean;
   showWelcome: boolean;
   showBriefing: boolean;
@@ -66,8 +72,26 @@ export function ArafCompanion(props: {
   const [min, setMin] = useState(props.minimised);
   const [guiding, setGuiding] = useState(false);
   const [cheer, setCheer] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const actionCount = items.filter((i) => i.tone === "action").reduce((n, i) => n + i.count, 0);
   const mood: Mood = guiding ? "guiding" : cheer ? "cheer" : actionCount > 0 ? "attention" : "clear";
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("araf-companion-hidden") === "1") setHidden(true);
+    } catch {
+      /* storage unavailable: the companion simply stays visible */
+    }
+  }, []);
+  const hideForNow = () => {
+    setOpen(false);
+    setHidden(true);
+    try {
+      sessionStorage.setItem("araf-companion-hidden", "1");
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     if (props.showWelcome && welcome.current && !welcome.current.open) welcome.current.showModal();
@@ -152,24 +176,31 @@ export function ArafCompanion(props: {
             </ul>
             <span className={s.tag}>The ARAF Team</span>
             <h2 id="araf-welcome-title" className={s.wTitle}>
-              {props.firstName}, meet {first}.
+              {props.greeting.headline}
             </h2>
-            <p className={s.sub}>
-              Everyone on ARAF has someone from the ARAF Team in their corner. {first} is yours.
-            </p>
+            <div className={s.who}>
+              <img src={c.avatar} alt="" />
+              <div>
+                <b>{c.name}</b>
+                <span>
+                  {c.designation} · your ARAF companion{props.roleLabel ? ` · You're working as ${props.roleLabel}` : ""}
+                </span>
+              </div>
+            </div>
             <p id="araf-welcome-say" className={s.say}>
               <span className={s.voice}>
                 {first} · {VOICE_LABEL[c.voice]}
               </span>
-              {welcomeLine(c.voice)}
+              {props.greeting.text}
+              {props.greeting.followUp && <span className={s.follow}>{props.greeting.followUp}</span>}
             </p>
             {list(true)}
             <div className={s.ctas}>
               <button type="button" className={s.primary} onClick={() => closeWelcome(true)}>
-                Show me around
+                Let&apos;s get started
               </button>
               <button type="button" className={s.secondary} onClick={() => closeWelcome(false)}>
-                Go to my workspace
+                Take me to my workspace
               </button>
             </div>
           </div>
@@ -180,7 +211,7 @@ export function ArafCompanion(props: {
         </dialog>
       )}
 
-      <div className={`${s.dock} ${min ? s.dockMin : ""}`}>
+      <div className={`${s.dock} ${min ? s.dockMin : ""}`} hidden={hidden}>
         {open && (
           <section className={s.panel} role="dialog" aria-label={`${c.name}, your ARAF companion`}>
             <header className={s.pHead}>
@@ -194,10 +225,9 @@ export function ArafCompanion(props: {
               </button>
             </header>
             <p className={s.pSay}>
-              <span className={s.voice}>
-                {props.greeting}, {props.firstName}
-              </span>
-              {briefingLine(c.voice, { action: actionCount, oldestDays: props.oldestDays })}
+              <span className={s.voice}>{props.greeting.headline}</span>
+              {props.greeting.text}
+              {props.greeting.followUp && <span className={s.follow}>{props.greeting.followUp}</span>}
             </p>
             {list(false)}
             <div className={s.modes} role="radiogroup" aria-label="How would you like help?">
@@ -219,6 +249,9 @@ export function ArafCompanion(props: {
               </Link>
               <button type="button" className={s.link} onClick={() => toggleMin(true)}>
                 Keep {first} small
+              </button>
+              <button type="button" className={s.link} onClick={hideForNow}>
+                Hide until I next sign in
               </button>
             </div>
           </section>

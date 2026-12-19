@@ -28,6 +28,7 @@
 .who span { font-size: 12.5px; color: #cfc9b6; }
 .say { margin: 18px 0 0; background: #fff; color: #1d1f26; border-radius: 22px 22px 22px 6px; padding: 15px 18px; font-size: 15px; line-height: 1.5; }
 .voice { display: block; font: 800 10.5px/1.4 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: #9a7514; margin-bottom: 4px; }
+.follow { display: block; margin-top: 6px; font-weight: 600; }
 .sub { margin: 10px 0 0; font-size: 15.5px; line-height: 1.5; color: #cfc9b6; }
 .team { list-style: none; margin: 0 0 24px; padding: 0; display: flex; gap: 10px; flex-wrap: wrap; }
 .team li { display: flex; flex-direction: column; align-items: center; width: 112px; padding: 10px 6px; border-radius: 18px; border: 1px solid rgb(255 255 255 / 8%); background: rgb(255 255 255 / 4%); opacity: 0.55; text-align: center; }

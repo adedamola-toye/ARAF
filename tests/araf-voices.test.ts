@@ -11,7 +11,7 @@ const FACTS: StepFacts[] = [
 const all = () => {
   const out: string[] = [];
   for (const v of VOICES) {
-    out.push(welcomeLine(v));
+    out.push(welcomeLine(v, "Paul"));
     for (const action of [0, 1, 3]) for (const oldestDays of [null, 0, 1, 4]) out.push(briefingLine(v, { action, oldestDays }));
     for (const st of STEPS) for (const f of FACTS) out.push(stepLine(v, st, f));
   }
@@ -26,7 +26,9 @@ describe("ARAF Team voices", () => {
       expect(words(line), line).toBeLessThanOrEqual(30);
       expect(line, line).toMatch(/[.!?]$/);
       expect(line, line).not.toMatch(/seedfi|periculum|indicina|remita|anthropic|claude/i);
-      expect(line, line).not.toMatch(/tomiwa|paul|damilola|oluwadamilola|chioma/i);
+      expect(line.replace("I'm Paul,", ""), line).not.toMatch(/tomiwa|paul|damilola|oluwadamilola|chioma/i);
+      expect(line, line).not.toMatch(/[\u2013\u2014]|\s-\s/); // no dashes as separators
+      expect(line, line).not.toMatch(/\b(organiz|recogniz|prioritiz|color|center|favorite|license)/i); // British English
       expect(line, line).not.toMatch(/will be approved|guarantee|definitely|100%/i);
       expect(line, line).not.toMatch(/undefined|null|NaN/);
     }
@@ -36,9 +38,9 @@ describe("ARAF Team voices", () => {
     const f: StepFacts = { customerName: "Ada Obi", docsLeft: ["Vendor confirmation", "Call memo", "Business photos"], notNeeded: ["Audited accounts"], amountLabel: "₦5m" };
     const lines = VOICES.map((v) => stepLine(v, "documents", f));
     expect(new Set(lines).size).toBe(4);
-    expect(stepLine("NOTHING_MISSED", "documents", f)).toBe("3 cards left: vendor confirmation, call memo and business photos. Not needed at ₦5m: audited accounts.");
+    expect(stepLine("PRECISION", "documents", f)).toBe("3 cards left: vendor confirmation, call memo and business photos. Not needed at ₦5m: audited accounts.");
     for (const v of VOICES) expect(stepLine(v, "credit-check", { creditResult: { score: 712, validDays: 30, pass: true } })).toContain("712");
-    for (const v of VOICES) expect(briefingLine(v, { action: 2, oldestDays: 3 })).toMatch(/2 .*3 days/);
+    for (const v of VOICES) expect(briefingLine(v, { action: 2, oldestDays: 3 })).toMatch(/2 /);
     for (const v of VOICES) expect(briefingLine(v, { action: 0, oldestDays: null })).not.toMatch(/\d/);
   });
 

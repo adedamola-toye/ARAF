@@ -28,7 +28,8 @@ import { tourFor } from "@/lib/onboarding/tours";
 import { OnboardingRoot } from "@/components/Onboarding";
 import { ArafCompanion } from "@/components/ArafCompanion";
 import { ensureCompanion, experiencePrefs, teamMembers } from "@/server/domain/araf-team";
-import { briefingDueToday, briefingFor, greeting } from "@/server/domain/araf-briefing";
+import { briefingDueToday, briefingFor } from "@/server/domain/araf-briefing";
+import { selectGreeting } from "@/server/domain/greetings";
 import { executiveAccess } from "@/server/executive";
 import { crmNavCounts, crmPrincipal, isOversight } from "@/server/crm/core";
 import Link from "next/link";
@@ -93,7 +94,26 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         const members = await teamMembers(db, { activeOnly: true });
         const now = new Date();
         const brief = await briefingFor(db, session.staffId, now, { exceptions: pendingExceptions, wakeelboost: wbQueue, altphones: altReviewCount });
-        return { companion, members, prefs, brief, now, showWelcome: !prefs.welcomed_at, showBriefing: !!prefs.welcomed_at && briefingDueToday(prefs.last_briefing_at, now) };
+        const count = (k: string) => brief.items.find((x) => x.key === k)?.count ?? 0;
+        const returned = count("returned");
+        const outstanding = brief.items.filter((x) => x.tone === "action" && x.key !== "returned").reduce((n, x) => n + x.count, 0);
+        const roleLabel = tourRole ? (ROLE_LABELS[tourRole as Role] ?? null) : null;
+        const greet = await selectGreeting(db, {
+          staffId: session.staffId,
+          sessionId: session.sessionId,
+          firstName: session.fullName.split(/\s+/)[0],
+          companionName: companion.display_name.split(/\s+/)[0],
+          voice: companion.voice,
+          role: tourRole,
+          roleLabel,
+          now,
+          firstLogin: !prefs.welcomed_at,
+          returned,
+          outstanding,
+          drafts: count("drafts"),
+          oldestDays: brief.oldestDays,
+        });
+        return { greet, roleLabel, companion, members, prefs, brief, now, showWelcome: !prefs.welcomed_at, showBriefing: !!prefs.welcomed_at && briefingDueToday(prefs.last_briefing_at, now) };
       })().catch((e) => {
         console.error("[araf-team] companion unavailable", e instanceof Error ? e.message : "error");
         return null;
@@ -651,7 +671,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             companion={{ code: team.companion.code, name: team.companion.display_name, designation: team.companion.designation, avatar: team.companion.avatar_path, portrait: team.companion.portrait_path, voice: team.companion.voice }}
             team={team.members.map((m) => ({ code: m.code, name: m.display_name, designation: m.designation, avatar: m.avatar_path }))}
             firstName={session.fullName.split(/\s+/)[0]}
-            greeting={greeting(team.now)}
+            greeting={team.greet}
+            roleLabel={team.roleLabel}
             role={tourRole}
             newToAraf={welcomeDue}
             showWelcome={team.showWelcome}

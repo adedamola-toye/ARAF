@@ -140,12 +140,12 @@ describe("ARAF Team", () => {
   });
 
   it("each companion has a voice a Super Admin can change, with a reason; unknown voices are refused", async () => {
-    expect(Object.fromEntries((await teamMembers(db)).map((m) => [m.code, m.voice]))).toEqual({ tomiwa: "SHORTCUTS", paul: "ONE_STEP", damilola: "NOTHING_MISSED", chioma: "CUSTOMER_SIDE" });
+    expect(Object.fromEntries((await teamMembers(db)).map((m) => [m.code, m.voice]))).toEqual({ tomiwa: "CLARITY", paul: "PRECISION", damilola: "WARMTH", chioma: "ENERGY" });
     const sa = await ctxFor(SA);
-    await updateTeamMember(sa, "paul", { voice: "NOTHING_MISSED" }, "Trying a different voice");
-    expect((await teamMembers(db)).find((m) => m.code === "paul")?.voice).toBe("NOTHING_MISSED");
+    await updateTeamMember(sa, "paul", { voice: "WARMTH" }, "Trying a different voice");
+    expect((await teamMembers(db)).find((m) => m.code === "paul")?.voice).toBe("WARMTH");
     await expect(updateTeamMember(sa, "paul", { voice: "LOUD" as never }, "Bad voice")).rejects.toMatchObject({ code: "VALIDATION" });
-    expect((await audits("ARAF_TEAM_MEMBER_UPDATED"))[0].details).toMatchObject({ before: { voice: "ONE_STEP" }, after: { voice: "NOTHING_MISSED" } });
+    expect((await audits("ARAF_TEAM_MEMBER_UPDATED"))[0].details).toMatchObject({ before: { voice: "PRECISION" }, after: { voice: "WARMTH" } });
   });
 
   it("the roster is Super Admin only, lists active staff with their companion, and searches safely", async () => {
