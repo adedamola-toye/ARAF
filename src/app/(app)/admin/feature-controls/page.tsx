@@ -41,6 +41,21 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["No automatic review: requests go straight to their first reviewer (earlier behaviour).", "Reviews, answers and exceptions already recorded are kept."],
   },
+  ARAF_TEAM: {
+    on: [
+      "Each person is given an ARAF Team companion the first time they sign in, spread evenly across the team. Nothing about the person is used to choose.",
+      "The companion welcomes new staff, gives a short briefing to returning staff from what is actually in their queue, and stays in the corner of the screen.",
+      "Companions guide only: they never approve, decline, submit or change a facility.",
+    ],
+    off: ["No companion, welcome or briefing (current behaviour).", "Assignments already made are kept."],
+  },
+  ARAF_SPOTLIGHT: {
+    on: [
+      "Step-by-step on-screen guidance: ARAF dims the page, highlights the next thing to use and moves on when the person does it.",
+      "The person always does the final action themselves. Spotlight never clicks submit, approve or decline.",
+    ],
+    off: ["No on-screen guidance (current behaviour). The existing Help & Guides tours are unchanged."],
+  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],
