@@ -38,16 +38,18 @@ const CORE = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI
 export const STANDARD_CHECKLIST: ChecklistItem[] = [...R(...CORE), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")];
 
 /** ARAF vendor financing follows the bank's full documentation list, in order. Invoice confirmation is optional
- *  here because the invoice-confirmation workflow already blocks disbursement until it is completed. */
+ *  here because the invoice-confirmation workflow already blocks disbursement until it is completed. The Remita
+ *  mandate and its activation evidence are not required for vendor financing (Dec 2026); a Super Admin can still
+ *  add either back under the checklist settings. */
 export const VENDOR_FINANCING_CHECKLIST: ChecklistItem[] = [
   ...R(
     "GSI_FORM", "CUSTOMER_REQUEST_LETTER", "CAC_CERTIFICATE", "GENERATED_OFFER", "SIGNED_OFFER", "UNDATED_CHEQUES",
     "DOMICILIATION_AGREEMENT", "DOMICILIATION_UNDERTAKING", "RM_MONITORING_PLEDGE", "PROFORMA_INVOICE", "GUARANTOR_FORM",
     "PRE_DISBURSEMENT", "PROMOTER_VALID_ID", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE", "ALTMALL_LINE_OF_BUSINESS", "ALTMALL_ONBOARDING_EVIDENCE",
     "TRUST_RECEIPT", "SET_OFF_AUTHORITY", "REPAYMENT_UNDERTAKING", "RBE_CONCURRENCE", "CREDIT_REPORT",
-    "REMITA_ACTIVATION_EVIDENCE", "INSURANCE_SIGNED", "KYC", "KAFALA_BOND", "LIEN_ON_FINANCED_GOODS",
+    "INSURANCE_SIGNED", "KYC", "KAFALA_BOND", "LIEN_ON_FINANCED_GOODS",
   ),
-  ...O("INVOICE_CONFIRMATION_RESPONSE", "REMITA_MANDATE"),
+  ...O("INVOICE_CONFIRMATION_RESPONSE"),
 ];
 
 /** Default checklists by product and customer category (the bank's documentation requirements). */
