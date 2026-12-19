@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { createSubmittedCase, ctxFor, openTaskOf } from "@/server/demo/scenario";
-import { createDraft } from "@/server/domain/retail";
+import { createDraft } from "@/server/domain/workflow";
 import { resetDb, staffId } from "./helpers";
 import { briefingDueToday, briefingFor, greeting } from "@/server/domain/araf-briefing";
 
@@ -11,10 +11,10 @@ beforeEach(async () => {
 
 describe("ARAF Team briefing", () => {
   it("counts only the person's own queue and requests, with no customer details, and says so when nothing is waiting", async () => {
-    const rm = await staffId("rm.bola@altbank.ng");
+    const rm = await staffId("rm.ade@altbank.ng");
     expect(await briefingFor(db, rm, new Date())).toEqual({ items: [], oldestDays: null });
 
-    const ctx = await ctxFor("rm.bola@altbank.ng");
+    const ctx = await ctxFor("rm.ade@altbank.ng");
     await createDraft(ctx, { daoCode: "DAO-1001", branchCode: "0001", initiatorRole: "RM", applicantType: "INDIVIDUAL" });
     const app = await createSubmittedCase({ initiator: "RM", amountKobo: 500_000_000 });
     const reviewer = (await openTaskOf(app)).assignee_id!;

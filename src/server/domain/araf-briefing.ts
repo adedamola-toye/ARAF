@@ -40,10 +40,10 @@ export async function briefingFor(q: Db, staffId: string, now: Date, extra: Extr
   ).rows[0];
   const a = (
     await q.query<{ drafts: number; elsewhere: number }>(
-      `SELECT count(*) FILTER (WHERE a.status = 'DRAFT')::int AS drafts,
-              count(*) FILTER (WHERE a.status = 'IN_PROGRESS' AND t.id IS NOT NULL AND t.assignee_id IS DISTINCT FROM $1)::int AS elsewhere
+      `SELECT count(*) FILTER (WHERE a.stage = 'DRAFT')::int AS drafts,
+              count(*) FILTER (WHERE a.stage NOT IN ('DRAFT','INITIATOR_CORRECTION') AND t.id IS NOT NULL AND t.assignee_id IS DISTINCT FROM $1)::int AS elsewhere
          FROM applications a LEFT JOIN tasks t ON t.application_id = a.id AND t.status = 'OPEN'
-        WHERE a.initiator_id = $1 AND a.closed_at IS NULL`,
+        WHERE (a.initiator_id = $1 OR a.assigned_rm_id = $1) AND a.status IN ('DRAFT','IN_PROGRESS') AND a.closed_at IS NULL`,
       [staffId],
     )
   ).rows[0];
