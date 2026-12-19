@@ -64,6 +64,14 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["Retail requests open in the full form (current behaviour)."],
   },
+  ARAF_STATEMENT_DSR: {
+    on: [
+      "ARAF works out affordability from the customer's bank statements: income for the product's DSR basis, loan repayments it finds, and the turnover for the principal cap. The RM no longer types these figures.",
+      "The RM asks ARAF to read the statements while preparing the request. Submission waits until the DSR is ready.",
+      "The RM can still declare other verified income (with evidence) and a security deposit. Existing loans from the credit bureau are added when that feed is available.",
+    ],
+    off: ["The RM enters income, existing obligations and turnover, and the DSR uses those figures (current behaviour)."],
+  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],
@@ -72,7 +80,7 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
 
 export default async function FeatureControls() {
   await requireSuperAdmin();
-  const keys: SwitchKey[] = ["ARAF_TEAM", "ARAF_JOURNEY", "BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER", "AI_DOCUMENT_READER"];
+  const keys: SwitchKey[] = ["ARAF_TEAM", "ARAF_JOURNEY", "ARAF_STATEMENT_DSR", "BOUQUET_APPROVALS", "VF_TL_PHOTO_REVIEW", "REPAYMENT_TRACKER", "AI_DOCUMENT_READER"];
   const rows = await Promise.all(keys.map(async (k) => ({ k, s: await switchState(db, k), h: await switchHistory(db, k) })));
   return (
     <>

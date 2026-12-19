@@ -127,6 +127,26 @@ export async function startStatementAnalysis(ctx: Ctx, appId: string, input: Sta
   return res;
 }
 
+/**
+ * While the request is a draft (or returned to them), the initiating RM can have ARAF read the bank statements so
+ * the affordability figures come from the statements, not from anything typed. Same pipeline and safeguards as
+ * the credit reviewer's run; an unchanged statement set reuses the earlier result.
+ */
+export async function startDraftAnalysis(ctx: Ctx, appId: string) {
+  const ready = await periculumReadiness();
+  if (!ready.ready) throw gate("ARAF can't read bank statements right now. Your draft is saved; try again shortly.");
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  return withTx(async (tx) => {
+    const app = await lockApp(tx, appId);
+    const own = app.initiator_id === actor.staffId;
+    const draft = app.stage === "DRAFT";
+    const returned = app.stage === "INITIATOR_CORRECTION" && !!(await tx.query("SELECT 1 FROM tasks WHERE application_id = $1 AND status = 'OPEN' AND stage = 'INITIATOR_CORRECTION' AND assignee_id = $2", [appId, actor.staffId])).rowCount;
+    if (!own || !(draft || returned)) throw forbidden("Only the RM preparing this request can ask ARAF to read its statements.");
+    return queueAnalysis(tx, ctx, app, { staffId: actor.staffId, role: app.initiator_role, stage: app.stage }, {});
+  });
+}
+
 /** Who starts an analysis: the assigned credit reviewer, or ARAF Intelligence (staffId null) at submission. */
 interface Starter {
   staffId: string | null;

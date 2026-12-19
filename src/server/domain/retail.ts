@@ -391,6 +391,8 @@ export const PROPOSAL_FIELDS: { key: keyof ProposalContent; label: string; hint:
 ];
 
 export interface Readiness {
+  /** ARAF's reading of the bank statements, when ARAF calculates affordability (null otherwise). */
+  statement?: StatementFigures | null;
   productName: string;
   config: ProductConfigRow | null;
   rules: ProfileRules | null;
@@ -421,6 +423,20 @@ export async function loadRetailState(q: Db, appId: string) {
   return { app, version, data: retailDataSchema.parse(version?.data ?? {}), directors };
 }
 
+import { statementBlocker, statementDsrOn, statementFigures, withStatementFigures, type StatementFigures } from "./statement-dsr";
+import type { DsrDenominator } from "./products";
+
+/**
+ * The preliminary affordability input. With ARAF_STATEMENT_DSR on, income, existing obligations and the cap turnover
+ * come from ARAF's reading of the bank statements; the RM's typed figures are not used.
+ */
+async function preliminaryFor(q: Db, app: { id: string; applicant_type: string }, rules: { dsr: { denominator: DsrDenominator | null } } | null, data: RetailData, docs: Parameters<typeof preliminaryInput>[2]) {
+  const base = preliminaryInput(app.applicant_type, data, docs);
+  if (!(await statementDsrOn(q))) return { input: base, statement: null as StatementFigures | null };
+  const statement = await statementFigures(q, app.id, rules?.dsr.denominator ?? null);
+  return { input: withStatementFigures(base, statement), statement };
+}
+
 export async function retailReadiness(q: Db, appId: string, now: Date): Promise<Readiness> {
   const { app, version, data, directors } = await loadRetailState(q, appId);
   const product = app.product_code ? await getProduct(q, app.product_code) : null;
@@ -429,6 +445,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   const structure = app.financing_structure;
   const e: Record<string, string> = {};
   const blockers: string[] = [];
+  const araf = await statementDsrOn(q);
   const gaps = cfg ? configGaps(cfg.config, { profile: app.customer_profile as never, structure, amountKobo: data.requestedAmountKobo }) : [];
   const blockedBy = gapsBlocking(gaps, "SUBMISSION");
   if (!cfg) blockers.push("This product has no approved configuration.");
@@ -469,7 +486,8 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     if (data.salaryHistory.length < need) e.salaryHistory = `Record the salary history for at least ${need} month${need === 1 ? "" : "s"}.`;
   } else if (app.customer_profile === "BUSINESS_OWNER") {
     if (!data.businessSector) e.businessSector = "Enter the business sector.";
-    if (!data.statedMonthlyTurnoverKobo) e.statedMonthlyTurnoverKobo = "Enter the average monthly turnover.";
+    // With ARAF calculating affordability, turnover is read from the bank statements, not typed.
+    if (!araf && !data.statedMonthlyTurnoverKobo) e.statedMonthlyTurnoverKobo = "Enter the average monthly turnover.";
   }
 
   // --- facility
@@ -500,7 +518,9 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   }
   if (rules?.assetEligibility.required && rules.assetEligibility.criteria && !data.assetDescription) e.assetDescription = "Describe the asset against the eligibility criteria.";
   if (rules?.equityContribution.applies && data.equityContributionKobo === null) e.equityContributionKobo = "Enter the customer's equity contribution.";
-  if (rules?.dsr.denominator && ANNUAL_DENOMINATORS.includes(rules.dsr.denominator)) {
+  if (araf) {
+    /* income comes from the bank statements */
+  } else if (rules?.dsr.denominator && ANNUAL_DENOMINATORS.includes(rules.dsr.denominator)) {
     if (!data.annualInflowKobo) e.annualInflowKobo = "Enter the verified annual inflow (the average monthly inflow is calculated from it).";
   } else if (!data.incomeBasisKobo) e.incomeBasisKobo = "Enter the income or business basis used for DSR.";
 
@@ -570,12 +590,17 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
 
   // --- preliminary affordability
   let preliminary: AffordabilityOutput | null = null;
+  let statement: StatementFigures | null = null;
   if (cfg && rules && app.customer_profile) {
     const snap = rulesSnapshot({ configId: cfg.id, configVersion: cfg.version, productCode: app.product_code!, profile: app.customer_profile, structure, rules });
-    preliminary = computeAffordability(snap, preliminaryInput(app.applicant_type, data, docs));
+    const p = await preliminaryFor(q, app, rules, data, docs);
+    statement = p.statement;
+    const sb = statement ? statementBlocker(statement) : null;
+    if (sb) blockers.push(sb);
+    else preliminary = computeAffordability(snap, p.input);
   }
   const dsrEx = exceptions.find((x: { type: string; status: string }) => x.type === "DSR" && x.status === "APPROVED") ?? null;
-  const capMissingTurnover = !!rules?.principalTurnoverCap.applies && !data.turnoverForCapKobo;
+  const capMissingTurnover = !araf && !!rules?.principalTurnoverCap.applies && !data.turnoverForCapKobo;
   if (capMissingTurnover) e.turnoverForCapKobo = "Enter the turnover used for the principal cap.";
   if (preliminary) {
     if (preliminary.result === "BLOCKED") for (const b of preliminary.blockedReasons) if (!blockers.includes(b)) blockers.push(b);
@@ -598,6 +623,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     productName: product?.name ?? app.product_label ?? "",
     config: cfg,
     rules,
+    statement,
     structure,
     gaps,
     blockedBy,
@@ -828,7 +854,10 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   // A justification recorded earlier is set aside (kept) when a later check cleared every person.
   await supersedeIfCleared(tx, ctx, app.id, lowScores);
   const docs = await currentCleanDocuments(tx, app.id);
-  await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, preliminaryInput(app.applicant_type, data, docs), app.initiator_role);
+  const pre = await preliminaryFor(tx, app, rules, data, docs);
+  const notReady = pre.statement ? statementBlocker(pre.statement) : null;
+  if (notReady) throw gate(notReady);
+  await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, pre.input, app.initiator_role);
   (app as { submitted_at: Date | null }).submitted_at = ctx.now;
   await tx.query("UPDATE applications SET submitted_at = $2 WHERE id = $1", [app.id, ctx.now]);
   await recordRequestLedger(tx, app, ctx.now);
@@ -898,7 +927,10 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     const { materialChanges } = await import("./retail-data");
     changed = materialChanges(prevData, data);
     const docs = await currentCleanDocuments(tx, app.id);
-    await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, preliminaryInput(app.applicant_type, data, docs), app.initiator_role);
+    const pre = await preliminaryFor(tx, app, rules, data, docs);
+    const notReady = pre.statement ? statementBlocker(pre.statement) : null;
+    if (notReady) throw gate(notReady);
+    await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, pre.input, app.initiator_role);
     await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { changes: changed, returnedTo: corr.from_assignee_id } });
   }
   // Fixed by nature: a merchant-line request must pass its Head before the rest of the chain. If the pinned

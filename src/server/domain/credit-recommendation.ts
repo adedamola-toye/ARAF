@@ -79,7 +79,7 @@ export interface Recommendation {
   seedfi: { outcome: string | null; score: number | null } | null;
 }
 
-function incomeFor(fi: FinancialIntelligence, denominator: DsrDenominator | null) {
+export function incomeFor(fi: FinancialIntelligence, denominator: DsrDenominator | null) {
   switch (denominator) {
     case "VERIFIED_MONTHLY_NET_SALARY":
     case "VERIFIED_MONTHLY_GROSS_SALARY":
