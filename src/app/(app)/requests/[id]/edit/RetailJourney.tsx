@@ -49,12 +49,12 @@ const short = (kobo: number) => {
 };
 
 export async function renderJourney(f: Facts) {
-  const steps = journeySteps({ salaryProfile: f.salaryProfile, beneficiaryRequired: f.beneficiaryRequired, showOrigination: f.showOrigination, proposalRequired: f.readiness.proposal.required });
+  const steps = journeySteps({ salaryProfile: f.salaryProfile, assetProduct: false, beneficiaryRequired: f.beneficiaryRequired, proposalRequired: f.readiness.proposal.required });
   const i = Math.max(0, steps.findIndex((s) => s.id === f.step));
   const step = steps[i];
   const base = `/requests/${f.app.id}/journey`;
   const href = (id: string) => `${base}?step=${id}`;
-  const stepHref: Record<string, string> = Object.fromEntries(steps.filter((s) => s.section).map((s) => [s.section!, href(s.id)]));
+  const stepHref: Record<string, string> = Object.fromEntries(steps.map((s) => [s.id, href(s.id)]));
   if (steps.some((s) => s.id === "proposal")) stepHref.proposal = href("proposal");
 
   // Done or outstanding marks come from the last saved check, the same one the full form uses.
@@ -62,12 +62,12 @@ export async function renderJourney(f: Facts) {
   const docsShort = f.readiness.matrix.some((m) => m.applies && m.status === "MISSING") || (!!f.readiness.photos && (f.readiness.photos.distinctAngles < f.readiness.photos.required || (f.readiness.photos.rmPhotoRequired && !f.readiness.photos.rmPhotoPresent)));
   const creditDone = f.credit.length > 0 && f.credit.every((p) => p.latest?.status === "COMPLETED");
   const outstanding = (id: string, keys: readonly string[]) =>
-    id === "credit-check" ? !creditDone : id === "documents" ? docsShort : id === "proposal" ? f.readiness.proposal.required && f.readiness.proposal.missing.length > 0 : id === "review" ? !f.readiness.ready : sectionErrors(errs, keys) > 0;
+    id === "credit-check" ? !creditDone : id === "documents" ? docsShort : id === "proposal" ? f.readiness.proposal.required && f.readiness.proposal.missing.length > 0 : id === "submit" ? !f.readiness.ready : sectionErrors(errs, keys) > 0;
   const shell: ShellStep[] = steps.map((s, n) => ({
     id: s.id,
     label: s.label,
     href: href(s.id),
-    state: n === i ? "current" : outstanding(s.id, s.keys) ? (n < i ? "attention" : "todo") : n < i || s.id !== "review" ? "done" : "todo",
+    state: n === i ? "current" : outstanding(s.id, s.keys) ? (n < i ? "attention" : "todo") : n < i || s.id !== "submit" ? "done" : "todo",
   }));
 
   // The companion: only when the ARAF Team is switched on and the person has one.
@@ -123,9 +123,8 @@ export async function renderJourney(f: Facts) {
   else
     body = (
       <>
-        {step.id === "review" && f.intelCard}
-        {step.id === "review" && f.insuranceBanner}
-        {f.renderForm({ section: step.section!, stepHref })}
+        {step.id === "submit" && f.intelCard}
+        {f.renderForm({ section: step.id, stepHref })}
         {step.id === "vendor" && f.beneficiaryCard}
         {step.id === "affordability" && f.exceptionsCard}
       </>
@@ -133,21 +132,19 @@ export async function renderJourney(f: Facts) {
 
   return (
     <JourneyShell
-      eyebrow={`${f.app.ref} · ${f.app.product_label ?? "Financing request"}`}
       chapter={`Step ${i + 1} of ${steps.length} · ${step.label}`}
       steps={shell}
       closeHref="/requests"
-      classicHref={`/requests/${f.app.id}/edit?classic=1`}
       companion={companion ? { name: companion.display_name, designation: companion.designation, portrait: companion.portrait_path, avatar: companion.avatar_path } : null}
       line={line}
       chips={chips}
-      banner={banner}
     >
+      {banner}
       {body}
       <JourneyFooter
         backHref={prev}
         nextHref={next}
-        note={step.id === "review" ? `Amount requested: ${f.app.requested_amount_kobo ? formatKobo(Number(f.app.requested_amount_kobo)) : "not entered"}` : "Your draft is saved each time you move."}
+        note={step.id === "submit" ? `Amount requested: ${f.app.requested_amount_kobo ? formatKobo(Number(f.app.requested_amount_kobo)) : "not entered"}` : "Your draft is saved each time you move."}
       />
     </JourneyShell>
   );

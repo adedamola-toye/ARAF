@@ -8,6 +8,7 @@ import { AmountInput, DigitsInput, SearchSelect, amountToKobo, formatNaira, grou
 import { saveRetailDraftAction } from "../../retail-actions";
 import { EMPLOYMENT_STATUSES, SALARY_FREQUENCIES } from "@/lib/customer-types";
 import { SECTIONS, sectionErrors } from "@/lib/journey/sections";
+import { buildRetailPayload } from "@/lib/journey/draft-payload";
 import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, type JourneyGo } from "@/lib/journey/events";
 
 export interface RetailFormProps {
@@ -275,47 +276,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const insurancePct = props.insuranceBp ? (props.insuranceBp / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 }) : "";
   const obligationsTotal = useMemo(() => obligations.reduce((s, o) => s + (amountToKobo(o.monthly) ?? 0), 0), [obligations]);
 
-  const payload = JSON.stringify({
-    data: {
-      daoCode: t.daoCode,
-      branchCode: t.branchCode,
-      customerName: t.customerName,
-      businessName: t.businessName,
-      companyName: t.companyName,
-      registrationNumber: t.registrationNumber,
-      phone: t.phone,
-      email: t.email,
-      businessAddress: t.businessAddress,
-      deliveryAddress: t.deliveryAddress,
-      employerName: t.employerName,
-      employmentConfirmationRef: t.employmentConfirmationRef,
-      jobTitle: t.jobTitle,
-      employmentStatus: t.employmentStatus,
-      salaryFrequency: t.salaryFrequency,
-      employmentStartDate: t.employmentStartDate,
-      businessSector: t.businessSector,
-      purpose: t.purpose,
-      assetDescription: t.assetDescription,
-      incomeBasisNote: t.incomeBasisNote,
-      vendorId: t.vendorId || null,
-      vendorAccountId: t.vendorAccountId || null,
-      outletLocationId: t.outletLocationId || null,
-      originationLocationId: t.originationLocationId || null,
-      assignedRmId: t.assignedRmId || null,
-      consents: consents.map((c) => ({ ...c, recordedAt: c.granted ? (c.recordedAt ?? new Date().toISOString()) : null })),
-    },
-    money,
-    obligations,
-    salaryHistory: salary,
-    directors: directors.map((d) => ({ id: d.id, fullName: d.fullName, bvn: d.bvn })),
-    bvn,
-    tin,
-    structure,
-    tenor,
-    yearsInOperation: years,
-    repayment: rep,
-    expectedLockVersion: props.lockVersion,
-  });
+  const payload = buildRetailPayload({ t, money, tenor, years, structure, obligations, salary, consents, rep, directors, bvn, tin }, props.lockVersion);
 
   const r = props.readiness;
   const J = props.journey ?? null;
