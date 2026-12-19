@@ -9,7 +9,8 @@ import { saveRetailDraftAction } from "../../retail-actions";
 import { EMPLOYMENT_STATUSES, SALARY_FREQUENCIES } from "@/lib/customer-types";
 import { SECTIONS, sectionErrors } from "@/lib/journey/sections";
 import { buildRetailPayload } from "@/lib/journey/draft-payload";
-import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, type JourneyGo } from "@/lib/journey/events";
+import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, JOURNEY_SUBMIT_EVENT, type JourneyGo } from "@/lib/journey/events";
+import { JourneyFormScreen, type FormBag, type JourneyExtra } from "@/components/journey/JourneyFormScreen";
 
 export interface RetailFormProps {
   /** Takaful insurance debit as a share of the approved amount (basis points), when the instruction is switched on. */
@@ -65,6 +66,8 @@ export interface RetailFormProps {
   };
   /** One step per screen: only this section is shown; every other field stays in the form and is saved with it. */
   journey?: { section: string; stepHref: Record<string, string> } | null;
+  /** The agreed one-step screen (ARAF_JOURNEY): this screen's fields in the journey layout, same names and save. */
+  screen?: { id: string; stepHref: Record<string, string>; extra: JourneyExtra } | null;
 }
 
 function Field({ id, label, children, hint, error, required }: { id: string; label: string; children: React.ReactNode; hint?: string; error?: string; required?: boolean }) {
@@ -221,8 +224,16 @@ export function RetailDraftForm(props: RetailFormProps) {
       flushSync(() => setIntentRaw("save"));
       formRef.current?.requestSubmit();
     };
+    const submit = () => {
+      flushSync(() => setIntent("submit"));
+      formRef.current?.requestSubmit();
+    };
     window.addEventListener(JOURNEY_GO_EVENT, go);
-    return () => window.removeEventListener(JOURNEY_GO_EVENT, go);
+    window.addEventListener(JOURNEY_SUBMIT_EVENT, submit);
+    return () => {
+      window.removeEventListener(JOURNEY_GO_EVENT, go);
+      window.removeEventListener(JOURNEY_SUBMIT_EVENT, submit);
+    };
   }, []);
   useEffect(() => {
     if (state.ok && pendingNav.current) {
@@ -232,7 +243,7 @@ export function RetailDraftForm(props: RetailFormProps) {
       router.push(href);
       return;
     }
-    if (state.error && pendingNav.current) {
+    if (state.error) {
       pendingNav.current = null;
       window.dispatchEvent(new Event(JOURNEY_FAIL_EVENT));
     }
@@ -279,6 +290,29 @@ export function RetailDraftForm(props: RetailFormProps) {
   const payload = buildRetailPayload({ t, money, tenor, years, structure, obligations, salary, consents, rep, directors, bvn, tin }, props.lockVersion);
 
   const r = props.readiness;
+  if (props.screen) {
+    const bag: FormBag = {
+      screen: props.screen.id,
+      props: props as unknown as FormBag["props"],
+      t, setT, money, setMoney, tenor, setTenor, years, setYears, structure, setStructure, obligations, setObligations, salary, setSalary, consents, setConsents, rep, setRep,
+      directors, setDirectors, bvn, setBvn, tin, setTin, fe, insuranceKobo, insurancePct, insuranceAdvised, setInsuranceAdvised,
+      stepHref: props.screen.stepHref,
+      extra: props.screen.extra,
+    };
+    return (
+      <form ref={formRef} id="retail-form" action={action} noValidate>
+        <input type="hidden" name="applicationId" value={props.applicationId} />
+        <input type="hidden" name="taskId" value={props.taskId} />
+        <input type="hidden" name="idempotencyKey" value={key} />
+        <input type="hidden" name="intent" value={intent} />
+        <input type="hidden" name="after" value="journey" />
+        <input type="hidden" name="insuranceAdvised" value={insuranceAdvised ? "1" : ""} />
+        <input type="hidden" name="payload" value={payload} />
+        {state.error && <FormMessages state={state} />}
+        <JourneyFormScreen f={bag} />
+      </form>
+    );
+  }
   const J = props.journey ?? null;
   const hide = (id: string) => !!J && J.section !== id;
   const jl = (id: string) => (J ? (J.stepHref[id] ?? "#") : `#${id}`);
@@ -590,7 +624,7 @@ export function RetailDraftForm(props: RetailFormProps) {
           </p>
           <fieldset className="subfield">
             <legend>Existing financial obligations (monthly)</legend>
-            {obligations.length === 0 && <p className="small muted" style={{ margin: 0 }}>No existing obligations recorded. Add every loan or facility the customer is repaying.</p>}
+            {obligations.length === 0 && <p className="small muted" style={{ margin: 0 }}>No existing obligations recorded. Add every facility the customer is repaying.</p>}
             {obligations.map((o, i) => (
               <div className="obligation" key={i}>
                 <Field id={`obligations.${i}.lender`} label="Lender" error={fe(`obligations.${i}.lender`)}>

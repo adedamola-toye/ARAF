@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
-import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, type JourneyGo } from "@/lib/journey/events";
+import { JOURNEY_FAIL_EVENT, JOURNEY_GO_EVENT, JOURNEY_SUBMIT_EVENT, type JourneyGo } from "@/lib/journey/events";
 import s from "./journey.module.css";
 
 /** Saves the request form (when the step has one) before moving, so nothing typed is lost between screens. */
@@ -52,6 +52,29 @@ export function SaveAndClose({ href }: { href: string }) {
       <b>
         <X aria-hidden="true" />
       </b>
+    </button>
+  );
+}
+
+/** "Submit for approval": the request form saves and submits itself (the same action as the full form). */
+export function JourneySubmit({ label, disabled }: { label: string; disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const fail = () => setBusy(false);
+    window.addEventListener(JOURNEY_FAIL_EVENT, fail);
+    return () => window.removeEventListener(JOURNEY_FAIL_EVENT, fail);
+  }, []);
+  return (
+    <button
+      type="button"
+      className={s.gold}
+      disabled={disabled || busy}
+      onClick={() => {
+        setBusy(true);
+        window.dispatchEvent(new Event(JOURNEY_SUBMIT_EVENT));
+      }}
+    >
+      {busy ? "Submitting…" : label} <ArrowRight className="icon" aria-hidden="true" />
     </button>
   );
 }

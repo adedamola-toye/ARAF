@@ -66,9 +66,9 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
   },
   ARAF_STATEMENT_DSR: {
     on: [
-      "ARAF works out affordability from the customer's bank statements: income for the product's DSR basis, loan repayments it finds, and the turnover for the principal cap. The RM no longer types these figures.",
+      "ARAF works out affordability from the customer's bank statements: income for the product's DSR basis, facility repayments it finds, and the turnover for the principal cap. The RM no longer types these figures.",
       "The RM asks ARAF to read the statements while preparing the request. Submission waits until the DSR is ready.",
-      "The RM can still declare other verified income (with evidence) and a security deposit. Existing loans from the credit bureau are added when that feed is available.",
+      "The RM can still declare other verified income (with evidence) and a security deposit. Existing facilities from the credit bureau are added when that feed is available.",
     ],
     off: ["The RM enters income, existing obligations and turnover, and the DSR uses those figures (current behaviour)."],
   },

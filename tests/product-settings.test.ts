@@ -187,7 +187,7 @@ describe("5. Validation before publication", () => {
 describe("6. Direct publication: new immutable version, audited, no second approver", () => {
   it("publishes immediately with the changes, previous version and full audit", async () => {
     await edit("VENDOR_FINANCING", (c) => {
-      c.profiles.BUSINESS_OWNER.maxAmountKobo = N(40_000_000);
+      c.profiles.BUSINESS_OWNER.maxAmountKobo = N(15_000_000);
       c.profiles.BUSINESS_OWNER.minAmountKobo = N(500_000);
     });
     const r = await publish("VENDOR_FINANCING");
@@ -195,11 +195,11 @@ describe("6. Direct publication: new immutable version, audited, no second appro
     expect(r.auditReference).toMatch(/^PR-VENDOR_FINANCING-v3-/);
     const live = (await effectiveConfig(db, "VENDOR_FINANCING", new Date()))!;
     expect(live).toMatchObject({ version: 3, published_via: "DIRECT", previous_version: 2, decided_by: await staffId(ADMIN) });
-    expect(live.config.profiles.BUSINESS_OWNER!.maxAmountKobo).toBe(N(40_000_000));
+    expect(live.config.profiles.BUSINESS_OWNER!.maxAmountKobo).toBe(N(15_000_000));
     const ev = (await audits("PRODUCT_RULES_PUBLISHED"))[0];
     expect(ev).toMatchObject({ actor_role: "SUPER_ADMIN", reason: REASON });
-    expect(ev.details.previousConfig.profiles.BUSINESS_OWNER.maxAmountKobo).not.toBe(N(40_000_000));
-    expect(ev.details.newConfig.profiles.BUSINESS_OWNER.maxAmountKobo).toBe(N(40_000_000));
+    expect(ev.details.previousConfig.profiles.BUSINESS_OWNER.maxAmountKobo).not.toBe(N(15_000_000));
+    expect(ev.details.newConfig.profiles.BUSINESS_OWNER.maxAmountKobo).toBe(N(15_000_000));
     expect(ev.details.changes.map((c: { label: string }) => c.label)).toEqual(expect.arrayContaining(["Business owners: Maximum financing amount", "Business owners: Minimum financing amount"]));
     expect(await draftOf(db, "VENDOR_FINANCING")).toBeNull();
   });

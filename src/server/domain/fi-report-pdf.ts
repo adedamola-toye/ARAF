@@ -429,7 +429,7 @@ function monthlyChart(d: Doc, fi: FinancialIntelligence) {
   });
   d.y = base - 22;
   d.table(
-    ["Month", "Gross inflow", "Adjusted inflow", "Adjusted outflow", "Salary", "Loan repayments", "Net"],
+    ["Month", "Gross inflow", "Adjusted inflow", "Adjusted outflow", "Salary", "Facility repayments", "Net"],
     months.map((m) => [m.month, money(m.grossInflowKobo, true), money(m.adjustedInflowKobo, true), money(m.adjustedOutflowKobo, true), money(m.salaryKobo, true), money(m.loanRepaymentKobo, true), money(m.netCashFlowKobo, true)]),
     [1.3, 2, 2, 2, 1.7, 1.9, 1.9],
     [false, true, true, true, true, true, true],
@@ -480,13 +480,13 @@ export async function buildFinancialReportPdf(r: ReportData): Promise<Buffer> {
       ["Gross inflow, all accounts", money(t.grossInflowKobo)],
       ["Less transfers between the applicant's own accounts", money(t.internalTransfersKobo)],
       ["Less duplicate transactions", money(t.duplicatesExcludedKobo)],
-      ["Less loan proceeds", money(t.loanProceedsKobo)],
+      ["Less facility proceeds", money(t.loanProceedsKobo)],
       ["Less unmatched self-transfers and inflows to unverified accounts", money(t.unmatchedSelfTransfersKobo + t.unverifiedAccountInflowKobo)],
       ["Adjusted external inflow", money(t.adjustedExternalInflowKobo), true],
       ["Average monthly adjusted inflow", money(fi.monthly.adjustedInflowKobo), true],
       ["Average monthly net cash flow", money(fi.monthly.netCashFlowKobo)],
       ...(fi.customerType === "SALARIED" ? ([["Verified monthly salary", money(fi.salary.verifiedMonthlyKobo), true]] as [string, string, boolean][]) : []),
-      ["Loan repayments seen in the statements (monthly)", money(fi.obligations.detectedMonthlyKobo)],
+      ["Facility repayments seen in the statements (monthly)", money(fi.obligations.detectedMonthlyKobo)],
     ]);
   }
 

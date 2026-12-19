@@ -14,7 +14,7 @@ import s from "./screens.module.css";
 
 type Obl = { lender: string; facilityType: string; monthly: string; outstanding: string };
 type Rep = { bankName: string; accountNumber: string; accountName: string; branch: string; townCity: string };
-type Dir = { id: string | null; fullName: string; bvn: string; masked?: string };
+type Dir = { id: string | null; fullName: string; bvn: string; masked: string };
 
 export interface StatementView {
   state: "READY" | "READING" | "NOT_STARTED" | "NO_STATEMENT" | "UNAVAILABLE" | "NEEDS_ATTENTION";
@@ -379,7 +379,7 @@ function AmountScreen({ f, setM, set }: { f: FormBag; setM: (k: string) => (v: s
           <div className={s.chips} role="radiogroup" aria-labelledby="tenor-l">
             {choices.map((m) => (
               <button key={m} type="button" role="radio" aria-checked={!other && f.tenor === String(m)} className={`${s.chip} ${!other && f.tenor === String(m) ? s.chipOn : ""}`} onClick={() => { setOther(false); f.setTenor(String(m)); }}>
-                {m} months
+                {m} {Number(m) === 1 ? "month" : "months"}
               </button>
             ))}
             <button type="button" role="radio" aria-checked={other} className={`${s.chip} ${other ? s.chipOn : ""}`} onClick={() => setOther(true)}>
@@ -558,11 +558,11 @@ function AffordabilityScreen({ f, setM, set }: { f: FormBag; setM: (k: string) =
               <b>{st?.incomeMonthlyKobo != null ? formatNaira(st.incomeMonthlyKobo) : "—"}</b>
             </div>
             <div>
-              <span>Loan repayments found · statements</span>
+              <span>Facility repayments found · statements</span>
               <b>{st?.state === "READY" ? formatNaira(st.detectedObligationsKobo) : "—"}</b>
             </div>
             <div>
-              <span>Existing loans · credit check (BVN)</span>
+              <span>Existing facilities · credit check (BVN)</span>
               <b style={{ color: "#7c7e86" }}>when available</b>
             </div>
             <div>
@@ -734,7 +734,7 @@ function SubmitScreen({ f }: { f: FormBag }) {
       )}
       {r.ready && (
         <p className={s.qs} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <Check size={16} aria-hidden="true" /> Everything required is in. Submitting sends it to your Team Lead.
+          <Check size={16} aria-hidden="true" /> Everything required is in. When you submit, ARAF analyses the bank statements and writes the credit memo, then the request goes to your Team Lead.
         </p>
       )}
     </>

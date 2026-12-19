@@ -16,7 +16,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { isRole, ROLE_LABELS, type Role } from "./roles";
 import { CREDIT_ROUTES } from "./routing";
-import { PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
+import { PLATFORM_MAX_KOBO, PLATFORM_MAX_MESSAGE, PRODUCT_MAX_KOBO, capToProductMax, productMaxMessage } from "@/lib/limits";
 import { formatKobo } from "../money";
 import type { ApplicantType } from "./application-data";
 
@@ -200,9 +200,14 @@ export const APPROVAL_POLICY_LABELS: Record<ApprovalPolicy, string> = {
 };
 
 /** Profiles whose maximum amount is above the platform cap (₦50m): a proposal or publication is refused. */
-export function platformCapErrors(config: { profiles?: Record<string, { maxAmountKobo?: number | null } | null | undefined> }): Record<string, string> {
+export function platformCapErrors(config: { profiles?: Record<string, { maxAmountKobo?: number | null } | null | undefined> }, productCode?: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, r] of Object.entries(config.profiles ?? {})) if (r && typeof r.maxAmountKobo === "number" && r.maxAmountKobo > PLATFORM_MAX_KOBO) out[`profiles.${k}.maxAmountKobo`] = PLATFORM_MAX_MESSAGE;
+  const productMax = productCode ? PRODUCT_MAX_KOBO[productCode] : undefined;
+  for (const [k, r] of Object.entries(config.profiles ?? {})) {
+    if (!r || typeof r.maxAmountKobo !== "number") continue;
+    if (r.maxAmountKobo > PLATFORM_MAX_KOBO) out[`profiles.${k}.maxAmountKobo`] = PLATFORM_MAX_MESSAGE;
+    else if (productMax && r.maxAmountKobo > productMax.kobo) out[`profiles.${k}.maxAmountKobo`] = productMaxMessage(productCode!);
+  }
   return out;
 }
 
@@ -244,7 +249,7 @@ export const INITIAL_PRODUCT_CONFIGS: Record<string, ProductConfig> = {
         enabled: true,
         eligibleApplicantTypes: ["ENTERPRISE", "LIMITED"],
         eligibilityNote: "Registered businesses only.",
-        maxAmountKobo: NAIRA(50_000_000),
+        maxAmountKobo: NAIRA(20_000_000),
         maxTenorMonths: 12,
         structures: [{ code: "STANDARD", ratePercent: "23", rateConvention: unset(), insuranceBearer: unset(), contractSequence: null }],
         dsr: { maxPercent: "30", denominator: unset(), exceptionAllowed: false, exceptionApproverRole: null },
@@ -493,7 +498,10 @@ export async function getProduct(q: Db, code: string): Promise<ProductRow | null
 }
 
 function parseRow(r: ProductConfigRow): ProductConfigRow {
-  return { ...r, config: productConfigSchema.parse(r.config) };
+  const config = productConfigSchema.parse(r.config);
+  // The bank's product maximum holds whatever an older published version says.
+  for (const prof of Object.values(config.profiles)) if (prof && prof.maxAmountKobo !== null) prof.maxAmountKobo = capToProductMax(r.product_code, prof.maxAmountKobo);
+  return { ...r, config };
 }
 
 /** The approved configuration in force at `at` (latest effective date, then latest version). */
@@ -547,8 +555,8 @@ export async function proposeProductConfig(ctx: Ctx, p: { productCode: string; c
     if (!product || product.workflow !== "RETAIL") throw notFound("Retail product not found.");
     const parsed = productConfigSchema.safeParse(p.config);
     if (!parsed.success) throw invalid("The configuration is not valid.", Object.fromEntries(parsed.error.issues.map((i) => [i.path.join("."), i.message])));
-    const capErrors = platformCapErrors(parsed.data);
-    if (Object.keys(capErrors).length) throw invalid(PLATFORM_MAX_MESSAGE, capErrors);
+    const capErrors = platformCapErrors(parsed.data, p.productCode);
+    if (Object.keys(capErrors).length) throw invalid(Object.values(capErrors)[0], capErrors);
     if ((p.reason ?? "").trim().length < 3) throw invalid("Give a reason for the change.", { reason: "Reason is required." });
     const used = [...new Set(Object.values(parsed.data.profiles).flatMap((r) => (r ? r.structures.map((x) => x.code) : [])))];
     const known = new Set((await tx.query<{ code: string }>("SELECT code FROM contract_types WHERE code = ANY($1)", [used])).rows.map((r) => r.code));

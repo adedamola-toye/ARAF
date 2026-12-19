@@ -159,23 +159,23 @@ export function assessRisk(p: {
       label: "Other lenders being repaid",
       level: lenders >= T.lendersHigh ? "HIGH" : lenders >= T.lendersWatch ? "WATCH" : "LOW",
       value: lenders ? `${lenders} lender${lenders === 1 ? "" : "s"}` : "None seen",
-      evidence: lenders ? `Repayments of ${naira(fi.obligations.detectedMonthlyKobo)} a month to ${fi.obligations.lenders.join(", ")}.` : "No loan repayments identified in the statements.",
+      evidence: lenders ? `Repayments of ${naira(fi.obligations.detectedMonthlyKobo)} a month to ${fi.obligations.lenders.join(", ")}.` : "No facility repayments identified in the statements.",
       source: "ARAF Statement Analysis",
     });
     add({
       key: "LOAN_PROCEEDS",
       category: "AFFORDABILITY",
-      label: "New loans received in the period",
+      label: "New facilities received in the period",
       level: fi.totals.loanProceedsKobo > 0 ? "WATCH" : "LOW",
       value: fi.totals.loanProceedsKobo > 0 ? naira(fi.totals.loanProceedsKobo) : "None",
-      evidence: fi.totals.loanProceedsKobo > 0 ? "Loan disbursements were credited; they are excluded from income." : "No loan disbursements identified.",
+      evidence: fi.totals.loanProceedsKobo > 0 ? "Facility disbursements were credited; they are excluded from income." : "No facility disbursements identified.",
       source: "ARAF Statement Analysis",
     });
   }
   const lti = reported("loanToInflowPct");
   if (lti.length) {
     const max = Math.max(...lti.map((s) => s.loanToInflowPct!));
-    add({ key: "LOAN_TO_INFLOW", category: "AFFORDABILITY", label: "Loans as a share of inflow", level: max >= 30 ? "HIGH" : max >= 10 ? "WATCH" : "LOW", value: `${max.toFixed(1)}%`, evidence: "Highest loanToInflowRate across the statements.", source: "ARAF Statement Analysis" });
+    add({ key: "LOAN_TO_INFLOW", category: "AFFORDABILITY", label: "Facility repayments as a share of inflow", level: max >= 30 ? "HIGH" : max >= 10 ? "WATCH" : "LOW", value: `${max.toFixed(1)}%`, evidence: "Highest share of inflow going to facility repayments across the statements.", source: "ARAF Statement Analysis" });
   }
 
   // ---- account conduct

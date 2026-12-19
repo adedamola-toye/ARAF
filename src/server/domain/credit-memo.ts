@@ -1,6 +1,6 @@
 /**
  * ARAF credit memo (submit analyses, switch ARAF_STATEMENT_DSR). A one-page record of what ARAF Intelligence found
- * when it analysed the bank statements at submission: the income it used, the loan repayments it found, this
+ * when it analysed the bank statements at submission: the income it used, the facility repayments it found, this
  * facility's repayment, the DSR against the product limit and the principal cap. Nothing else: no opinion, no
  * recommendation, no customer identifiers beyond the request reference. Stored as an application document
  * (GENERATED_CREDIT_MEMO) through the generated-document path; each analysis gives a new version.
@@ -60,7 +60,7 @@ export async function buildCreditMemoPdf(d: MemoData): Promise<Buffer> {
     ["Statements analysed", `${d.statements} file${d.statements === 1 ? "" : "s"}, ${d.months} month${d.months === 1 ? "" : "s"}`],
     [d.basis ? `Income used for the DSR (${d.basis.toLowerCase()})` : "Income used for the DSR", `${naira(d.incomeMonthlyKobo)} a month`],
     ...(d.annualInflowKobo !== null ? ([["Annual inflow", naira(d.annualInflowKobo)]] as [string, string][]) : []),
-    ["Loan repayments found in the statements", `${naira(d.repaymentsFoundKobo)} a month${d.lenders.length ? ` (${d.lenders.slice(0, 3).join(", ")})` : ""}`],
+    ["Facility repayments found in the statements", `${naira(d.repaymentsFoundKobo)} a month${d.lenders.length ? ` (${d.lenders.slice(0, 3).join(", ")})` : ""}`],
     ["This facility's repayment", d.facilityMonthly ? `${pdfSafe(d.facilityMonthly)} a month` : "Not calculated"],
     ["DSR", d.dsrPercent ? `${Number(d.dsrPercent).toFixed(2)}%` : "Not calculated"],
     ["DSR limit for this product", d.dsrMaxPercent ? `${d.dsrMaxPercent}%` : "None set"],

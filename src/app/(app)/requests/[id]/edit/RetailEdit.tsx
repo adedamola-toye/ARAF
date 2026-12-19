@@ -30,7 +30,7 @@ import { proceedWithReasonAction, retailCreditAction } from "../../retail-action
 import { ProceedWithReason } from "@/components/CreditException";
 import { openCreditException } from "@/server/domain/credit-exception";
 
-export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: Case; staffId: string; sessionId: string; mode: "INITIATOR" | "ASSIGNED_RM"; journey?: { step: string } | null }) {
+export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: Case; staffId: string; sessionId: string; mode: "INITIATOR" | "ASSIGNED_RM"; journey?: { step: string; newVendor?: boolean } | null }) {
   const app = c.app;
   const now = new Date();
   const readiness = await retailReadiness(db, app.id, now);
@@ -206,7 +206,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
   const advisedRow = (await db.query<{ by: string; at: Date }>("SELECT coalesce(s.full_name, 'the originator') AS by, e.occurred_at AS at FROM audit_events e LEFT JOIN staff s ON s.id = e.actor_id WHERE e.application_id = $1 AND e.action = 'INSURANCE_FUNDING_ADVISED' ORDER BY e.id LIMIT 1", [app.id])).rows[0] ?? null;
   const insuranceAdvised = !!advisedRow;
   const directorRows = c.working ? (await db.query("SELECT id, full_name, bvn_last4 FROM application_directors WHERE version_id = $1 ORDER BY position", [c.working.id])).rows : c.directors;
-  const renderForm = (journeyProp: { section: string; stepHref: Record<string, string> } | null) => (
+  const renderForm = (journeyProp: { section: string; stepHref: Record<string, string> } | null, screenProp: Parameters<typeof RetailDraftForm>[0]["screen"] = null) => (
       <RetailDraftForm
         insuranceBp={ins?.enabled && (app.stage === "DRAFT" || !insuranceAdvised) ? ins.total_bp : null}
         applicationId={app.id}
@@ -316,6 +316,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
           beneficiary: readiness.beneficiary ? { bank: readiness.beneficiary.institutionName, number: readiness.beneficiary.accountNumber, name: readiness.beneficiary.accountName, status: readiness.beneficiary.verificationStatus, vendor: readiness.beneficiary.vendorName, paymentSupported: readiness.beneficiary.paymentSupported } : null,
         }}
         journey={journeyProp}
+        screen={screenProp}
       />
   );
   const creditPanel = (
@@ -371,6 +372,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
   if (journey) {
     return renderJourney({
       step: journey.step,
+      newVendor: journey.newVendor,
       app,
       staffId,
       data,
@@ -382,6 +384,16 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
       showOrigination: true,
       correction: openCorrection && myTask ? { by: openCorrection.requested_by_name, reason: openCorrection.reason, stage: STAGE_LABELS[openCorrection.from_stage as Stage] } : null,
       renderForm,
+      assetProduct: !!readiness.config?.config.fulfilmentSteps.some((s) => s !== "POS_DEPLOYMENT"),
+      proposalContent: (proposal?.content as Record<string, string>) ?? {},
+      canWriteProposal,
+      proposalFields: PROPOSAL_FIELDS.map((f) => ({ key: f.key, label: f.label, hint: f.hint, required: f.key !== "visitFindings" || !!rules?.businessPhotos.rmPhotoRequired })),
+      documents: docs.map((d) => ({ category: d.category, meta: d.meta ?? null })),
+      uploadable: orderedCats,
+      lowScores: lowScores.map((x) => ({ person: x.person, score: x.score, outcome: x.outcome })),
+      creditReason: openExc?.rm_reason ?? null,
+      directors: directorRows.map((d: { full_name: string }) => d.full_name),
+      savedAt: app.updated_at,
       creditPanel,
       proposalCard,
       uploads,

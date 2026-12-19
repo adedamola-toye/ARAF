@@ -5,3 +5,5 @@ export interface JourneyGo {
 }
 /** Fired by the request form when a save started by the journey footer did not go through. */
 export const JOURNEY_FAIL_EVENT = "araf:journey-fail";
+/** Fired by the journey footer's "Submit for approval": the request form submits itself. */
+export const JOURNEY_SUBMIT_EVENT = "araf:journey-submit";

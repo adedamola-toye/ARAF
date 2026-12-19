@@ -10,11 +10,11 @@
  *  - Internal transfers between the customer's own accounts (debit in one, matching credit in another within
  *    3 days) are removed from both inflows and outflows. A self-transfer credit Periculum identifies whose source
  *    account was not provided is excluded from income (conservative) and flagged.
- *  - Loan proceeds are not income.
+ *  - Facility proceeds are not income.
  *  - Monthly figures use only complete calendar months the statements fully cover; gaps are reported.
  *  - Salary: Periculum-identified salary credits on verified accounts, minus internal transfers. Averages are over
  *    complete months; missed months and variation are reported. Three months of salary evidence are required.
- *  - Existing obligations: loan repayments Periculum identifies, averaged per complete month.
+ *  - Existing obligations: facility repayments Periculum identifies, averaged per complete month.
  *  - A partial analysis is never presented as complete.
  */
 import type { Db } from "../db";
@@ -484,7 +484,7 @@ export function buildIntelligence(input: IntelligenceInput): FinancialIntelligen
       resolution: "If the customer has other accounts, request those statements for a complete picture.",
     });
 
-  // ---- loan proceeds
+  // ---- facility proceeds
   for (const h of loanHints) {
     const t = findTx(h, keyOfHint(h), "CREDIT");
     if (!t || excluded.has(t.id)) continue;
@@ -529,7 +529,7 @@ export function buildIntelligence(input: IntelligenceInput): FinancialIntelligen
       .trim();
     if (p) payers.add(p.slice(0, 60));
   }
-  // ---- loan repayments (existing obligations)
+  // ---- facility repayments (existing obligations)
   const repayments: FinancialIntelligence["obligations"]["repayments"] = [];
   const repaymentIds = new Set<string>();
   for (const h of repaymentHints) {

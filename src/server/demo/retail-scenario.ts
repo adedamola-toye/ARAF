@@ -131,7 +131,7 @@ export async function createRetailCase(o: RetailCaseOpts) {
       purpose: "Synthetic financing purpose",
       assetDescription: o.product === "VENDOR_FINANCING" ? "" : "Synthetic asset",
       assetCostKobo: o.product === "VENDOR_FINANCING" ? null : o.amountKobo,
-      existingObligations: (o.obligations ?? []).map((x) => ({ ...x, facilityType: "Loan", outstandingKobo: null })),
+      existingObligations: (o.obligations ?? []).map((x) => ({ ...x, facilityType: "Facility", outstandingKobo: null })),
       incomeBasisKobo: o.incomeBasisKobo ?? 100_000_000,
       proposedMonthlyObligationKobo: o.proposedMonthlyKobo === undefined ? Math.ceil(o.amountKobo / (o.tenorMonths ?? 12)) : o.proposedMonthlyKobo,
       vendorId: v.vendor_id,

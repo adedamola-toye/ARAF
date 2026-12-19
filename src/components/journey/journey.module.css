@@ -10,14 +10,14 @@
 .logo { height: 40px; width: auto; }
 .steps { list-style: none; margin: 0; display: flex; gap: 4px; background: #fff; border-radius: 999px; padding: 5px; box-shadow: 0 1px 0 #ece8de; overflow-x: auto; max-width: 62vw; }
 .steps li { display: flex; }
-.steps a, .steps .more { font: 700 12px "Inter", sans-serif; color: #a3a096; padding: 7px 11px; border-radius: 999px; display: flex; gap: 6px; align-items: center; white-space: nowrap; text-decoration: none; }
+.steps a, .steps .more, .steps .flat { font: 700 12px "Inter", sans-serif; color: #a3a096; padding: 7px 11px; border-radius: 999px; display: flex; gap: 6px; align-items: center; white-space: nowrap; text-decoration: none; }
 .steps i { width: 18px; height: 18px; border-radius: 50%; background: #f1eee6; color: #a3a096; font-style: normal; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; }
 .steps i svg { width: 11px; height: 11px; }
-.done a { color: var(--mintT); }
+.done a, .done .flat { color: var(--mintT); }
 .done i { background: var(--mint); color: var(--mintT); }
 .warn a { color: var(--amberT); }
 .warn i { background: var(--amber); color: var(--amberT); }
-.on a { background: var(--navy); color: #fff; }
+.on a, .on .flat { background: var(--navy); color: #fff; }
 .on i { background: var(--goldB); color: var(--navy); }
 .exit { display: flex; gap: 10px; align-items: center; font: 700 12.5px "Inter", sans-serif; color: var(--ink2); background: none; border: 0; cursor: pointer; white-space: nowrap; }
 .exit b { width: 38px; height: 38px; border-radius: 50%; background: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 0 #ece8de; }
@@ -35,9 +35,10 @@
 .plate span { font: 700 11px "Inter", sans-serif; }
 .say { margin: 0 18px; z-index: 3; background: #fff; color: var(--ink); border-radius: 22px 22px 22px 6px; padding: 15px 17px; box-shadow: 0 18px 40px -18px rgb(0 0 0 / 60%); position: relative; }
 .say .v { font: 800 10.5px "Inter", sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: var(--goldT); }
+.sayTitle { font: 800 19px/1.2 "Manrope", sans-serif; letter-spacing: -0.01em; margin: 4px 0 0; color: var(--ink); }
 .say p { font-size: 14.5px; line-height: 1.5; color: #1d1f26; margin: 5px 0 0; }
 .plainTitle { position: relative; z-index: 2; margin: 56px 24px 0; font: 800 24px/1.18 "Manrope", sans-serif; letter-spacing: -0.02em; }
-.trail { list-style: none; margin: 0; padding: 14px 24px 20px; display: flex; gap: 6px; overflow: hidden; position: relative; z-index: 2; }
+.trail { list-style: none; margin: 0; padding: 14px 24px 20px; display: flex; flex-wrap: wrap; gap: 6px; overflow: hidden; position: relative; z-index: 2; }
 .trail li { flex: none; font: 700 11.5px "Inter", sans-serif; background: rgb(255 255 255 / 8%); border: 1px solid rgb(255 255 255 / 10%); border-radius: 999px; padding: 5px 10px; color: #ede6d2; display: flex; gap: 5px; align-items: center; }
 .trail svg { width: 11px; height: 11px; color: #7ce3ae; }
 

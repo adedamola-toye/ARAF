@@ -43,7 +43,7 @@ import { beneficiaryFor, beneficiaryProblems, type BeneficiarySnapshot } from ".
 import { listLocations, snapshotOf, type LocationRow } from "./locations";
 import { isRetailInitiatorRole, regionScopeValues, ROLE_LABELS, type Role } from "./roles";
 import { routeForAmount } from "./routing";
-import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
+import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE, PRODUCT_MAX_KOBO, productMaxMessage } from "@/lib/limits";
 import { creditBandForApp, definitionForApp, pinWorkflow } from "./approval-workflows";
 import { pinRouting } from "./rm-routing";
 import { MO_LINE, routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
@@ -494,6 +494,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   if (data.requestedAmountKobo === null || data.requestedAmountKobo <= 0) e.requestedAmountKobo = "Enter the requested amount.";
   else if (overPlatformMax(data.requestedAmountKobo)) e.requestedAmountKobo = PLATFORM_MAX_MESSAGE;
   else if (atOrOverRetailMax(data.requestedAmountKobo)) e.requestedAmountKobo = BELOW_MAX_MESSAGE;
+  else if (PRODUCT_MAX_KOBO[app.product_code ?? ""] && data.requestedAmountKobo > PRODUCT_MAX_KOBO[app.product_code ?? ""].kobo) e.requestedAmountKobo = productMaxMessage(app.product_code ?? "");
   else if (rules?.maxAmountKobo != null && data.requestedAmountKobo > rules.maxAmountKobo) e.requestedAmountKobo = `The maximum for this product is ${formatKobo(rules.maxAmountKobo)}.`;
   else if (rules?.minAmountKobo != null && data.requestedAmountKobo < rules.minAmountKobo) e.requestedAmountKobo = `The minimum for this product is ${formatKobo(rules.minAmountKobo)}.`;
   else if (cfg?.config.approvalPolicy !== "RETAIL_CX_V1") {

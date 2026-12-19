@@ -213,10 +213,10 @@ export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string
             ENERGY: "The DSR is ready. Have a look and continue when you're happy.",
           }[v]
         : {
-            CLARITY: "ARAF is reading the statement now. Submit opens when the DSR is ready.",
-            PRECISION: "The DSR is still being calculated from the statement. Submit remains closed until it's ready.",
-            WARMTH: "ARAF is reading the statement for you. You can carry on, and submit will open when it's done.",
-            ENERGY: "ARAF is working out the DSR. Keep going and submit will open when it's ready.",
+            CLARITY: "ARAF works out the DSR from the bank statements when you submit. You don't enter these figures.",
+            PRECISION: "Income and existing obligations will come from the bank statements, read when you submit. Add other verified income only with evidence.",
+            WARMTH: "You don't need to work these out. ARAF reads the customer's statements when you submit and shows you the DSR.",
+            ENERGY: "Nothing to calculate here. ARAF reads the statements the moment you submit.",
           }[v];
     case "proposal":
       return {
@@ -227,10 +227,10 @@ export function stepLine(v: Voice, step: JourneyStep, f: StepFacts = {}): string
       }[v];
     case "submit":
       return {
-        CLARITY: "Take a final look. Submitting sends it to your Team Lead.",
-        PRECISION: "Check each card once more. Submitting sends it to your Team Lead.",
+        CLARITY: "Take a final look. When you submit, ARAF analyses the statements, then it goes to your Team Lead.",
+        PRECISION: "Check each card once more. On submit, ARAF analyses the statements and writes the credit memo before it goes to your Team Lead.",
         WARMTH: `Read it the way your Team Lead will. A clear story helps ${who} receive an answer sooner. Nothing is sent without you.`,
-        ENERGY: "Last look, then submit when you're comfortable. It goes straight to your Team Lead.",
+        ENERGY: "Last look, then submit when you're comfortable. ARAF reads the statements and passes it to your Team Lead.",
       }[v];
   }
 }

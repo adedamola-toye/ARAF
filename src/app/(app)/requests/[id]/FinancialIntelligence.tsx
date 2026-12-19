@@ -783,7 +783,7 @@ function Consolidated({ fi }: { fi: FinancialIntelligence }) {
             <Row k="Gross inflow (all accounts)" v={money(t.grossInflowKobo)} />
             <Row k="Less transfers between the applicant's own accounts" v={money(t.internalTransfersKobo)} />
             <Row k="Less duplicate transactions" v={money(t.duplicatesExcludedKobo)} />
-            <Row k="Less loan proceeds" v={money(t.loanProceedsKobo)} />
+            <Row k="Less facility proceeds" v={money(t.loanProceedsKobo)} />
             <Row k="Less unmatched self-transfers" v={money(t.unmatchedSelfTransfersKobo)} />
             <Row k="Less inflow to unverified accounts" v={money(t.unverifiedAccountInflowKobo)} />
             <Row k="Adjusted external inflow" v={money(t.adjustedExternalInflowKobo)} strong />
@@ -801,7 +801,7 @@ function Consolidated({ fi }: { fi: FinancialIntelligence }) {
         </p>
       )}
       <p className="small" style={{ margin: "4px 0 0" }}>
-        Loan repayments seen in the statements: {money(fi.obligations.detectedMonthlyKobo)} a month{fi.obligations.lenders.length ? ` (${fi.obligations.lenders.join(", ")})` : ""}.
+        Facility repayments seen in the statements: {money(fi.obligations.detectedMonthlyKobo)} a month{fi.obligations.lenders.length ? ` (${fi.obligations.lenders.join(", ")})` : ""}.
       </p>
     </>
   );
@@ -821,7 +821,7 @@ function Monthly({ fi }: { fi: FinancialIntelligence }) {
               <th className="num">Adjusted inflow</th>
               <th className="num">Adjusted outflow</th>
               <th className="num">Salary</th>
-              <th className="num">Loan repayments</th>
+              <th className="num">Facility repayments</th>
               <th className="num">Net</th>
             </tr>
           </thead>

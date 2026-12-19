@@ -44,20 +44,27 @@ export function JourneyShell(props: {
           <ol className={s.steps} aria-label="Steps">
             {lo > 0 && (
               <li className={s.done}>
-                <a href={props.steps[lo - 1].href}>
+                <span className={s.flat}>
                   <i>
                     <Check aria-hidden="true" />
                   </i>
                   {lo} done
-                </a>
+                </span>
               </li>
             )}
             {props.steps.slice(lo, hi).map((x, i) => (
               <li key={x.id} className={x.state === "current" ? s.on : x.state === "done" ? s.done : x.state === "attention" ? s.warn : undefined}>
-                <Link href={x.href} aria-current={x.state === "current" ? "step" : undefined}>
-                  <i>{x.state === "done" ? <Check aria-hidden="true" /> : lo + i + 1}</i>
-                  {x.label}
-                </Link>
+                {x.href ? (
+                  <Link href={x.href} aria-current={x.state === "current" ? "step" : undefined}>
+                    <i>{x.state === "done" ? <Check aria-hidden="true" /> : lo + i + 1}</i>
+                    {x.label}
+                  </Link>
+                ) : (
+                  <span className={s.flat}>
+                    <i>{x.state === "done" ? <Check aria-hidden="true" /> : lo + i + 1}</i>
+                    {x.label}
+                  </span>
+                )}
               </li>
             ))}
             {hi < props.steps.length && <li className={s.more}>+{props.steps.length - hi} more</li>}
@@ -85,6 +92,7 @@ export function JourneyShell(props: {
           )}
           <div className={s.say} role="status">
             {c && <div className={s.v}>{c.name.split(/\s+/)[0]}</div>}
+            {c && props.title && <h2 className={s.sayTitle}>{props.title}</h2>}
             <p>{props.line}</p>
           </div>
           <ul className={s.trail} aria-label="So far">

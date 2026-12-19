@@ -38,6 +38,12 @@ export async function proposalDrafts(q: Db, appId: string, now: Date): Promise<P
     out.assessmentInputs = `${from}Income used for DSR: ${pre.dsr.denominatorLabel.toLowerCase()} of ${formatKobo(pre.dsr.denominatorKobo)} a month. DSR is ${pre.dsr.percent}% against a limit of ${pre.dsr.maxPercent ?? r.rules?.dsr.maxPercent ?? "the product's"}%.`;
   }
 
+  // ARAF reads the statements when the RM submits: until then these two sections say where the figures will be.
+  const atSubmit = r.statement?.state === "NOT_STARTED" || r.statement?.state === "READING";
+  const source = app.customer_profile === "SALARY_EARNER" ? "salary" : "business income";
+  if (atSubmit && !out.obligationsAndRepaymentSource) out.obligationsAndRepaymentSource = `Existing facility repayments are read from the customer's bank statements when the request is submitted and recorded in the ARAF credit memo. Repayments will come from the customer's ${source}.`;
+  if (atSubmit && !out.assessmentInputs) out.assessmentInputs = "ARAF works out the income used for the DSR and the DSR itself from the customer's bank statements when the request is submitted, and records them in the ARAF credit memo.";
+
   if (r.beneficiary) {
     out.vendorAndInvoice = `Payment goes to ${r.beneficiary.vendorName}, ${r.beneficiary.institutionName} account ending ${r.beneficiary.accountNumber.slice(-4)}, from the approved vendor register.`;
   }

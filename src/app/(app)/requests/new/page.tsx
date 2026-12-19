@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import { PageHeader } from "@/components/PageHeader";
 import { InsuranceNotice } from "@/components/InsuranceNotice";
 import { CUSTOMER_CATEGORIES, categoryBySlug } from "@/lib/customer-types";
+import { isEnabled } from "@/server/domain/switches";
 import { availability, categoriesOffered, originationSettings, usesCustomerStep, visibleProducts } from "./catalogue";
 
 export const metadata = { title: "New Financing Request" };
@@ -21,7 +22,7 @@ const CATEGORY_ICONS: Record<string, React.ReactNode> = {
   salaried: <Briefcase className="icon" aria-hidden="true" />,
 };
 
-export default async function NewRequest({ searchParams }: { searchParams: Promise<{ customer?: string; prefer?: string }> }) {
+export default async function NewRequest({ searchParams }: { searchParams: Promise<{ customer?: string; prefer?: string; classic?: string }> }) {
   const { roles, session } = await requireUser();
   // The Delight Officer / Smile Associate workspace sells Altphones only.
   if (session.activeRole === "DELIGHT_OFFICER" || session.activeRole === "SMILE_ASSOCIATE") redirect("/altphones");
@@ -30,6 +31,8 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
   const now = new Date();
   const step = usesCustomerStep(all);
   const sp = await searchParams;
+  // One step per screen when switched on (retail originators); the classic page stays at ?classic=1.
+  if (step && !sp.classic && (await isEnabled(db, "ARAF_JOURNEY"))) redirect("/journey/new");
   const requested = sp.customer;
   const category = step ? categoryBySlug(requested) : null;
 

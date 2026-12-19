@@ -214,9 +214,9 @@ describe("two-level disbursement", () => {
     await act(small, "OKAY", { disbursement: DO1_INIT.disbursement, withEvidence: false });
     expect((await openTaskOf(small)).stage).toBe("INITIAL_DISBURSEMENT_APPROVAL");
 
-    // N30m: call and email; the pack cannot go to DO1 until every step is done.
+    // N20m: call and email; the pack cannot go to DO1 until every step is done.
     await db.query("UPDATE vendors SET verification_status = 'VERIFIED'"); // the beneficiary must be verified to submit
-    const big = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(30_000_000), tenorMonths: 12, incomeBasisKobo: N(60_000_000), proposedMonthlyKobo: N(2_900_000), withAfs: true });
+    const big = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(20_000_000), tenorMonths: 12, incomeBasisKobo: N(60_000_000), proposedMonthlyKobo: N(2_000_000), withAfs: true });
     await driveBusinessReview(big);
     await driveCredit(big);
     await generateClosingDocuments(big);

@@ -72,8 +72,8 @@
 .drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .drop svg { width: 15px; height: 15px; }
 .dcOk .drop { border: 0; background: #eaf6ef; color: #0f7a47; }
-.meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.meta input, .meta select { border: 1.5px solid #e6e2d6; border-radius: 10px; height: 34px; padding: 0 8px; font-size: 12px; width: 100%; box-sizing: border-box; }
+.meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.meta input, .meta select { border: 1.5px solid #e6e2d6; border-radius: 10px; height: 34px; padding: 0 6px; font-size: 11.5px; width: 100%; min-width: 0; box-sizing: border-box; }
 .slots { display: flex; gap: 5px; flex-wrap: wrap; }
 .slots i { width: 30px; height: 24px; border-radius: 7px; border: 1.5px dashed #d6d0c0; }
 .slots i.has { background: #e6e0d0; border-style: solid; border-color: #e6e0d0; }
@@ -118,7 +118,7 @@
 .textBtn { background: none; border: 0; padding: 0; color: #2459c9; font: 700 13px "Inter", sans-serif; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .sent { min-height: calc(100dvh - 92px); margin: 0 28px 26px; border-radius: 32px; background: radial-gradient(120% 140% at 50% 0%, #20232c 0%, #121318 70%); color: #fff; display: grid; grid-template-columns: 1.05fr 1fr; align-items: center; padding: 40px 56px; gap: 24px; }
-.sent h1 { font: 800 48px/1.05 "Manrope", sans-serif; letter-spacing: -0.03em; margin: 14px 0 0; }
+.sent h1 { font: 800 48px/1.05 "Manrope", sans-serif; letter-spacing: -0.03em; margin: 14px 0 0; color: #fff; }
 .sent h1 b { color: #ffc928; }
 .sent p { color: #cfc9b6; font-size: 15px; margin-top: 12px; line-height: 1.5; max-width: 480px; }
 .path { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 22px; max-width: 520px; }
@@ -145,3 +145,5 @@
   .sent h1 { font-size: 34px; }
   .sentArt img { height: 260px; }
 }
+.who { display: flex; gap: 10px; align-items: center; font: 700 12.5px "Inter", sans-serif; color: #3e4048; }
+.who b { width: 38px; height: 38px; border-radius: 50%; background: #fff; display: flex; align-items: center; justify-content: center; font: 800 12px "Manrope", sans-serif; box-shadow: 0 1px 0 #ece8de; }

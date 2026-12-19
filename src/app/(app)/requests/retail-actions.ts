@@ -131,7 +131,7 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
   } catch (e) {
     return toActionError(e);
   }
-  if (intent === "submit") redirect(`/requests/${appId}?submitted=1`);
+  if (intent === "submit") redirect(str(fd, "after") === "journey" ? `/journey/${appId}/sent` : `/requests/${appId}?submitted=1`);
   return { ok: true, message: "Draft saved.", data: { savedAt }, nonce: Date.now() };
 }
 

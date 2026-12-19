@@ -2,7 +2,7 @@
  * ARAF calculates affordability (switch ARAF_STATEMENT_DSR). When on, the preliminary DSR uses the figures ARAF read
  * from the customer's bank statements, not figures typed by the RM:
  *   - income: the product's DSR basis taken from the statements (salary, turnover, net cash inflow or annual inflow);
- *   - existing obligations: loan repayments detected in the statements;
+ *   - existing obligations: facility repayments detected in the statements;
  *   - principal-to-turnover cap: adjusted monthly inflow × 12;
  *   - this facility's repayment: calculated from the product terms.
  * What the RM may still add is what the statements cannot show and is declared as such: other verified income
