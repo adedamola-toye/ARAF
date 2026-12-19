@@ -12,6 +12,8 @@ export async function resetDb() {
   await db.query("UPDATE disbursement_settings SET two_level_enabled = false WHERE id = 1");
   // The ARAF Intelligence auto-review (on in the application) has its own tests, which switch it on.
   await db.query("UPDATE feature_switches SET enabled = false WHERE key = 'ARAF_AUTO_REVIEW'");
+  // ARAF-calculated affordability (on in the application) has its own tests, which switch it on.
+  await db.query("UPDATE feature_switches SET enabled = false WHERE key = 'ARAF_STATEMENT_DSR'");
   return r;
 }
 export const key = () => randomUUID();

@@ -30,6 +30,8 @@ export default async function EditRequest({ params, searchParams }: { params: Pr
   const app = c.app;
   const myTask = c.openTask && c.openTask.assignee_id === session.staffId && c.openTask.stage === "INITIATOR_CORRECTION" ? c.openTask : null;
   if (app.workflow === "RETAIL") {
+    // Submitted and waiting for ARAF's analysis: nothing can change until it is back.
+    if ((app as { analysis_hold?: unknown }).analysis_hold) redirect(`/requests/${id}`);
     const editable = app.stage === "DRAFT" || app.stage === "INITIATOR_CORRECTION";
     // One step per screen when switched on; the full form stays available with ?classic=1.
     if (app.initiator_id === session.staffId && (app.stage === "DRAFT" || myTask) && !(await searchParams).classic && (await isEnabled(db, "ARAF_JOURNEY"))) redirect(`/requests/${id}/journey`);

@@ -7,7 +7,7 @@
  *   - this facility's repayment: calculated from the product terms.
  * What the RM may still add is what the statements cannot show and is declared as such: other verified income
  * (with evidence) and a security deposit. Existing obligations from the credit bureau are added when that feed is
- * available. Until ARAF has read the statements, submission waits.
+ * available. Submission sends the statements for analysis and waits for the result (submission-hold).
  */
 import type { Db } from "../db";
 import { isEnabled } from "./switches";
@@ -82,11 +82,11 @@ export function statementBlocker(f: StatementFigures): string | null {
     case "READY":
       return f.incomeMonthlyKobo === null ? "ARAF could not find the income this product's DSR uses in the bank statements. Upload statements that show it." : null;
     case "READING":
-      return "ARAF is reading the bank statements. Submission opens when the DSR is ready.";
+      return "ARAF is reading the bank statements. The request moves on as soon as the credit memo is ready.";
     case "NO_STATEMENT":
       return "Upload the customer's bank statements so ARAF can work out affordability.";
     case "NOT_STARTED":
-      return "Ask ARAF to read the bank statements so it can work out affordability.";
+      return "ARAF works out the DSR from the bank statements when you submit.";
     case "NEEDS_ATTENTION":
       return "ARAF could not read one or more bank statements (for example a password is needed). Replace or unlock them, then try again.";
     case "UNAVAILABLE":

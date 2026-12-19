@@ -323,6 +323,7 @@ export async function assertCanEdit(tx: Tx, ctx: Ctx, app: AppRow) {
   const actor = ctx.actor!;
   if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can edit this request.");
   if (!(await holdsRole(tx, actor.staffId, app.initiator_role))) throw forbidden("Your initiator role is no longer active.");
+  if ((app as { analysis_hold?: unknown }).analysis_hold) throw conflict("ARAF is analysing the bank statements for this request. You can change it again once the analysis is back.");
   if (app.stage === "DRAFT") return;
   if (app.stage === "INITIATOR_CORRECTION") {
     const t = (await tx.query("SELECT * FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rows[0];
@@ -515,7 +516,12 @@ export async function submitApplication(ctx: Ctx, appId: string, idempotencyKey:
       // Booking attribution is refreshed from the staff directory and frozen at submission.
       const typed = (await tx.query<{ dao: string | null; branch: string | null }>("SELECT data->>'daoCode' AS dao, data->>'branchCode' AS branch FROM application_versions WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
       await freezeOriginator(tx, ctx, app as unknown as Parameters<typeof freezeOriginator>[2], { dao: typed?.dao || null, branch: typed?.branch || null });
-      if (app.workflow === "RETAIL") return submitRetail(tx, ctx, app);
+      if (app.workflow === "RETAIL") {
+        // ARAF calculates affordability: the statements are analysed first; the request waits for the result.
+        const held = await (await import("./submission-hold")).holdForAnalysis(tx, ctx, app as never, { kind: "SUBMIT", key: idempotencyKey });
+        if (held) return held;
+        return submitRetail(tx, ctx, app);
+      }
       await finaliseVersionForSubmission(tx, ctx, app);
       // Follow the initiator's current state/team so a draft created before a role move is routed correctly.
       await refreshInitiatorScope(tx, app);
@@ -785,7 +791,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       return `Correction resolved. Returned to ${STAGE_LABELS[corr.from_stage]}.`;
     }
     case "INITIATOR_CORRECTION":
-      return resubmitByInitiator(tx, ctx, app, task);
+      return resubmitByInitiator(tx, ctx, app, task, { idempotencyKey: input.idempotencyKey, reworkNote: input.reworkNote ?? null });
     case "OFFER_PREPARATION": {
       const missing = await missingRequired(tx, app);
       if (missing.length) throw gate(`The offer pack is incomplete. Missing: ${missing.join(", ")}.`);
@@ -1158,8 +1164,11 @@ export async function invalidateCreditApprovals(tx: Tx, ctx: Ctx, app: AppRow, w
   await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { count: r.rowCount } });
 }
 
-async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
+async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input?: { idempotencyKey: string; reworkNote?: string | null }): Promise<string> {
   if (app.workflow === "RETAIL") {
+    // Changed statements are analysed first; the request waits for ARAF's result before it goes back.
+    const held = await (await import("./submission-hold")).holdForAnalysis(tx, ctx, app as never, { kind: "RESUBMIT", key: input?.idempotencyKey ?? `resubmit-${task.id}`, taskId: task.id, reworkNote: input?.reworkNote ?? null });
+    if (held) return held.message;
     // A resubmission starts a fresh review cycle: never carry a reviewer's earlier concurrence (or "do not
     // concur") into it. Returns created before the reopen-on-return fix could leave a stale decision behind.
     await reopenReviewerAcknowledgements(tx, ctx, app.id);

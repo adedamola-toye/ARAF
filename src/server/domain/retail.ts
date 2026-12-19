@@ -595,9 +595,12 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     const snap = rulesSnapshot({ configId: cfg.id, configVersion: cfg.version, productCode: app.product_code!, profile: app.customer_profile, structure, rules });
     const p = await preliminaryFor(q, app, rules, data, docs);
     statement = p.statement;
-    const sb = statement ? statementBlocker(statement) : null;
+    // Not yet read (or being read) does not stop the RM pressing Submit: submission sends the statements for
+    // analysis and waits for the result (submission-hold). Anything else about the statements does.
+    const waiting = statement?.state === "NOT_STARTED" || statement?.state === "READING";
+    const sb = statement && !waiting ? statementBlocker(statement) : null;
     if (sb) blockers.push(sb);
-    else preliminary = computeAffordability(snap, p.input);
+    else if (!waiting) preliminary = computeAffordability(snap, p.input);
   }
   const dsrEx = exceptions.find((x: { type: string; status: string }) => x.type === "DSR" && x.status === "APPROVED") ?? null;
   const capMissingTurnover = !araf && !!rules?.principalTurnoverCap.applies && !data.turnoverForCapKobo;

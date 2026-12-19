@@ -437,14 +437,3 @@ export async function tlPhotoSkipAction(_p: ActionState, fd: FormData): Promise<
   }
 }
 
-/** The RM asks ARAF to read the bank statements on their draft, so affordability comes from the statements. */
-export async function startDraftAnalysisAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  const { ctx } = await requireUser();
-  try {
-    const { startDraftAnalysis } = await import("@/server/domain/statement-analysis");
-    await startDraftAnalysis(ctx, str(fd, "applicationId"));
-  } catch (e) {
-    return toActionError(e);
-  }
-  return { ok: true, message: "ARAF is reading the bank statements. This page updates when the DSR is ready.", nonce: Date.now() };
-}

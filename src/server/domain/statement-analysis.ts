@@ -128,23 +128,15 @@ export async function startStatementAnalysis(ctx: Ctx, appId: string, input: Sta
 }
 
 /**
- * While the request is a draft (or returned to them), the initiating RM can have ARAF read the bank statements so
- * the affordability figures come from the statements, not from anything typed. Same pipeline and safeguards as
- * the credit reviewer's run; an unchanged statement set reuses the earlier result.
+ * At submission (ARAF calculates affordability): the RM's submit sends the bank statements for analysis. Runs
+ * inside the submit transaction; the caller has checked the RM may submit. An unchanged statement set reuses
+ * the earlier result.
  */
-export async function startDraftAnalysis(ctx: Ctx, appId: string) {
+export async function startAnalysisForSubmission(tx: Tx, ctx: Ctx, appId: string) {
   const ready = await periculumReadiness();
-  if (!ready.ready) throw gate("ARAF can't read bank statements right now. Your draft is saved; try again shortly.");
-  const actor = ctx.actor;
-  if (!actor) throw forbidden();
-  return withTx(async (tx) => {
-    const app = await lockApp(tx, appId);
-    const own = app.initiator_id === actor.staffId;
-    const draft = app.stage === "DRAFT";
-    const returned = app.stage === "INITIATOR_CORRECTION" && !!(await tx.query("SELECT 1 FROM tasks WHERE application_id = $1 AND status = 'OPEN' AND stage = 'INITIATOR_CORRECTION' AND assignee_id = $2", [appId, actor.staffId])).rowCount;
-    if (!own || !(draft || returned)) throw forbidden("Only the RM preparing this request can ask ARAF to read its statements.");
-    return queueAnalysis(tx, ctx, app, { staffId: actor.staffId, role: app.initiator_role, stage: app.stage }, {});
-  });
+  if (!ready.ready) throw gate("ARAF can't read bank statements right now, so the request can't be submitted yet. Your draft is saved; try again shortly.");
+  const app = await lockApp(tx, appId);
+  return queueAnalysis(tx, ctx, app, { staffId: ctx.actor?.staffId ?? null, role: app.initiator_role, stage: app.stage }, {});
 }
 
 /** Who starts an analysis: the assigned credit reviewer, or ARAF Intelligence (staffId null) at submission. */
@@ -383,6 +375,8 @@ async function rollUp(tx: Tx, analysisId: string, now: Date): Promise<AnalysisSt
       REQUIRES_VERIFICATION: `${counts.requiresVerification} statement(s) need your attention before the assessment can be relied on.`,
       FAILED: "No statement could be analysed.",
     };
+    // A request held at submission goes on to the Team Lead or back to the RM, with ARAF's credit memo.
+    await (await import("./submission-hold")).analysisFinished(tx, a.application_id, analysisId, next, now);
     // Started by ARAF Intelligence (no staff member): the auto-review takes the result and tells the RM.
     if (!a.initiated_by) {
       await (await import("./intelligence-review")).reviewAfterAnalysis(tx, a.application_id, now);
@@ -570,6 +564,8 @@ export async function processStatementAnalysis(now = new Date()) {
   for (const s of toSubmit) await submitOne(s, now).catch((e) => console.error("[periculum] submission step failed", s.id, (e as Error).message));
   const toPoll = await claim(["UPLOADED", "PROCESSING"], now, 20);
   for (const s of toPoll) await pollOne(s, now).catch((e) => console.error("[periculum] status step failed", s.id, (e as Error).message));
+  // Held submissions whose analysis came back ready go on to the Team Lead.
+  await (await import("./submission-hold")).completeHeldSubmissions(now).catch((e) => console.error("[araf] completing held submissions failed", (e as Error).message));
   return { submitted: toSubmit.length, polled: toPoll.length };
 }
 

@@ -176,6 +176,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
     deskViewer && ((await onInsuranceDesk(db, app.id)) || ((await deskInsuranceState(db, app.id)).byDesk && !["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(app.stage) && c.tasks.some((t: { stage: string }) => t.stage === "OFFER_PREPARATION") && !c.documents.some((d) => d.category === "INSURANCE_SIGNED" && !d.superseded_at)))
       ? await insuranceInstruction(db, app.id)
       : null;
+  const held = !!(app as { analysis_hold?: unknown }).analysis_hold;
   const canEditAsRm = retail && app.assigned_rm_id === session.staffId && ["DRAFT", "INITIATOR_CORRECTION"].includes(app.stage);
 
   const headActions = (
@@ -196,7 +197,7 @@ export default async function CasePage({ params, searchParams }: { params: Promi
               Write RM proposal and evidence
             </Link>
           )}
-          {isInitiator && (app.stage === "DRAFT" || (myTask && myTask.stage === "INITIATOR_CORRECTION")) && (
+          {isInitiator && !held && (app.stage === "DRAFT" || (myTask && myTask.stage === "INITIATOR_CORRECTION")) && (
             <Link className="btn btn-primary" href={`/requests/${app.id}/edit`}>
               {app.stage === "DRAFT" ? "Continue draft" : sendBackTo ? `Edit and send back to ${sendBackTo}` : "Edit and resubmit"}
             </Link>
@@ -275,6 +276,12 @@ export default async function CasePage({ params, searchParams }: { params: Promi
       )}
 
       {timeline && app.stage !== "DRAFT" && <FacilityTimeline s={timeline} />}
+
+      {held && (
+        <div className="alert alert-info" role="status" style={{ marginBottom: 12 }}>
+          <span>ARAF is analysing the bank statements. The request goes to the Team Lead as soon as the credit memo is ready, or comes back to {isInitiator ? "you" : "the RM"} if something needs attention.</span>
+        </div>
+      )}
 
       {committed && (
         <div className="alert alert-success" role="status" style={{ marginBottom: 12 }}>

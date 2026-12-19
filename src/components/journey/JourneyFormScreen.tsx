@@ -4,14 +4,12 @@
  * of the full form, with the same name, the same rules and the same save; only the layout differs. The screen does
  * not save on its own: the journey footer saves the whole draft before moving on.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Briefcase, Building2, Check, Lock, Plus, Receipt, Store, Trash2 } from "lucide-react";
 import { AmountInput, DigitsInput, SearchSelect, amountToKobo, formatNaira, groupAmount } from "@/components/inputs";
 import { EMPLOYMENT_STATUSES, SALARY_FREQUENCIES } from "@/lib/customer-types";
 import { previewMonthly, tenorChoices } from "@/lib/journey/repayment";
-import { startDraftAnalysisAction } from "@/app/(app)/requests/retail-actions";
 import s from "./screens.module.css";
 
 type Obl = { lender: string; facilityType: string; monthly: string; outstanding: string };
@@ -511,33 +509,14 @@ function VendorScreen({ f, set, setM }: { f: FormBag; set: (k: string) => (e: Re
 }
 
 function AffordabilityScreen({ f, setM, set }: { f: FormBag; setM: (k: string) => (v: string) => void; set: (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => void }) {
-  const router = useRouter();
   const pre = f.props.readiness.preliminary;
   const st = f.extra.statement;
   const max = pre?.maxPercent ?? f.props.limits.dsrMax;
   const dsr = pre?.dsr ? Number(pre.dsr) : null;
   const within = dsr !== null && max !== null ? dsr <= Number(max) : null;
   const [addIncome, setAddIncome] = useState(!!f.money.otherIncomeKobo);
-  const [asking, setAsking] = useState<string | null>(null);
-  const started = useRef(false);
-
-  // ARAF reads the statements by itself when the RM arrives here; the page refreshes until the DSR is ready.
-  useEffect(() => {
-    if (!f.extra.statementDsr || !st) return;
-    if (st.state === "NOT_STARTED" && !started.current) {
-      started.current = true;
-      const fd = new FormData();
-      fd.set("applicationId", f.props.applicationId);
-      void startDraftAnalysisAction({}, fd).then((r) => {
-        if (r.error) setAsking(r.error);
-        router.refresh();
-      });
-    }
-    if (st.state === "READING") {
-      const id = setInterval(() => router.refresh(), 5000);
-      return () => clearInterval(id);
-    }
-  }, [st, f.extra.statementDsr, f.props.applicationId, router]);
+  // ARAF reads the statements when the RM submits (submission-hold); until then the DSR shows as pending.
+  const info = st?.state === "NOT_STARTED" || st?.state === "READING";
 
   const bar = dsr !== null && max ? Math.min(100, (dsr / Number(max)) * 100) : 0;
   const tile = (
@@ -547,7 +526,7 @@ function AffordabilityScreen({ f, setM, set }: { f: FormBag; setM: (k: string) =
       </div>
       <div className={s.big}>{dsr !== null ? `${dsr.toFixed(1)}%` : "—"}</div>
       <div style={{ fontWeight: 800, marginTop: 4 }}>
-        {within === null ? (st && st.state !== "READY" ? "Waiting for ARAF" : "Not worked out yet") : within ? `Within the ${max}% limit` : `Above the ${max}% limit`}
+        {within === null ? (info ? "Worked out when you submit" : "Not worked out yet") : within ? `Within the ${max}% limit` : `Above the ${max}% limit`}
       </div>
       <div className={s.bar}>
         <i style={{ width: `${bar}%` }} />
@@ -561,8 +540,8 @@ function AffordabilityScreen({ f, setM, set }: { f: FormBag; setM: (k: string) =
       <>
         <Head eye="Calculated by ARAF" q="Can the customer afford it?" />
         {st && st.state !== "READY" && (
-          <p className={s.blockers} style={{ background: st.state === "READING" ? "#eaf1ff" : undefined, color: st.state === "READING" ? "#1e3f86" : undefined }} role="status">
-            {asking ?? st.blocker}
+          <p className={s.blockers} style={{ background: info ? "#eaf1ff" : undefined, color: info ? "#1e3f86" : undefined }} role="status">
+            {st.blocker}
             {(st.state === "NEEDS_ATTENTION" || st.state === "NO_STATEMENT") && (
               <>
                 {" "}

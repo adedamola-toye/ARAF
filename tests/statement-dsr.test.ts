@@ -9,7 +9,7 @@ import { submitApplication } from "@/server/domain/workflow";
 import { config } from "@/server/config";
 import { setPericulumFetchForTests } from "@/server/integrations/periculum/client";
 import { fixtureFetch, resetFixtureVendor } from "@/server/integrations/periculum/fixtures";
-import { processStatementAnalysis, startDraftAnalysis } from "@/server/domain/statement-analysis";
+import { processStatementAnalysis } from "@/server/domain/statement-analysis";
 import { retailReadiness, saveRetailDraft } from "@/server/domain/retail";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 
@@ -32,11 +32,11 @@ afterEach(() => {
 
 const STATEMENT = "PERICULUM-FIXTURE bank=Sterling Bank;account=0123456789;name=AMINA BELLO;kind=BUSINESS;turnover=2000000;months=6;start=2026-05";
 
-async function draftWithStatement() {
+async function draftWithStatement(statement = STATEMENT) {
   const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", type: "ENTERPRISE", amountKobo: N(2_000_000), tenorMonths: 12, submit: false, skipDocs: ["BANK_STATEMENT"] });
   const rm = await ctxFor(INITIATORS.RM);
   const today = lagosDate(new Date());
-  await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(STATEMENT), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
+  await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(statement), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
   await passRetailCreditChecks(rm, id);
   return { id, rm };
 }
@@ -60,37 +60,77 @@ describe("ARAF calculates affordability from the bank statements", () => {
     expect(r.preliminary?.dsr).toBeTruthy();
   });
 
-  it("when on: submission waits until ARAF has read the statements, then the DSR uses the statement figures, never the typed ones", async () => {
+  const appRow = async (id: string) => (await db.query("SELECT stage, analysis_hold FROM applications WHERE id = $1", [id])).rows[0];
+  const memos = async (id: string) => Number((await db.query("SELECT count(*) AS n FROM documents WHERE application_id = $1 AND category = 'GENERATED_CREDIT_MEMO' AND superseded_at IS NULL", [id])).rows[0].n);
+  const notes = async (id: string) => (await db.query<{ title: string; body: string }>("SELECT title, body FROM notifications WHERE application_id = $1 AND kind = 'STATEMENT_ANALYSIS' ORDER BY created_at", [id])).rows;
+
+  it("when on: Submit analyses the statements, holds the request, writes the credit memo, then sends it to the Team Lead", async () => {
     await on();
     const { id, rm } = await draftWithStatement();
     let r = await retailReadiness(db, id, new Date());
     expect(r.statement?.state).toBe("NOT_STARTED");
-    expect(r.blockers).toContain("Ask ARAF to read the bank statements so it can work out affordability.");
+    // Not yet read does not stop the RM pressing Submit, and the RM is never asked to start it.
+    expect(r.blockers.join(" ")).not.toMatch(/bank statements/);
     expect(r.preliminary).toBeNull();
-    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/not ready|read the bank statements/);
-
-    // Only the RM preparing the request can start it from the draft.
-    await expect(startDraftAnalysis(await ctxFor("superadmin@altbank.ng"), id)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await startDraftAnalysis(rm, id);
-    expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("READING");
-    await runWorker();
-
-    r = await retailReadiness(db, id, new Date());
-    expect(r.statement?.state).toBe("READY");
-    expect(r.statement?.incomeMonthlyKobo).toBeGreaterThan(0);
-    const dsrFromStatements = r.preliminary?.dsr?.percent;
-    expect(dsrFromStatements).toBeTruthy();
     // No field asks the RM for income, turnover or the cap turnover any more.
     for (const k of ["incomeBasisKobo", "annualInflowKobo", "statedMonthlyTurnoverKobo", "turnoverForCapKobo"]) expect(r.fieldErrors[k]).toBeUndefined();
 
-    // Typing a different income changes nothing.
+    // Typing an income changes nothing: ARAF uses the statements.
     const cur = (await db.query("SELECT data FROM application_versions WHERE application_id = $1 ORDER BY created_at DESC LIMIT 1", [id])).rows[0]?.data ?? {};
     await saveRetailDraft(rm, id, { data: { ...cur, incomeBasisKobo: N(999_000_000), existingObligations: [] } });
-    expect((await retailReadiness(db, id, new Date())).preliminary?.dsr?.percent).toBe(dsrFromStatements);
 
-    await submitApplication(rm, id, randomUUID());
+    const held = await submitApplication(rm, id, randomUUID());
+    expect(held.message).toMatch(/ARAF is analysing the bank statements/);
+    let row = await appRow(id);
+    expect(row.stage).toBe("DRAFT");
+    expect(row.analysis_hold.state).toBe("ANALYSING");
+    expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("READING");
+    // Nothing can change while ARAF analyses.
+    await expect(saveRetailDraft(rm, id, { data: cur })).rejects.toThrow(/analysing/i);
+    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/already analysing/);
+
+    await runWorker();
+    row = await appRow(id);
+    expect(row.analysis_hold).toBeNull();
+    expect(row.stage).not.toBe("DRAFT");
+    expect(await memos(id)).toBe(1);
+    expect((await notes(id)).map((n) => n.title).join(" ")).toMatch(/Submitted with ARAF's credit memo/);
+
+    r = await retailReadiness(db, id, new Date());
+    expect(r.statement?.state).toBe("READY");
     const stored = (await db.query("SELECT inputs FROM retail_assessments WHERE application_id = $1 AND kind = 'PRELIMINARY' AND superseded_at IS NULL", [id])).rows[0].inputs;
     expect(stored.incomeBasisKobo).toBe(r.statement?.incomeMonthlyKobo ?? r.statement?.annualInflowKobo);
     expect(stored.incomeBasisKobo).not.toBe(N(999_000_000));
+    const audits = (await db.query<{ action: string }>("SELECT action FROM audit_events WHERE application_id = $1", [id])).rows.map((x) => x.action);
+    expect(audits).toEqual(expect.arrayContaining(["SUBMISSION_HELD_FOR_ANALYSIS", "CREDIT_MEMO_SAVED", "SUBMISSION_COMPLETED_AFTER_ANALYSIS"]));
+  });
+
+  it("when the DSR is above the limit, the request comes back to the RM with the memo and the reason", async () => {
+    await on();
+    const { id, rm } = await draftWithStatement(`${STATEMENT};loanRepayment=1500000`);
+    await submitApplication(rm, id, randomUUID());
+    await runWorker();
+    const row = await appRow(id);
+    expect(row.stage).toBe("DRAFT");
+    expect(row.analysis_hold).toBeNull();
+    expect(await memos(id)).toBe(1);
+    const n = await notes(id);
+    const back = n.find((x) => /Back to you/.test(x.title));
+    expect(back?.body).toMatch(/DSR of [\d.]+%, above the/);
+    // The RM can change the request again.
+    const cur = (await db.query("SELECT data FROM application_versions WHERE application_id = $1 ORDER BY created_at DESC LIMIT 1", [id])).rows[0]?.data ?? {};
+    await saveRetailDraft(rm, id, { data: cur });
+  });
+
+  it("when ARAF cannot read the statements, the request comes back to the RM without a memo", async () => {
+    await on();
+    const { id, rm } = await draftWithStatement(`${STATEMENT};status=FAILED`);
+    await submitApplication(rm, id, randomUUID());
+    await runWorker();
+    const row = await appRow(id);
+    expect(row.stage).toBe("DRAFT");
+    expect(row.analysis_hold).toBeNull();
+    expect(await memos(id)).toBe(0);
+    expect((await notes(id)).some((x) => /Back to you/.test(x.title))).toBe(true);
   });
 });
