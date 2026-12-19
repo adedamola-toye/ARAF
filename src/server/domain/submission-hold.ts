@@ -22,7 +22,7 @@ import { notify } from "./notifications";
 import { statementDsrOn } from "./statement-dsr";
 
 export interface AnalysisHold {
-  state: "ANALYSING" | "READY";
+  state: "ANALYSING" | "READY" | "COMPLETING";
   kind: "SUBMIT" | "RESUBMIT";
   by: string;
   at: string;
@@ -32,30 +32,41 @@ export interface AnalysisHold {
   analysisId: string | null;
 }
 
+/** Idempotency-key suffix ARAF uses when it completes a held submission (a separate request from the RM's own). */
+const AFTER_ANALYSIS = ":analysed";
+
 type HoldApp = { id: string; ref: string; workflow: string; stage: Stage; initiator_id: string; initiator_role: string; analysis_hold?: AnalysisHold | null };
 
 /**
- * Called at submission and resubmission (retail only). Returns null when submission can go ahead now (ARAF has
- * already read the current statements, or the switch is off); otherwise starts the analysis, holds the request
+ * Called at submission and resubmission (retail only). Returns null when submission can go ahead now (the switch is off,
+ * or ARAF is completing a held submission whose analysis is back); otherwise starts the analysis, holds the request
  * and returns the message for the RM. Anything else outstanding is reported first, so a hold only ever waits for
  * the analysis.
  */
 export async function holdForAnalysis(tx: Tx, ctx: Ctx, app: HoldApp, input: { kind: "SUBMIT" | "RESUBMIT"; key: string; taskId?: string | null; reworkNote?: string | null }) {
   if (app.workflow !== "RETAIL" || !(await statementDsrOn(tx))) return null;
+  // ARAF completing a held submission once its analysis is back, as the RM who submitted: go ahead, do not analyse again.
+  if (app.analysis_hold?.state === "COMPLETING" && app.analysis_hold.by === ctx.actor?.staffId) {
+    await tx.query("UPDATE applications SET analysis_hold = NULL WHERE id = $1", [app.id]);
+    return null;
+  }
   if (app.analysis_hold) throw gate("ARAF is already analysing the bank statements for this request.");
   const { retailReadiness } = await import("./retail");
   const r = await retailReadiness(tx, app.id, ctx.now);
   const st = r.statement;
-  if (!st || st.state === "READY") return null;
+  if (!st) return null;
   const { statementBlocker } = await import("./statement-dsr");
-  const waiting = st.state === "NOT_STARTED" || st.state === "READING";
-  if (!waiting) throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
+  // Every submission is analysed, even when these statements were analysed before.
+  const analyse = st.state === "NOT_STARTED" || st.state === "READY";
+  if (!analyse && st.state !== "READING") throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
+  // Affordability is decided by the new analysis, so an earlier result does not stop the submission here.
+  const fromEarlier = new Set([...(r.preliminary?.blockedReasons ?? []), ...(r.preliminary?.checks.filter((c) => !c.pass).map((c) => c.rule) ?? [])]);
   const own = statementBlocker(st);
-  const other = [...r.blockers.filter((b) => b !== own), ...Object.values(r.fieldErrors)];
+  const other = [...r.blockers.filter((b) => b !== own && ![...fromEarlier].some((x) => b === x || b.startsWith(`${x}:`))), ...Object.values(r.fieldErrors)];
   if (other.length) throw gate(`The application is not ready to submit: ${other.join(" ")}`);
 
   let analysisId: string | null = null;
-  if (st.state === "NOT_STARTED") {
+  if (analyse) {
     const { startAnalysisForSubmission } = await import("./statement-analysis");
     analysisId = (await startAnalysisForSubmission(tx, ctx, app.id)).id;
   }
@@ -128,18 +139,20 @@ export async function completeHeldSubmissions(now = new Date()) {
     const staff = (await db.query<{ email: string; full_name: string }>("SELECT email, full_name FROM staff WHERE id = $1", [h.by])).rows[0];
     const role = (await db.query<{ initiator_role: string }>("SELECT initiator_role FROM applications WHERE id = $1", [a.id])).rows[0]?.initiator_role ?? null;
     const ctx: Ctx = { actor: { staffId: h.by, email: staff?.email ?? "", name: staff?.full_name ?? "", sessionId: null, activeRole: role }, now, correlationId: `araf-hold-${a.id}`, ip: null, userAgent: "ARAF Intelligence (completing the RM's submission)" };
-    await db.query("UPDATE applications SET analysis_hold = NULL WHERE id = $1 AND analysis_hold->>'state' = 'READY'", [a.id]);
+    const claimed = await db.query("UPDATE applications SET analysis_hold = jsonb_set(analysis_hold, '{state}', '\"COMPLETING\"') WHERE id = $1 AND analysis_hold->>'state' = 'READY'", [a.id]);
+    if (!claimed.rowCount) continue;
     try {
       const r =
         h.kind === "RESUBMIT" && h.taskId
-          ? await performTaskAction(ctx, { taskId: h.taskId, action: "RESUBMIT", idempotencyKey: `${h.key}:analysed`, reworkNote: h.reworkNote } as never)
-          : await submitApplication(ctx, a.id, `${h.key}:analysed`);
+          ? await performTaskAction(ctx, { taskId: h.taskId, action: "RESUBMIT", idempotencyKey: `${h.key}${AFTER_ANALYSIS}`, reworkNote: h.reworkNote } as never)
+          : await submitApplication(ctx, a.id, `${h.key}${AFTER_ANALYSIS}`);
       await withTx(async (tx) => {
         await audit(tx, systemCtx(now), { action: "SUBMISSION_COMPLETED_AFTER_ANALYSIS", actorRole: "ARAF_INTELLIGENCE", applicationId: a.id, details: { kind: h.kind, submittedBy: h.by } });
         await notify(tx, now, { recipientId: h.by, kind: "STATEMENT_ANALYSIS", title: `Submitted with ARAF's credit memo · ${a.ref}`, body: r.message, applicationId: a.id, link: `/requests/${a.id}`, dedupeKey: `hold-done:${a.id}:${h.key}` });
       });
     } catch (e) {
       const why = e instanceof Error ? e.message : "The submission could not be completed.";
+      await db.query("UPDATE applications SET analysis_hold = NULL WHERE id = $1 AND analysis_hold->>'state' = 'COMPLETING'", [a.id]);
       await withTx(async (tx) => {
         await audit(tx, systemCtx(now), { action: "SUBMISSION_RETURNED_AFTER_ANALYSIS", actorRole: "ARAF_INTELLIGENCE", applicationId: a.id, reason: why.slice(0, 500), details: { kind: h.kind } });
         await notify(tx, now, { recipientId: h.by, kind: "STATEMENT_ANALYSIS", title: `Back to you after ARAF's analysis · ${a.ref}`, body: why, applicationId: a.id, link: `/requests/${a.id}/edit`, dedupeKey: `hold-fail:${a.id}:${h.key}` });

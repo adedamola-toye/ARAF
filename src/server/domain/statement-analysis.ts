@@ -114,6 +114,8 @@ export interface StartInput {
   reason?: string | null;
   /** PDF passwords keyed by document id (encrypted until submitted, then cleared). */
   passwords?: Record<string, string>;
+  /** Analyse every statement afresh: no earlier result is reused (every submission is analysed). */
+  fresh?: boolean;
 }
 
 export async function startStatementAnalysis(ctx: Ctx, appId: string, input: StartInput = {}) {
@@ -136,7 +138,8 @@ export async function startAnalysisForSubmission(tx: Tx, ctx: Ctx, appId: string
   const ready = await periculumReadiness();
   if (!ready.ready) throw gate("ARAF can't read bank statements right now, so the request can't be submitted yet. Your draft is saved; try again shortly.");
   const app = await lockApp(tx, appId);
-  return queueAnalysis(tx, ctx, app, { staffId: ctx.actor?.staffId ?? null, role: app.initiator_role, stage: app.stage }, {});
+  // Every submission is analysed afresh, even when the same statements were analysed before.
+  return queueAnalysis(tx, ctx, app, { staffId: ctx.actor?.staffId ?? null, role: app.initiator_role, stage: app.stage }, { reason: "Analysed at submission", fresh: true });
 }
 
 /** Who starts an analysis: the assigned credit reviewer, or ARAF Intelligence (staffId null) at submission. */
@@ -197,8 +200,9 @@ async function queueAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lo
         message = "The same file is attached more than once; it is analysed once.";
         counts.duplicates++;
       } else {
-        reusedFrom =
-          (
+        reusedFrom = input.fresh
+          ? null
+          : (
             await tx.query(
               `SELECT s.id, s.vendor_statement_key, s.vendor_status FROM fi_statements s JOIN fi_analyses a ON a.id = s.analysis_id
                 WHERE a.application_id = $1 AND a.source = $3 AND s.document_sha256 = $2 AND s.status = 'PROCESSED' ORDER BY s.processed_at DESC LIMIT 1`,

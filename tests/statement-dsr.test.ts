@@ -120,6 +120,16 @@ describe("ARAF calculates affordability from the bank statements", () => {
     // The RM can change the request again.
     const cur = (await db.query("SELECT data FROM application_versions WHERE application_id = $1 ORDER BY created_at DESC LIMIT 1", [id])).rows[0]?.data ?? {};
     await saveRetailDraft(rm, id, { data: cur });
+
+    // Submitting again analyses again, even with the same statements: a fresh call, nothing reused.
+    await submitApplication(rm, id, randomUUID());
+    expect((await appRow(id)).analysis_hold.state).toBe("ANALYSING");
+    const runs = (await db.query<{ version: number; reused: number }>("SELECT a.version, (SELECT count(*) FROM fi_statements s WHERE s.analysis_id = a.id AND s.status = 'REUSED')::int AS reused FROM fi_analyses a WHERE a.application_id = $1 ORDER BY a.version", [id])).rows;
+    expect(runs.map((x) => x.version)).toEqual([1, 2]);
+    expect(runs[1].reused).toBe(0);
+    await runWorker();
+    expect((await appRow(id)).analysis_hold).toBeNull();
+    expect(await memos(id)).toBe(1); // the memo is replaced by the new version, the earlier one is kept
   });
 
   it("when ARAF cannot read the statements, the request comes back to the RM without a memo", async () => {
