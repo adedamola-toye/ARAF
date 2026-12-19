@@ -1,0 +1,120 @@
+{
+  "master": {
+    "file": "master/araf-team-group.png",
+    "sha256": "f1e416aeaaf06523bd51917dc2cd0c10d117c384b0c937115b978144d07999b3",
+    "size": [
+      1671,
+      941
+    ],
+    "immutable": true,
+    "note": "Approved ARAF Team artwork, as supplied by the product owner on 19 Dec 2026. Never edit or regenerate; derived assets are crops of this file."
+  },
+  "characters": {
+    "tomiwa": {
+      "avatar": {
+        "file": "tomiwa/avatar.png",
+        "sourceBox": [
+          232,
+          14,
+          492,
+          274
+        ],
+        "size": [
+          256,
+          256
+        ]
+      },
+      "portrait": {
+        "file": "tomiwa/portrait.png",
+        "sourceBox": [
+          130,
+          20,
+          620,
+          560
+        ]
+      }
+    },
+    "paul": {
+      "avatar": {
+        "file": "paul/avatar.png",
+        "sourceBox": [
+          582,
+          64,
+          832,
+          314
+        ],
+        "size": [
+          256,
+          256
+        ]
+      },
+      "portrait": {
+        "file": "paul/portrait.png",
+        "sourceBox": [
+          520,
+          60,
+          860,
+          560
+        ]
+      }
+    },
+    "damilola": {
+      "avatar": {
+        "file": "damilola/avatar.png",
+        "sourceBox": [
+          842,
+          96,
+          1102,
+          356
+        ],
+        "size": [
+          256,
+          256
+        ]
+      },
+      "portrait": {
+        "file": "damilola/portrait.png",
+        "sourceBox": [
+          790,
+          90,
+          1200,
+          600
+        ]
+      }
+    },
+    "chioma": {
+      "avatar": {
+        "file": "chioma/avatar.png",
+        "sourceBox": [
+          1246,
+          162,
+          1496,
+          412
+        ],
+        "size": [
+          256,
+          256
+        ]
+      },
+      "portrait": {
+        "file": "chioma/portrait.png",
+        "sourceBox": [
+          1200,
+          150,
+          1640,
+          650
+        ]
+      }
+    }
+  },
+  "designations": {
+    "tomiwa": "Product & Digital Lead",
+    "paul": "Product Lead",
+    "damilola": "Product Manager",
+    "chioma": "Customer Experience Lead"
+  },
+  "pending": [
+    "Transparent full-body cut-outs (neighbouring characters overlap in the group art)",
+    "Poses: wave, talking, thinking, pointing left/right/up/down, explaining, reassurance, success, celebration \u2014 need layered or additional approved artwork"
+  ]
+}
