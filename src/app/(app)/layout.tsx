@@ -101,7 +101,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const creditExceptionsView = roles.some((r) => ["SUPER_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "TEAM_LEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "REPORTING_ADMIN"].includes(r));
   const showCxActivity = roles.some((r) => ["CREDIT_LEAD_1", "CREDIT_LEAD_2", "MERCHANT_OFFICER_HEAD", "CX_GROUP_HEAD", "SUPER_ADMIN"].includes(r));
   // The CRM menu must never take the app down (e.g. the web release goes live before the worker has applied migration 052).
-  const crm = await crmPrincipal(db, session.staffId).catch(() => ({ staffId: session.staffId, active: true, isAdmin: false, isCxHead: false, leadTeams: [] as string[], officerTeams: [] as string[] }));
+  const crm = await crmPrincipal(db, session.staffId).catch(() => ({ staffId: session.staffId, active: true, isAdmin: false, isCxHead: false, isDisbursementOfficer: false, leadTeams: [] as string[], officerTeams: [] as string[] }));
   const crmCounts = await crmNavCounts(db, crm).catch(() => ({ assigned: 0, unassigned: 0, escalated: 0 }));
   // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
   const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
