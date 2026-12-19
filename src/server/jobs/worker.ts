@@ -12,6 +12,7 @@ import { processOutbox } from "./outbox";
 import { processPwaCallbacks } from "../paywitharaf/callbacks";
 import { runMonthlyReport, runWeeklyDigest } from "./schedules";
 import { runDhWeeklyReport } from "./dh-weekly";
+import { runExecReports } from "../reports/exec-distribution";
 import { runSlaEscalations } from "../domain/sla";
 import { expireStaleDrafts } from "../domain/retail";
 import { refreshArrears } from "../domain/retail-ops";
@@ -63,6 +64,8 @@ export async function workerTick(now = new Date()) {
   results.weekly = await runWeeklyDigest(now);
   results.monthly = await runMonthlyReport(now);
   results.dhWeekly = await runDhWeeklyReport(now);
+  // A failure here (e.g. one report's figures) must not stop the jobs after it; it is retried on the next tick.
+  results.execReports = await runExecReports(now).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e).slice(0, 300) }));
   await rescanQuarantined(now);
   results.retention = await retentionSweep(now);
   results.slaEscalations = await runSlaEscalations(now);

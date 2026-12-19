@@ -15,6 +15,7 @@ interface OutboxRow {
   body_text: string;
   body_html: string | null;
   attachment_document_ids: string[];
+  report_file_ids: string[];
   attempts: number;
   max_attempts: number;
 }
@@ -55,6 +56,11 @@ export async function processOutbox(now = new Date(), limit = 20): Promise<{ sen
       if (m.attachment_document_ids.length) {
         const docs = (await db.query("SELECT * FROM documents WHERE id = ANY($1::uuid[]) AND scan_status = 'CLEAN'", [m.attachment_document_ids])).rows;
         for (const d of docs) attachments.push({ filename: d.filename, contentType: d.mime_type, content: await objectStore().get(d.storage_key) });
+      }
+      if (m.report_file_ids?.length) {
+        // Generated management reports (no customer data), stored in the database rather than the document store.
+        const files = (await db.query<{ filename: string; mime_type: string; content: Buffer }>("SELECT filename, mime_type, content FROM report_files WHERE id = ANY($1::uuid[])", [m.report_file_ids])).rows;
+        for (const f of files) attachments.push({ filename: f.filename, contentType: f.mime_type, content: f.content });
       }
       const res = await mailTransport().send({ to: m.to_addresses, cc: m.cc_addresses, subject: m.subject, text: m.body_text, html: m.body_html, attachments, outboxId: m.id });
       await withTx(async (tx) => {

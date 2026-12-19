@@ -14,7 +14,7 @@ import { auditOutsideTx } from "@/server/audit";
 export const metadata = { title: "Reports" };
 
 export default async function Reports({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { session, ctx } = await requireUser();
+  const { session, ctx, roles } = await requireUser();
   const scope = await reportScope(db, session.staffId);
   if (!scope) redirect("/forbidden");
   const sp = await searchParams;
@@ -53,6 +53,11 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           <p>{scope.regions ? `Scoped to state: ${scope.regions.join(", ")}.` : "Bank-wide."} Exports use exactly these filters and are logged.</p>
         </div>
         <div className="row">
+          {roles.includes("SUPER_ADMIN") ? (
+            <Link className="btn" href="/reports/distribution">
+              Report distribution
+            </Link>
+          ) : null}
           <a className="btn" href={`/api/reports/export?${qs}${qs ? "&" : ""}format=csv`}>
             Export CSV
           </a>
