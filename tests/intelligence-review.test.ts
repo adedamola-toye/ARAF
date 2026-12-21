@@ -18,6 +18,7 @@ import { processStatementAnalysis } from "@/server/domain/statement-analysis";
 import { processBureauChecks } from "@/server/domain/bureau-check";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { decideIntelligenceException, latestReview, requestIntelligenceException, reviewView, submitJustifications } from "@/server/domain/intelligence-review";
+import { actionQueue } from "@/server/domain/views";
 
 const N = (n: number) => n * 100;
 const RM = "rm.bola@altbank.ng";
@@ -114,9 +115,15 @@ describe("ARAF Intelligence auto-review", () => {
       expect((await reviewView(db, id, await staff(RM)))!.canRequestException).toBe(true);
       const exId = await requestIntelligenceException(rmCtx, id, "Both cheques were re-presented and cleared within a week; customer has 4 years of clean history.");
       await expect(requestIntelligenceException(rmCtx, id, "Both cheques were re-presented and cleared within a week; customer has 4 years of clean history.")).rejects.toThrow(/already waiting/);
+      // The Unit Head sees the pending exception in the action queue, opening the report to decide it.
+      const uhId = await staff(UH);
+      const uhQueue = await actionQueue(db, uhId, {});
+      expect(uhQueue.rows.find((r) => r.application_id === id)).toMatchObject({ intel_exception: true, stage: "UNIT_HEAD_REVIEW", assignee_role: "UNIT_HEAD", href: `/requests/${id}?tab=intelligence` });
+      expect((await actionQueue(db, await staff(RM), {})).rows.some((r) => r.application_id === id)).toBe(false);
       await expect(decideIntelligenceException(rmCtx, exId, true, "Approving my own")).rejects.toThrow(/Unit Head/);
-      expect((await reviewView(db, id, await staff(UH)))!.canDecideException).toBe(true);
+      expect((await reviewView(db, id, uhId))!.canDecideException).toBe(true);
       await decideIntelligenceException(await ctxFor(UH), exId, true, "Cleared cheques seen on the statement; accept.");
+      expect((await actionQueue(db, uhId, {})).rows.some((r) => r.application_id === id)).toBe(false);
 
       // Resubmitted: the same statements are reused, the risk point is covered by the exception, and it goes on.
       await act(id, "RESUBMIT", {});

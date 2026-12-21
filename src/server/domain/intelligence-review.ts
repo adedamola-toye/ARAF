@@ -431,12 +431,7 @@ export async function requestIntelligenceException(ctx: Ctx, appId: string, reas
     const ex = await tx.query<{ id: string }>("INSERT INTO intelligence_exceptions (application_id, review_id, item_keys, reason, requested_by, requested_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [appId, r.id, keys, why, actor.staffId, ctx.now]);
     await audit(tx, ctx, { action: "INTELLIGENCE_EXCEPTION_REQUESTED", applicationId: appId, stage: app.stage, reason: why, details: { exceptionId: ex.rows[0].id, items: keys } });
     // The request's own Unit Head where the route names one; otherwise every Unit Head.
-    let uh: string | null = null;
-    try {
-      uh = (await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW")).staffId;
-    } catch {
-      uh = null;
-    }
+    const uh = app.routing_unit_head_id ?? null;
     const n = { kind: "INTELLIGENCE_EXCEPTION", title: `Exception requested · ${app.ref}`, body: `${app.customer_name ?? "Customer"}: ${r.items.filter((i) => i.kind === "FIX").map((i) => i.title).join("; ")}. Reason: ${why}`, applicationId: appId, link: `/requests/${appId}?tab=intelligence`, dedupeKey: `intel-ex:${ex.rows[0].id}` };
     if (uh && uh !== actor.staffId) await notify(tx, ctx.now, { recipientId: uh, ...n });
     else await notifyRoleHolders(tx, ctx.now, ["UNIT_HEAD"], n);

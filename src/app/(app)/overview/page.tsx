@@ -113,7 +113,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 {STAGE_LABELS[next.stage as Stage]}. {next.required_action.trim().replace(/\.?$/, ".")} Waiting {waiting(next)}
                 {next.p === "OVERDUE" ? ", past its service time." : "."}
               </p>
-              <Link className="btn btn-primary btn-lg" href={`/requests/${next.application_id}?task=${next.task_id}`}>
+              <Link className="btn btn-primary btn-lg" href={next.href}>
                 Start this request <ArrowRight className="icon" aria-hidden="true" />
               </Link>
             </>
@@ -127,7 +127,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         <ul className="side">
           {ranked.slice(1, 3).map((r) => (
             <li key={r.task_id}>
-              <Link href={`/requests/${r.application_id}?task=${r.task_id}`} className={`srow p-${r.p.toLowerCase()}`}>
+              <Link href={r.href} className={`srow p-${r.p.toLowerCase()}`}>
                 <span className="who">
                   <span className="l1">
                     <b className="tnum">{r.ref}</b> · {r.customer_name ?? "Customer not entered yet"}

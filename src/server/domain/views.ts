@@ -53,6 +53,10 @@ export interface QueueItem {
   applicant_type: string;
   product_label: string | null;
   suspended: boolean;
+  /** The row is a pending ARAF Intelligence exception for a Unit Head, not an open task. */
+  intel_exception?: boolean;
+  /** Where the row opens (a task deep link, or the ARAF Intelligence report for an exception). */
+  href: string;
 }
 
 /**
@@ -66,7 +70,7 @@ export async function actionQueue(q: Db, staffId: string, query: QueueQuery) {
   if (query.sort === "waiting") dir = query.dir === "asc" ? "DESC" : "ASC";
   const pageSize = Math.min(Math.max(query.pageSize ?? 20, 5), 100);
   const page = Math.max(query.page ?? 1, 1);
-  const where = ["t.status = 'OPEN'", "t.assignee_id = $1"];
+  const where: string[] = [];
   const params: unknown[] = [staffId];
   if (query.stage) {
     params.push(query.stage);
@@ -84,27 +88,46 @@ export async function actionQueue(q: Db, staffId: string, query: QueueQuery) {
     params.push(query.workflow);
     where.push(`a.workflow = $${params.length}`);
   }
-  const base = `FROM tasks t JOIN applications a ON a.id = t.application_id WHERE ${where.join(" AND ")}`;
-  const total = Number((await q.query<{ n: string }>(`SELECT count(*) AS n ${base}`, params)).rows[0].n);
+  const cte = `WITH items AS (
+      SELECT t.id AS task_id, t.application_id, t.stage, t.assignee_role, t.assigned_at, t.required_action, false AS intel_exception
+        FROM tasks t
+       WHERE t.status = 'OPEN' AND t.assignee_id = $1
+      UNION ALL
+      SELECT e.id, e.application_id, 'UNIT_HEAD_REVIEW'::text, 'UNIT_HEAD'::text, e.requested_at,
+             'Decide the ARAF Intelligence exception'::text, true
+        FROM intelligence_exceptions e JOIN applications a ON a.id = e.application_id
+       WHERE e.status = 'REQUESTED'
+         AND e.requested_by <> $1
+         AND a.initiator_id <> $1
+         AND (a.assigned_rm_id IS NULL OR a.assigned_rm_id <> $1)
+         AND EXISTS (
+           SELECT 1 FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
+            WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' AND ra.role = 'UNIT_HEAD'
+         )
+    )`;
+  const base = `FROM items t JOIN applications a ON a.id = t.application_id${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
+  const total = Number((await q.query<{ n: string }>(`${cte} SELECT count(*) AS n ${base}`, params)).rows[0].n);
   const allTotal = query.workflow
     ? Number(
         (
-          await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks t JOIN applications a ON a.id = t.application_id WHERE t.status = 'OPEN' AND t.assignee_id = $1 AND a.workflow = $2", [staffId, query.workflow])
+          await q.query<{ n: string }>(`${cte} SELECT count(*) AS n FROM items t JOIN applications a ON a.id = t.application_id WHERE a.workflow = $2`, [staffId, query.workflow])
         ).rows[0].n,
       )
-    : Number((await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = $1", [staffId])).rows[0].n);
+    : Number((await q.query<{ n: string }>(`${cte} SELECT count(*) AS n FROM items`, [staffId])).rows[0].n);
+  const limit = query.all ? "LIMIT 2000" : `LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
   const rows = (
     await q.query<QueueItem>(
-      `SELECT t.id AS task_id, t.application_id, a.ref, a.customer_name, a.requested_amount_kobo, t.stage, t.assignee_role, t.assigned_at,
-              t.required_action, a.applicant_type, a.product_label, a.suspended_at IS NOT NULL AS suspended,
+      `${cte} SELECT t.task_id, t.application_id, a.ref, a.customer_name, a.requested_amount_kobo, t.stage, t.assignee_role, t.assigned_at,
+              t.required_action, a.applicant_type, a.product_label, a.suspended_at IS NOT NULL AS suspended, t.intel_exception,
+              CASE WHEN t.intel_exception THEN '/requests/' || a.id || '?tab=intelligence' ELSE '/requests/' || a.id || '?task=' || t.task_id END AS href,
               EXISTS (SELECT 1 FROM vf_photo_reviews pr WHERE pr.application_id = a.id AND pr.decision = 'SKIPPED') AS photo_skipped
-       ${base} ORDER BY ${sortCol} ${dir} NULLS LAST, t.id ASC ${query.all ? "LIMIT 2000" : `LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`}`,
+       ${base} ORDER BY ${sortCol} ${dir} NULLS LAST, t.task_id ASC ${limit}`,
       params,
     )
   ).rows;
   const facets = (
     await q.query<{ stage: string; assignee_role: string; n: string }>(
-      "SELECT stage, assignee_role, count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = $1 GROUP BY 1,2",
+      `${cte} SELECT stage, assignee_role, count(*) AS n FROM items GROUP BY 1,2`,
       [staffId],
     )
   ).rows;

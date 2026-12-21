@@ -167,7 +167,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
           </p>
         )}
         {q.rows.map((r) => {
-          const href = `/requests/${r.application_id}?task=${r.task_id}`;
+          const href = r.href;
           const waited = now - new Date(r.assigned_at).getTime();
           const st = slaStatus(r.assigned_at, new Date(now), sla);
           const span = st ? st.due.getTime() - new Date(r.assigned_at).getTime() : 0;
@@ -184,6 +184,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                 <span className="flags">
                   {r.suspended && <span className="badge badge-red">Suspended</span>}
                   {r.photo_skipped && <span className="badge badge-warn">Business photo not uploaded</span>}
+                  {r.intel_exception && <span className="badge badge-warn">ARAF Intelligence exception</span>}
                   {exceptionIds.has(r.application_id) && <span className="badge badge-red">Credit score exception</span>}
                   {r.priority === "URGENT" && <span className="badge badge-warn">Needs attention</span>}
                   {r.priority === "RETURNED" && <span className="badge badge-yellow">Returned</span>}
