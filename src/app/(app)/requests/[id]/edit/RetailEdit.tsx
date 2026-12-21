@@ -334,8 +334,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
   );
   const beneficiaryCard = (
     <>
-        {readiness.config?.config.beneficiaryRequired && (
-          <details className="card">
+        {(readiness.config?.config.beneficiaryRequired || journey?.newVendor) && (
+          <details className="card" open={!!journey?.newVendor}>
             <summary style={{ cursor: "pointer", fontWeight: 700 }}>Vendor or account not in the register?</summary>
             <div style={{ marginTop: 12 }}>
               <BeneficiaryProposalForm
