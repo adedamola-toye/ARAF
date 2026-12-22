@@ -45,6 +45,7 @@ interface Facts {
   proposalFields: { key: string; label: string; hint: string; required: boolean }[];
   documents: { category: string; meta: { photoCategory?: string } | null }[];
   uploadable: string[];
+  supportsOtherDocs: boolean;
   lowScores: { person: string; score: number | null; outcome: string }[];
   creditReason: string | null;
   directors: string[];
@@ -250,7 +251,7 @@ export async function renderJourney(f: Facts) {
         </JourneyCredit>
       );
     } else if (step.kind === "DOCUMENTS") {
-      body = <JourneyDocuments applicationId={f.app.id} eye={`${docs.length} for ${amount ? `${amount} ` : ""}${f.app.product_label ?? ""}`} docs={docs} photos={photos} />;
+      body = <JourneyDocuments applicationId={f.app.id} eye={`${docs.length} for ${amount ? `${amount} ` : ""}${f.app.product_label ?? ""}`} docs={docs} photos={photos} canAddOther={f.supportsOtherDocs} />;
       footer = <JourneyFooter backHref={prev} nextHref={next} note={saved} nextDisabled={docsShort} />;
     } else {
       const vendorUse = Object.fromEntries(

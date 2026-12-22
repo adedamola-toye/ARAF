@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Check, FileText, IdCard, PenLine, Receipt, RotateCcw, Store, Upload } from "lucide-react";
 import { chunkedUpload } from "@/lib/chunked-upload";
 import { photosLeft, type JourneyPhotos } from "@/lib/journey/photos";
+import { OtherDocuments } from "@/components/OtherDocuments";
 export type { JourneyPhotos };
 import s from "./screens.module.css";
 
@@ -136,7 +137,7 @@ function Card({ applicationId, d, photos }: { applicationId: string; d: JourneyD
   );
 }
 
-export function JourneyDocuments({ applicationId, eye, docs, photos }: { applicationId: string; eye: string; docs: JourneyDoc[]; photos: JourneyPhotos | null }) {
+export function JourneyDocuments({ applicationId, eye, docs, photos, canAddOther }: { applicationId: string; eye: string; docs: JourneyDoc[]; photos: JourneyPhotos | null; canAddOther?: boolean }) {
   const left = docs.filter((d) => (d.code === "BUSINESS_PHOTO" && photos ? !d.onFile || photosLeft(photos) > 0 : !d.onFile)).length;
   return (
     <>
@@ -152,6 +153,7 @@ export function JourneyDocuments({ applicationId, eye, docs, photos }: { applica
           <Card key={d.code} applicationId={applicationId} d={d} photos={d.code === "BUSINESS_PHOTO" ? photos : null} />
         ))}
       </div>
+      {canAddOther && <OtherDocuments applicationId={applicationId} />}
     </>
   );
 }

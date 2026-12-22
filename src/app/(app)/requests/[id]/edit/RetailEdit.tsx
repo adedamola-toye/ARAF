@@ -391,6 +391,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
       proposalFields: PROPOSAL_FIELDS.map((f) => ({ key: f.key, label: f.label, hint: f.hint, required: f.key !== "visitFindings" || !!rules?.businessPhotos.rmPhotoRequired })),
       documents: docs.map((d) => ({ category: d.category, meta: d.meta ?? null })),
       uploadable: orderedCats,
+      supportsOtherDocs: otherDocs,
       lowScores: lowScores.map((x) => ({ person: x.person, score: x.score, outcome: x.outcome })),
       creditReason: openExc?.rm_reason ?? null,
       directors: directorRows.map((d: { full_name: string }) => d.full_name),
