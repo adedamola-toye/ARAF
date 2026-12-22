@@ -65,7 +65,7 @@ import { nextStage, routeFor, type ApprovalStage, type ResolvedRoute } from "@/l
 import { definitionForApp } from "./approval-workflows";
 import { recordRequestLedger } from "./wallet";
 import { adoptTwoLevel } from "./two-level";
-import { enterPreDisbursement } from "./pdo-desk";
+import { crmsRecordedByPdo, decidePreDisbursement, enterPreDisbursement } from "./pdo-desk";
 
 export interface ActionResult {
   applicationId: string;
@@ -828,13 +828,16 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       await completeTask(tx, ctx, task, a);
       // Retail requests reaching Disbursement Officer 1 from now on follow the two-level disbursement.
       await adoptTwoLevel(tx, app);
-      // Two-level: the Pre-disbursement Officer confirms the invoice and logs CRMS before Disbursement Officer 1.
-      if (app.disbursement_flow === "TWO_LEVEL") return enterPreDisbursement(tx, ctx, app);
+      // Two-level retail and WakeelBoost: the Pre-disbursement Officer confirms the invoice and logs CRMS before
+      // Disbursement Officer 1. WakeelBoost keeps its single-level booking; it only gains the PDO pre-check.
+      if (app.disbursement_flow === "TWO_LEVEL" || app.workflow === "WAKEELBOOST") return enterPreDisbursement(tx, ctx, app);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CHECK", { preferred: app.do1_id });
       app.do1_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_CHECK", chosen);
       return "Pack forwarded to Disbursement Officer 1.";
     }
+    case "PRE_DISBURSEMENT_REVIEW":
+      return decidePreDisbursement(tx, ctx, app, task, a, reason);
     case "DISBURSEMENT_CHECK": {
       if (a === "SEND_FOR_CORRECTION") {
         await createCorrection(tx, ctx, app, task, "DISBURSEMENT_CORRECTION", reason!, null);
@@ -845,13 +848,18 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
         await moveTo(tx, ctx, app, "DISBURSEMENT_CORRECTION", chosen, reason ?? undefined);
         return "Sent back to Credit Officer 3 for correction.";
       }
-      // Evidence that the CRMS code was logged, as for retail (Dec 2026).
-      if (!(await currentCleanDocuments(tx, app.id)).some((d) => d.category === "CRMS_EVIDENCE")) throw gate("Upload the evidence that the CRMS code was logged before selecting Okay.");
-      if (!input.crmsLogged) throw gate('Toggle "Logged CRMS" before selecting Okay.');
+      // Evidence that the CRMS code was logged, as for retail (Dec 2026). The Pre-disbursement Officer records it
+      // before this stage for WakeelBoost, so Disbursement Officer 1 does not attest it again.
+      const crms = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "CRMS_EVIDENCE");
+      const crmsByPdo = await crmsRecordedByPdo(tx, app.id);
+      if (!crmsByPdo) {
+        if (!crms.length) throw gate("Upload the evidence that the CRMS code was logged before selecting Okay.");
+        if (!input.crmsLogged) throw gate('Toggle "Logged CRMS" before selecting Okay.');
+      }
       const blockers = await disbursementBlockers(tx, app);
       if (blockers.length) throw gate(`Not ready for disbursement. ${blockers.join(" ")}`);
       await recordDecision(tx, ctx, app, task, a, reason);
-      await completeTask(tx, ctx, task, a, { crmsLogged: true, attestedAt: ctx.now.toISOString() });
+      await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: crmsByPdo ? "PRE_DISBURSEMENT_OFFICER" : "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_BOOKING", { preferred: app.do2_id });
       app.do2_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_BOOKING", chosen);

@@ -12,6 +12,7 @@ import {
   approveFirstReview,
   createSubmittedCase,
   ctxFor,
+  drivePdoPreDisbursement,
   driveToOffer,
   makePdf,
   openTaskOf,
@@ -78,7 +79,7 @@ describe("first credit review gates (server enforced)", () => {
 });
 
 describe("offer pack, CO3 and CRMS gates", () => {
-  it("pack must be complete; CO3 waits for the Insurance desk's confirmation; DO1 must toggle Logged CRMS", async () => {
+  it("pack must be complete; CO3 waits for the Insurance desk's confirmation; the PDO logs CRMS before DO1", async () => {
     const id = await createSubmittedCase({ initiator: "ANM_SOUTH", amountKobo: NAIRA(2_000_000) });
     await driveToOffer(id);
     await expect(act(id, "SUBMIT_PACK")).rejects.toThrow(/offer pack is incomplete.*Offer letter/);
@@ -94,7 +95,10 @@ describe("offer pack, CO3 and CRMS gates", () => {
     await expect(uploadDocument(co3, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") })).rejects.toThrow();
     await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
     await act(id, "FORWARD");
-    await expect(act(id, "OKAY")).rejects.toThrow(/Logged CRMS/);
+    expect((await openTaskOf(id)).stage).toBe("PRE_DISBURSEMENT_REVIEW");
+    await expect(act(id, "CLEAR_PACK")).rejects.toThrow(/Finish these first/);
+    await drivePdoPreDisbursement(id);
+    expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_CHECK");
     // DO1 sends for correction -> directly back to CO3 -> resubmits to the same DO1
     await expect(act(id, "SEND_FOR_CORRECTION")).rejects.toThrow(/reason is required/);
     await act(id, "SEND_FOR_CORRECTION", { reason: "GSI form unsigned" });
@@ -106,7 +110,7 @@ describe("offer pack, CO3 and CRMS gates", () => {
     t = await openTaskOf(id);
     expect(t.stage).toBe("DISBURSEMENT_CHECK");
     expect(t.email).toBe("do1@altbank.ng");
-    await act(id, "OKAY", { crmsLogged: true });
+    await act(id, "OKAY");
     expect((await openTaskOf(id)).email).toBe("do2@altbank.ng");
   });
 });

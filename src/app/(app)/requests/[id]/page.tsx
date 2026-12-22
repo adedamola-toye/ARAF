@@ -52,6 +52,8 @@ import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./F
 import { RetailHeader } from "./RetailHeader";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
+import { crmsRecordedByPdo, invoiceMethod, preSteps } from "@/server/domain/pdo-desk";
+import { CrmsButton, InvoiceForm } from "../../desk/Forms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 type SP = Record<string, string | undefined>;
@@ -75,7 +77,7 @@ const MILESTONES: { label: string; stages: Stage[] }[] = [
   { label: "Credit review", stages: ["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "SECOND_CREDIT_REVIEW"] },
   { label: "Approvals", stages: ["UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"] },
   { label: "Offer & insurance", stages: ["OFFER_PREPARATION", "CO3_PACK_REVIEW"] },
-  { label: "Disbursement", stages: ["DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING"] },
+  { label: "Disbursement", stages: ["PRE_DISBURSEMENT_REVIEW", "DISBURSEMENT_CHECK", "DISBURSEMENT_CORRECTION", "DISBURSEMENT_BOOKING"] },
   { label: "Closure", stages: ["COMPLETION", "VENDOR_CONFIRMATION", "CLOSED"] },
 ];
 
@@ -1226,31 +1228,75 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       );
       if (!desk.byDesk) body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload evidence of insurance" categories={[{ code: "INSURANCE_EVIDENCE", label: CATEGORY_LABEL.INSURANCE_EVIDENCE }, { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING }]} />);
       if (!evidence) body.push(<Blocked key="b">{desk.byDesk ? "Waiting for the Insurance desk to confirm the insurance." : "Upload evidence of insurance before forwarding."}</Blocked>);
-      body.push(<TaskButton key="f" hidden={hidden} action="FORWARD" label="Forward to Disbursement Officer 1" disabled={!evidence} doneHref={doneHref} />);
+      body.push(<TaskButton key="f" hidden={hidden} action="FORWARD" label="Forward to Pre-disbursement Officer" disabled={!evidence} doneHref={doneHref} />);
       break;
     }
-    case "DISBURSEMENT_CHECK":
-      body.push(<p key="t" className="small muted" style={{ margin: 0 }}>Check the full pack in Documents. Okay sends the request to Disbursement Officer 2. Send for Correction returns it directly to Credit Officer 3.</p>);
-      body.push(
-        <ul key="cl" className="checklist">
-          <Check ok={has("CRMS_EVIDENCE")}>CRMS evidence uploaded</Check>
-        </ul>,
-      );
-      if (!has("CRMS_EVIDENCE"))
+    case "PRE_DISBURSEMENT_REVIEW": {
+      const steps = await preSteps(db, app as never);
+      const how = await invoiceMethod(db, app as never);
+      const invDone = steps.some((s) => s.key === "INVOICE" && s.done);
+      const crmsDone = steps.some((s) => s.key === "CRMS" && s.done);
+      const ready = steps.every((s) => s.done);
+      body.push(<ul key="pre" className="checklist">{steps.map((st) => <Check key={st.key} ok={st.done}>{st.label}: {st.note}</Check>)}</ul>);
+      {
+        // While the Insurance desk handles insurance, the PDO does not upload insurance evidence: the desk's confirmation stands.
+        const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
+        const cats = byDesk ? ["CRMS_EVIDENCE", "SUPPORTING"] : ["INSURANCE_EVIDENCE", "CRMS_EVIDENCE", "SUPPORTING"];
+        body.push(<UploadPanel key="cu" compact applicationId={app.id} title={byDesk ? "Upload the CRMS evidence" : "Upload the insurance and CRMS evidence"} categories={cats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
+      }
+      if (!invDone && how.method !== "NOT_REQUIRED")
         body.push(
-          <UploadPanel
-            key="crms"
-            compact
-            applicationId={app.id}
-            title="Upload CRMS evidence (required before Okay)"
-            categories={[
-              { code: "CRMS_EVIDENCE", label: CATEGORY_LABEL.CRMS_EVIDENCE },
-              { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING },
-            ]}
-          />,
+          <div key="inv" className="field">
+            <span className="small" style={{ fontWeight: 700 }}>Invoice confirmation</span>
+            <span className="hint">{how.label}</span>
+            <InvoiceForm appId={app.id} needsEmail={how.method === "CALL_AND_EMAIL"} />
+          </div>,
         );
-      body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
+      if (!crmsDone)
+        body.push(
+          has("CRMS_EVIDENCE") ? (
+            <div key="crms" className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="small">CRMS evidence is uploaded.</span>
+              <CrmsButton appId={app.id} />
+            </div>
+          ) : (
+            <p key="crms-wait" className="small muted" style={{ margin: 0 }}>Upload the CRMS evidence above before recording it.</p>
+          ),
+        );
+      if (!ready) body.push(<p key="not-ready" className="small muted" style={{ margin: 0 }}>Complete all four checks to enable approval.</p>);
+      body.push(<TaskButton key="send-do1" hidden={hidden} action="CLEAR_PACK" label="Send to Disbursement Officer 1" disabled={!ready} doneHref={doneHref} />);
+      body.push(<p key="desk" className="small muted" style={{ margin: 0 }}>These are the same steps shown on <Link href={`/desk?open=${app.id}`}>your desk</Link>.</p>);
       break;
+    }
+    case "DISBURSEMENT_CHECK": {
+      const crmsByPdo = await crmsRecordedByPdo(db, app.id);
+      body.push(<p key="t" className="small muted" style={{ margin: 0 }}>Check the full pack in Documents. Okay sends the request to Disbursement Officer 2. Send for Correction returns it directly to Credit Officer 3.</p>);
+      if (crmsByPdo) {
+        body.push(<ul key="cl" className="checklist"><Check ok>CRMS logged by the Pre-disbursement Officer</Check></ul>);
+        body.push(<TaskButton key="o" hidden={hidden} action="OKAY" label="Okay" doneHref={doneHref} />);
+      } else {
+        body.push(
+          <ul key="cl" className="checklist">
+            <Check ok={has("CRMS_EVIDENCE")}>CRMS evidence uploaded</Check>
+          </ul>,
+        );
+        if (!has("CRMS_EVIDENCE"))
+          body.push(
+            <UploadPanel
+              key="crms"
+              compact
+              applicationId={app.id}
+              title="Upload CRMS evidence (required before Okay)"
+              categories={[
+                { code: "CRMS_EVIDENCE", label: CATEGORY_LABEL.CRMS_EVIDENCE },
+                { code: "SUPPORTING", label: CATEGORY_LABEL.SUPPORTING },
+              ]}
+            />,
+          );
+        body.push(<CrmsOkay key="o" hidden={hidden} doneHref={doneHref} />);
+      }
+      break;
+    }
     case "DISBURSEMENT_CORRECTION":
       body.push(<UploadPanel key="u" compact applicationId={app.id} title="Upload replacement" categories={(UPLOADABLE_BY_STAGE.DISBURSEMENT_CORRECTION ?? []).map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))} />);
       body.push(<TaskButton key="r" hidden={hidden} action="RESUBMIT" label="Resubmit to Disbursement Officer 1" doneHref={doneHref} />);
@@ -1282,7 +1328,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
   }
 
   const reasonActions: [TaskAction, string, boolean][] = [
-    ["RETURN", stage === "CO3_PACK_REVIEW" ? "Return pack to initiator" : "Return for correction", false],
+    ["RETURN", stage === "CO3_PACK_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW" ? "Return pack to initiator" : "Return for correction", false],
     ["REQUEST_INITIATOR", "Request documents from initiator", false],
     ["SEND_FOR_CORRECTION", "Send for Correction", false],
     ["REJECT", "Reject", true],

@@ -1,5 +1,6 @@
 /**
- * Pre-disbursement Officer desk (Dec 2026), two-level retail disbursement. One role, two jobs:
+ * Pre-disbursement Officer desk (Dec 2026): two-level retail disbursement and the pre-check for WakeelBoost. One role,
+ * two jobs for retail (the pre-check only for WakeelBoost):
  *
  *   Before Disbursement Officer 1 (PRE_DISBURSEMENT_REVIEW): after Credit Officer 3 forwards the signed pack, the PDO
  *     confirms the invoice with the vendor and logs the facility on CRMS, then sends it to DO1.
@@ -26,6 +27,7 @@ import { notify } from "./notifications";
 import { chooseAssignee, type AppRow } from "./assignment";
 import { bankHolidays, isBusinessDay, processingDay } from "./cutoff";
 import { approvedRetailAssessment } from "./retail";
+import { approvedAssessment } from "./assessment";
 import { currentCleanDocuments } from "./documents";
 import { completeTask, createCorrection, lockApp, moveTo, recordDecision, type TaskRow } from "./workflow";
 import type { AffordabilityInput } from "./affordability";
@@ -44,6 +46,9 @@ export interface PreStep {
 export async function approvedAmount(q: Db, app: Pick<AppRow, "id"> & { requested_amount_kobo?: string | number | null }): Promise<number> {
   const a = await approvedRetailAssessment(q, app.id);
   if (a) return Number((a.inputs as AffordabilityInput).principalKobo);
+  const legacy = await approvedAssessment(q, app.id);
+  const approved = Number((legacy?.outputs as { amountApprovedKobo?: number } | undefined)?.amountApprovedKobo ?? 0);
+  if (approved > 0) return approved;
   return Number(app.requested_amount_kobo ?? 0);
 }
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { resetDb } from "./helpers";
-import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, openTaskOf, preparePack, co3InsuranceEvidence } from "@/server/demo/scenario";
+import { act, appRow, createSubmittedCase, ctxFor, drivePdoPreDisbursement, driveToOffer, openTaskOf, preparePack, co3InsuranceEvidence } from "@/server/demo/scenario";
 
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { cadOverview, completionRecord, holdDisbursement, preDisbursementChecklist, recordAttempt, releaseHold, resolveAttempt } from "@/server/domain/cad";
@@ -16,6 +16,8 @@ async function toCheck() {
   const t = await openTaskOf(id);
   await co3InsuranceEvidence(await ctxFor(t.email!), id);
   await act(id, "FORWARD");
+  expect((await openTaskOf(id)).stage).toBe("PRE_DISBURSEMENT_REVIEW");
+  await drivePdoPreDisbursement(id);
   expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_CHECK");
   return id;
 }

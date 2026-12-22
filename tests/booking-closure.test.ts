@@ -6,7 +6,7 @@ import { caseAccess } from "@/server/domain/access";
 import { processOutbox, retryOutbox } from "@/server/jobs/outbox";
 import { setMailTransportForTests } from "@/server/notify/transport";
 import { bookedRequests, repaymentPrompts } from "@/server/domain/views";
-import { act, appRow, createSubmittedCase, ctxFor, driveToOffer, openTaskOf, preparePack } from "@/server/demo/scenario";
+import { act, appRow, createSubmittedCase, ctxFor, drivePdoPreDisbursement, driveToOffer, openTaskOf, preparePack } from "@/server/demo/scenario";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { key, outbox, resetDb, staffId } from "./helpers";
 
@@ -22,6 +22,7 @@ async function atBooking() {
   await act(id, "SUBMIT_PACK");
   await co3InsuranceEvidence(await ctxFor("co3@altbank.ng"), id);
   await act(id, "FORWARD");
+  await drivePdoPreDisbursement(id);
   await act(id, "OKAY", { crmsLogged: true });
   return id;
 }

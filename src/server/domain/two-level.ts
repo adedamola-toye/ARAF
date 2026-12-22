@@ -1,5 +1,6 @@
 /**
- * Two-level disbursement (Dec 2026), retail products only. WakeelBoost keeps its process.
+ * Two-level disbursement (Dec 2026), retail products only. WakeelBoost keeps its single-level booking, with the
+ * Pre-disbursement Officer pre-check before Disbursement Officer 1.
  *
  *   Level 1  Disbursement Officer 1 initiates the initial disbursement (Core Banking deal number, ledger account);
  *            Disbursement Officer 2 approves it with the transaction reference, value date and confirmation evidence.

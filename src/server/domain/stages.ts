@@ -280,6 +280,8 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
       return ["SUBMIT_PACK"];
     case "CO3_PACK_REVIEW":
       return ["FORWARD", "RETURN"];
+    case "PRE_DISBURSEMENT_REVIEW":
+      return ["CLEAR_PACK", "RETURN"];
     case "DISBURSEMENT_CHECK":
       return ["OKAY", "SEND_FOR_CORRECTION", "REJECT"];
     case "DISBURSEMENT_CORRECTION":

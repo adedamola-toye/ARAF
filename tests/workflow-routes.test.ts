@@ -21,7 +21,7 @@ async function stagesOf(appId: string) {
 }
 
 describe("all three credit routes end to end (synthetic cases)", () => {
-  it("Route 1 (₦5,000,000.00): CO1 → CO2/CO3 → UH → DH → initiator → CO3 → DO1 → DO2 → CO3 → initiator → Closed", async () => {
+  it("Route 1 (₦5,000,000.00): CO1 → CO2/CO3 → UH → DH → initiator → CO3 → PDO → DO1 → DO2 → CO3 → initiator → Closed", async () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: NAIRA(5_000_000) });
     await driveToOffer(id);
     await driveToClosed(id);
@@ -38,6 +38,7 @@ describe("all three credit routes end to end (synthetic cases)", () => {
       "DIVISIONAL_HEAD_REVIEW",
       "OFFER_PREPARATION",
       "CO3_PACK_REVIEW",
+      "PRE_DISBURSEMENT_REVIEW",
       "DISBURSEMENT_CHECK",
       "DISBURSEMENT_BOOKING",
       "COMPLETION",
@@ -50,10 +51,11 @@ describe("all three credit routes end to end (synthetic cases)", () => {
     expect(s[4].email).toBe("div.head@altbank.ng");
     expect(s[5].email).toBe("rm.ade@altbank.ng");
     expect(s[6].email).toBe("co3@altbank.ng");
-    expect(s[7].email).toBe("do1@altbank.ng");
-    expect(s[8].email).toBe("do2@altbank.ng");
-    expect(s[9].email).toBe("co3@altbank.ng");
-    expect(s[10].email).toBe("rm.ade@altbank.ng");
+    expect(s[7].email).toBe("pdo@altbank.ng");
+    expect(s[8].email).toBe("do1@altbank.ng");
+    expect(s[9].email).toBe("do2@altbank.ng");
+    expect(s[10].email).toBe("co3@altbank.ng");
+    expect(s[11].email).toBe("rm.ade@altbank.ng");
   });
 
   it("Route 2 (₦5,000,000.01): CO2 → Lead1/Lead2/CO3 with Proceed", async () => {

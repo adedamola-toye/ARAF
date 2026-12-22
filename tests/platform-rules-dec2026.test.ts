@@ -68,7 +68,7 @@ describe("disbursement cutoff: 3:00 pm Lagos", () => {
 });
 
 describe("CRMS: evidence that the code was logged", () => {
-  it("WakeelBoost: Disbursement Officer 1 cannot pass the check without the CRMS evidence", async () => {
+  it("WakeelBoost: the PDO cannot clear the pack without recording CRMS evidence", async () => {
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: 100_000_000 });
     await driveToOffer(id);
     await preparePack(id);
@@ -76,11 +76,17 @@ describe("CRMS: evidence that the code was logged", () => {
     const t = await openTaskOf(id);
     await co3InsuranceEvidence(await ctxFor(t.email!), id);
     await act(id, "FORWARD");
+    expect((await openTaskOf(id)).stage).toBe("PRE_DISBURSEMENT_REVIEW");
+    const pdo = await ctxFor((await openTaskOf(id)).email!);
+    const { recordCrms, recordInvoiceConfirmation } = await import("@/server/domain/pdo-desk");
+    await recordInvoiceConfirmation(pdo, id, { remarks: "Spoke to the vendor; invoice number and amount confirmed.", emailed: false });
+    await expect(recordCrms(pdo, id)).rejects.toThrow(/Upload the CRMS evidence/);
+    await expect(act(id, "CLEAR_PACK")).rejects.toThrow(/logged on crms/i);
+    await uploadDocument(pdo, { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged") });
+    await recordCrms(pdo, id);
+    await act(id, "CLEAR_PACK");
     expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_CHECK");
-    await expect(act(id, "OKAY", { crmsLogged: true, withEvidence: false })).rejects.toThrow(/CRMS code was logged/);
-    const do1 = (await openTaskOf(id)).email!;
-    await uploadDocument(await ctxFor(do1), { applicationId: id, category: "CRMS_EVIDENCE", filename: "crms.pdf", data: makePdf("CRMS logged") });
-    await act(id, "OKAY", { crmsLogged: true });
+    await act(id, "OKAY");
     expect((await openTaskOf(id)).stage).toBe("DISBURSEMENT_BOOKING");
   });
 });

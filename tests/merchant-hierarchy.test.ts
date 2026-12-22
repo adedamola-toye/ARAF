@@ -125,7 +125,7 @@ describe("Merchant Officer Lead / Head originating retail products", () => {
 
 describe("Acquisition evidence at RM disbursement confirmation", () => {
   it("origination and approval never ask for it; the RM cannot confirm without it (server-enforced); uploading it enables confirmation", async () => {
-    const { driveToOffer, preparePack, appRow } = await import("@/server/demo/scenario");
+    const { drivePdoPreDisbursement, driveToOffer, preparePack, appRow } = await import("@/server/demo/scenario");
     const { lagosDate, addDaysToDateString } = await import("@/server/time");
     const id = await createSubmittedCase({ initiator: "MERCHANT_OFFICER", amountKobo: N(1_000_000) });
     await driveToOffer(id); // business review, credit and approvals: no acquisition evidence involved
@@ -134,6 +134,7 @@ describe("Acquisition evidence at RM disbursement confirmation", () => {
     const co3 = await openTaskOf(id);
     await co3InsuranceEvidence(await ctxFor(co3.email!), id);
     await act(id, "FORWARD");
+    await drivePdoPreDisbursement(id);
     await act(id, "OKAY", { crmsLogged: true }); // authorised disbursement readiness does not need it either
     const a = await appRow(id);
     const today = lagosDate(new Date());

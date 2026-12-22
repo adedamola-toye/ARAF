@@ -279,6 +279,22 @@ export async function confirmInsuranceDesk(appId: string, now = new Date()) {
   await setClosingConfirmation(desk, appId, "INSURANCE_TRANSACTIONS", true);
 }
 
+/** The Pre-disbursement Officer confirms the invoice, logs CRMS with evidence and sends WakeelBoost to DO1. */
+export async function drivePdoPreDisbursement(appId: string, now = new Date()) {
+  const t = await openTaskOf(appId);
+  if (t?.stage !== "PRE_DISBURSEMENT_REVIEW") return;
+  const ctx = await ctxFor(t.email!, now);
+  const { invoiceMethod, recordCrms, recordInvoiceConfirmation } = await import("../domain/pdo-desk");
+  const app = await appRow(appId);
+  const how = await invoiceMethod(db, app as never);
+  if (how.method !== "NOT_REQUIRED")
+    await recordInvoiceConfirmation(ctx, appId, { remarks: "Spoke to the vendor; invoice number and amount confirmed.", emailed: true });
+  const hasCrms = (await db.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'CRMS_EVIDENCE' AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL", [appId])).rowCount;
+  if (!hasCrms) await uploadDocument(ctx, { applicationId: appId, category: "CRMS_EVIDENCE", filename: "crms-evidence.pdf", data: makePdf("CRMS evidence") });
+  await recordCrms(ctx, appId);
+  await act(appId, "CLEAR_PACK", {}, now);
+}
+
 export async function driveToClosed(appId: string, now = new Date(), txRef = `TRX${Date.now()}${Math.floor(Math.random() * 1000)}`) {
   await preparePack(appId, now);
   await act(appId, "SUBMIT_PACK", {}, now);
@@ -286,6 +302,7 @@ export async function driveToClosed(appId: string, now = new Date(), txRef = `TR
   const co3 = await ctxFor(t.email!, now);
   if (!(await (await import("../domain/insurance")).deskInsuranceState(db, appId)).byDesk) await uploadDocument(co3, { applicationId: appId, category: "INSURANCE_EVIDENCE", filename: "insurance-evidence.pdf", data: makePdf("Insurance evidence") });
   await act(appId, "FORWARD", {}, now);
+  await drivePdoPreDisbursement(appId, now);
   await act(appId, "OKAY", { crmsLogged: true }, now);
   const app = await appRow(appId);
   const today = lagosDate(now);

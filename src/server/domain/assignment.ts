@@ -517,10 +517,12 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
     case "DISBURSEMENT_CORRECTION":
     case "COMPLETION":
       return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
+    case "PRE_DISBURSEMENT_REVIEW":
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [app.initiator_id, app.pack_co3_id] };
     case "DISBURSEMENT_CHECK":
-      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [app.initiator_id, app.pack_co3_id] };
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [app.initiator_id, app.pack_co3_id, app.pdo_id ?? null] };
     case "DISBURSEMENT_BOOKING":
-      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [app.initiator_id, app.pack_co3_id, app.do1_id] };
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [app.initiator_id, app.pack_co3_id, app.pdo_id ?? null, app.do1_id] };
     default:
       return { roles: [], exclude: [] };
   }
