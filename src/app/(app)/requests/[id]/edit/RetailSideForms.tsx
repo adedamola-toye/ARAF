@@ -38,7 +38,7 @@ export function ProposalForm({ applicationId, fields, content, canEdit, authorNo
   );
 }
 
-export function BeneficiaryProposalForm({ applicationId, vendors, institutions }: { applicationId: string; vendors: { value: string; label: string }[]; institutions: { value: string; label: string; hint?: string; aliases?: string[] }[] }) {
+export function BeneficiaryProposalForm({ applicationId, vendors, institutions, focusOnMount }: { applicationId: string; vendors: { value: string; label: string }[]; institutions: { value: string; label: string; hint?: string; aliases?: string[] }[]; focusOnMount?: boolean }) {
   const [vendorId, setVendorId] = useState("");
   const [institution, setInstitution] = useState("");
   const [acct, setAcct] = useState("");
@@ -59,7 +59,7 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions }
         <div className="grid-2">
           <div className="field">
             <label htmlFor="vendorName">New vendor name</label>
-            <input id="vendorName" name="vendorName" />
+            <input id="vendorName" name="vendorName" autoFocus={focusOnMount} />
           </div>
           <div className="field">
             <label htmlFor="vendorEmail">Vendor email</label>

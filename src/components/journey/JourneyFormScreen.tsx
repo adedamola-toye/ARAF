@@ -478,7 +478,7 @@ function VendorScreen({ f, set, setM }: { f: FormBag; set: (k: string) => (e: Re
             </button>
           );
         })}
-        <Link href={`${f.stepHref[f.screen] ?? "#"}&new=1`} className={`${s.opt} ${s.dash}`}>
+        <Link href={`${f.stepHref[f.screen] ?? `/journey/${f.props.applicationId}?step=${f.screen}`}&new=1`} className={`${s.opt} ${s.dash}`}>
           <div className={`${s.ti} ${s.tm}`}>
             <Plus aria-hidden="true" />
           </div>

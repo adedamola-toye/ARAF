@@ -340,6 +340,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
             <div style={{ marginTop: 12 }}>
               <BeneficiaryProposalForm
                 applicationId={app.id}
+                focusOnMount={!!journey?.newVendor}
                 vendors={[...vendorMap.values()].map((v) => ({ value: v.vendorId, label: v.vendorName }))}
                 institutions={institutions.map((i) => ({ value: i.id, label: i.name, aliases: i.aliases, hint: `${i.category.toLowerCase().replace("_", " ")}${i.payment_supported ? "" : " · payment route not supported"}${i.regulatory_status === "CONFIRMED_ACTIVE" ? "" : " · licence status unconfirmed"}` }))}
               />

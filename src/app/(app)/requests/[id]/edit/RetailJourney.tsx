@@ -285,8 +285,8 @@ export async function renderJourney(f: Facts) {
       body = (
         <>
           {step.id === "submit" && f.intelCard}
+          {(step.id === "vendor" || step.id === "asset") && f.newVendor && <div id="new-vendor" style={{ marginBottom: 18 }}>{f.beneficiaryCard}</div>}
           {f.renderForm(null, { id: step.id, stepHref, extra })}
-          {(step.id === "vendor" || step.id === "asset") && f.newVendor && <div style={{ marginTop: 16 }}>{f.beneficiaryCard}</div>}
           {step.id === "affordability" && (dsrFail || r.matrix.some((m) => m.code === "AFS" && m.applies && m.status === "MISSING")) && <div style={{ marginTop: 16 }}>{f.exceptionsCard}</div>}
         </>
       );
