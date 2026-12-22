@@ -56,16 +56,19 @@ export async function holdForAnalysis(tx: Tx, ctx: Ctx, app: HoldApp, input: { k
   const st = r.statement;
   if (!st) return null;
   const { statementBlocker } = await import("./statement-dsr");
+  // "READING" only waits when an analysis is genuinely in flight; a finished analysis that could not read every
+  // statement is not still reading, so a changed statement set starts a fresh analysis instead of waiting forever.
+  const running = st.state === "READING" ? (await tx.query<{ id: string }>("SELECT id FROM fi_analyses WHERE application_id = $1 AND status IN ('QUEUED','PROCESSING') ORDER BY version DESC LIMIT 1", [app.id])).rows[0] ?? null : null;
   // Every submission is analysed, even when these statements were analysed before.
-  const analyse = st.state === "NOT_STARTED" || st.state === "READY";
-  if (!analyse && st.state !== "READING") throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
+  const analyse = st.state === "NOT_STARTED" || st.state === "READY" || (st.state === "READING" && !running);
+  if (!analyse && !running) throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
   // Affordability is decided by the new analysis, so an earlier result does not stop the submission here.
   const fromEarlier = new Set([...(r.preliminary?.blockedReasons ?? []), ...(r.preliminary?.checks.filter((c) => !c.pass).map((c) => c.rule) ?? [])]);
   const own = statementBlocker(st);
   const other = [...r.blockers.filter((b) => b !== own && ![...fromEarlier].some((x) => b === x || b.startsWith(`${x}:`))), ...Object.values(r.fieldErrors)];
   if (other.length) throw gate(`The application is not ready to submit: ${other.join(" ")}`);
 
-  let analysisId: string | null = null;
+  let analysisId: string | null = running?.id ?? null;
   if (analyse) {
     const { startAnalysisForSubmission } = await import("./statement-analysis");
     analysisId = (await startAnalysisForSubmission(tx, ctx, app.id)).id;
@@ -128,10 +131,53 @@ export async function analysisFinished(tx: Tx, appId: string, analysisId: string
 }
 
 /**
+ * Release holds that have been "analysing" for minutes with no analysis running. A finished analysis that could
+ * not read every statement is not still reading, and a crashed or misclassified run must not block the RM's
+ * request or its uploads indefinitely: the request comes back to the RM so submitting again starts afresh.
+ */
+export async function releaseOrphanedHolds(now = new Date()) {
+  const rows = (
+    await db.query<{ id: string; ref: string; analysis_hold: AnalysisHold }>(
+      `SELECT id, ref, analysis_hold FROM applications
+        WHERE analysis_hold->>'state' = 'ANALYSING'
+          AND updated_at < $1
+          AND NOT EXISTS (SELECT 1 FROM fi_analyses f WHERE f.application_id = applications.id AND f.status IN ('QUEUED','PROCESSING'))
+        ORDER BY updated_at LIMIT 20`,
+      [new Date(now.getTime() - 5 * 60_000)],
+    )
+  ).rows;
+  for (const a of rows) {
+    const h = a.analysis_hold;
+    await withTx(async (tx) => {
+      const r = await tx.query("UPDATE applications SET analysis_hold = NULL, updated_at = $2 WHERE id = $1 AND analysis_hold->>'state' = 'ANALYSING'", [a.id, now]);
+      if (!r.rowCount) return;
+      const ctx = systemCtx(now);
+      await audit(tx, ctx, {
+        action: "SUBMISSION_HOLD_RELEASED",
+        actorRole: "ARAF_INTELLIGENCE",
+        applicationId: a.id,
+        reason: "No statement analysis was running for the held submission.",
+        details: { kind: h.kind, analysisId: h.analysisId },
+      });
+      await notify(tx, now, {
+        recipientId: h.by,
+        kind: "STATEMENT_ANALYSIS",
+        title: `Back to you · ${a.ref}`,
+        body: "ARAF's statement check was interrupted before it finished. Nothing was lost; submit the request again to retry it.",
+        applicationId: a.id,
+        link: `/requests/${a.id}`,
+        dedupeKey: `hold-orphan:${a.id}:${h.key}`,
+      });
+    });
+  }
+}
+
+/**
  * Finish the RM's held submissions whose analysis came back ready (run by the worker). Each runs as the RM who
  * submitted, in its own transaction, exactly as their submission would have; a failure brings it back to them.
  */
 export async function completeHeldSubmissions(now = new Date()) {
+  await releaseOrphanedHolds(now);
   const rows = (await db.query<{ id: string; ref: string; analysis_hold: AnalysisHold }>("SELECT id, ref, analysis_hold FROM applications WHERE analysis_hold->>'state' = 'READY' ORDER BY updated_at LIMIT 20")).rows;
   const { submitApplication, performTaskAction } = await import("./workflow");
   for (const a of rows) {

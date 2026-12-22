@@ -12,7 +12,7 @@
 import type { Db } from "../db";
 import { isEnabled } from "./switches";
 import { currentAnalysis } from "./statement-analysis";
-import { reliableAnalysis } from "./fi-governance";
+import { analysisFreshness, reliableAnalysis } from "./fi-governance";
 import { savedIntelligence } from "./financial-intelligence";
 import { incomeFor } from "./credit-recommendation";
 import { periculumReadiness } from "../integrations/periculum/client";
@@ -57,8 +57,13 @@ export async function statementFigures(q: Db, appId: string, denominator: DsrDen
     }
   }
   const cur = await currentAnalysis(q, appId);
-  if (cur && ["QUEUED", "PROCESSING", "PARTIALLY_COMPLETED"].includes(cur.status)) return { state: "READING", ...EMPTY };
-  if (cur && ["FAILED", "REQUIRES_VERIFICATION"].includes(cur.status)) return { state: "NEEDS_ATTENTION", ...EMPTY };
+  if (cur && ["QUEUED", "PROCESSING"].includes(cur.status)) return { state: "READING", ...EMPTY };
+  if (cur && !(await analysisFreshness(q, cur)).current) {
+    // The statements were added, replaced or removed after this analysis: a fresh analysis is needed on submission.
+    if (!(await periculumReadiness()).ready) return { state: "UNAVAILABLE", ...EMPTY };
+    return { state: "NOT_STARTED", ...EMPTY };
+  }
+  if (cur && ["PARTIALLY_COMPLETED", "FAILED", "REQUIRES_VERIFICATION"].includes(cur.status)) return { state: "NEEDS_ATTENTION", ...EMPTY };
   if (!(await periculumReadiness()).ready) return { state: "UNAVAILABLE", ...EMPTY };
   return { state: "NOT_STARTED", ...EMPTY };
 }

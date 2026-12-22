@@ -143,4 +143,35 @@ describe("ARAF calculates affordability from the bank statements", () => {
     expect(await memos(id)).toBe(0);
     expect((await notes(id)).some((x) => /Back to you/.test(x.title))).toBe(true);
   });
+
+  it("after a partly completed analysis, replacing the unreadable statement lets the RM submit again for a fresh analysis", async () => {
+    await on();
+    const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", type: "ENTERPRISE", amountKobo: N(2_000_000), tenorMonths: 12, submit: false, skipDocs: ["BANK_STATEMENT"] });
+    const rm = await ctxFor(INITIATORS.RM);
+    const today = lagosDate(new Date());
+    const meta = { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) };
+    await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement-1.pdf", data: makePdf(STATEMENT), meta });
+    const unreadable = await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement-2.pdf", data: makePdf(`${STATEMENT};status=FAILED`), meta });
+    await passRetailCreditChecks(rm, id);
+
+    await submitApplication(rm, id, randomUUID());
+    await runWorker();
+    expect((await appRow(id)).analysis_hold).toBeNull();
+    expect((await appRow(id)).stage).toBe("DRAFT");
+    expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("NEEDS_ATTENTION");
+    expect((await db.query<{ status: string }>("SELECT status FROM fi_analyses WHERE application_id = $1 ORDER BY version DESC LIMIT 1", [id])).rows[0].status).toBe("PARTIALLY_COMPLETED");
+
+    await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement-2-fixed.pdf", data: makePdf(`${STATEMENT};account=9999999999`), meta, replacesDocumentId: unreadable.id });
+    expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("NOT_STARTED");
+
+    const held = await submitApplication(rm, id, randomUUID());
+    expect(held.message).toMatch(/ARAF is analysing the bank statements/);
+    const holding = await appRow(id);
+    expect(holding.analysis_hold.state).toBe("ANALYSING");
+    expect(holding.analysis_hold.analysisId).toBeTruthy();
+    await runWorker();
+    expect((await appRow(id)).analysis_hold).toBeNull();
+    expect((await appRow(id)).stage).not.toBe("DRAFT");
+    expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("READY");
+  });
 });
