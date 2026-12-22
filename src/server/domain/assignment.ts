@@ -163,7 +163,10 @@ export const STAGE_REVIEWER_COLUMN: Partial<Record<Stage, string>> = {
   PDO_REVIEW: "pdo_id",
   PRE_DISBURSEMENT_REVIEW: "pdo_id",
   DISBURSEMENT_CHECK: "do1_id",
+  INITIAL_DISBURSEMENT_APPROVAL: "do2_id",
   DISBURSEMENT_BOOKING: "do2_id",
+  FINAL_BOOKING_INITIATION: "do1_id",
+  FINAL_BOOKING_APPROVAL: "do2_id",
   DISBURSEMENT_CONFIRMATION: "do1_id",
   DISBURSEMENT_CLOSURE: "do2_id",
 };
@@ -611,8 +614,9 @@ export async function originZone(tx: Tx, app: AppRow, set?: ZoneSet): Promise<Zo
  * Anti-collusion routing for Disbursement Officers (two-level flow), over the zones the Super Admin set up: a
  * request goes to an officer in a different zone from the one it came from, the one with the fewest open
  * requests; the previous officer is kept if still eligible. If none is available it goes to the central
- * ("middle") disbursement team. Never to an officer in the zone it came from. If nobody is available it waits in
- * the exception queue (the Super Admin is alerted).
+ * ("middle") disbursement team. If the central team is also empty or in the same zone, it falls back to the
+ * least-loaded eligible officer in the request's own zone so the case keeps moving; only when nobody at all is
+ * eligible does it wait in the exception queue (the Super Admin is alerted).
  */
 async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null): Promise<Chosen> {
   const zs = await loadZones(tx);
@@ -628,9 +632,11 @@ async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: R
   const zoneOf = (id: string) => zoneOfOfficer(zs, id, by.get(id)?.region ?? null);
   const across = from ? pool.filter((p) => !by.get(p.staff_id)?.central && zoneOf(p.staff_id) && zoneOf(p.staff_id)!.id !== from.id) : [];
   const central = pool.filter((p) => by.get(p.staff_id)?.central && (!from || zoneOf(p.staff_id)?.id !== from.id));
+  const local = pool.filter((p) => !from || zoneOf(p.staff_id)?.id === from.id);
   for (const [group, note] of [
     [across, `Another zone than the one the request came from (${from?.name ?? "unknown"})`],
     [central, "Central disbursement team (no officer available in another zone)"],
+    [local, from ? `Own-zone fallback: no officer in another zone or the central team is available (request from the ${from.name} zone)` : "No zone recorded for the request; using the eligible Disbursement Officer with the fewest open requests"],
   ] as const) {
     if (!group.length) continue;
     const keep = preferred ? group.find((p) => p.staff_id === preferred) : null;
@@ -643,8 +649,8 @@ async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: R
     method: "NO_ELIGIBLE",
     pool: [],
     scopeNote: from
-      ? `No Disbursement Officer in another zone or the central team is available (request from the ${from.name} zone).`
-      : "The request's state is in no disbursement zone and no central Disbursement Officer is available.",
+      ? `No Disbursement Officer in another zone, the central team or the ${from.name} zone is available.`
+      : "The request's state is in no disbursement zone and no Disbursement Officer is available.",
   };
 }
 

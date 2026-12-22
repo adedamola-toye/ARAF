@@ -189,6 +189,15 @@ describe("two-level disbursement", () => {
     expect((await openTaskOf(id3)).email).toBe("do1@altbank.ng");
   });
 
+  it("falls back to an eligible officer in the request's own zone when no other zone or central team is available", async () => {
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'DISBURSEMENT_OFFICER_2' AND staff_id IN (SELECT id FROM staff WHERE email IN ('do2@altbank.ng','do2.kaduna@altbank.ng'))");
+    const id = await atDo1();
+    await act(id, "OKAY", DO1_INIT);
+    expect(await openTaskOf(id)).toMatchObject({ stage: "INITIAL_DISBURSEMENT_APPROVAL", email: "do2.lagos@altbank.ng" });
+    const do2 = (await db.query("SELECT id FROM staff WHERE email = 'do2.lagos@altbank.ng'")).rows[0].id as string;
+    expect((await app(id)).do2_id).toBe(do2);
+  });
+
   it("without a PDO assignment rule the least-loaded Pre-disbursement Officer takes it; it never skips the PDO", async () => {
     await db.query("UPDATE pdo_routing_rules SET active = false");
     const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(10_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(1_000_000) });

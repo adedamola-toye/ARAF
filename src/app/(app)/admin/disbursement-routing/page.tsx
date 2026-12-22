@@ -65,14 +65,14 @@ export default async function DisbursementRoutingPage() {
   const originators = new Map((await db.query<{ id: string; email: string }>("SELECT id, email FROM staff WHERE id = ANY($1::uuid[])", [o.rules.filter((r) => r.kind === "ORIGINATOR").map((r) => r.value)])).rows.map((r) => [r.id, r.email]));
   const inZone = (zid: string, role: string) => dos.filter((d) => d.zone?.id === zid && d.role === role && !d.central).length;
   const gaps: string[] = [];
-  if (o.zones.length < 2) gaps.push("Set up at least two zones: a request never goes to a Disbursement Officer in its own zone, so with one zone everything goes to the central team.");
+  if (o.zones.length < 2) gaps.push("Set up at least two zones: Disbursement Officers prefer another zone and then the central team, falling back to their own zone only when nobody else is available.");
   if (o.unzoned.length) gaps.push(`${o.unzoned.length} state${o.unzoned.length === 1 ? " is" : "s are"} in no zone (${o.unzoned.slice(0, 6).join(", ")}${o.unzoned.length > 6 ? "…" : ""}): requests from there go to the central team.`);
   for (const z of o.zones)
     for (const r of ["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2"]) {
       const elsewhere = o.zones.filter((x) => x.id !== z.id).reduce((n, x) => n + inZone(x.id, r), 0);
-      if (!elsewhere) gaps.push(`No ${ROLE[r].split(" ")[0]} outside ${z.name}: requests from ${z.name} will go to the central team.`);
+      if (!elsewhere) gaps.push(`No ${ROLE[r].split(" ")[0]} outside ${z.name}: requests from ${z.name} fall back to the central team, then the least-loaded officer in ${z.name}.`);
     }
-  if (!central) gaps.push("The central team is empty: when nobody is available in the opposite zone, the task is left unassigned and Super Admins are emailed.");
+  if (!central) gaps.push("The central team is empty: when nobody is available in the opposite zone, the least-loaded eligible officer in the request's own zone is used; only if nobody is eligible is the task left unassigned.");
   if (!pdos.length) gaps.push("Nobody holds the Pre-disbursement Officer role.");
   else if (!hasCentralPdo) gaps.push("There is no central PDO rule: requests no other rule covers are left unassigned.");
 
@@ -81,7 +81,7 @@ export default async function DisbursementRoutingPage() {
       <PageHeader
         eyebrow="Administration"
         title="Disbursement routing"
-        intro="Who receives each step of the two-level disbursement. Disbursement Officers always get requests from a zone other than their own (you name the zones and choose their states below); if nobody is available, the central team takes it, never someone in the request's own zone. Pre-disbursement Officers are chosen by the rules below, most specific first. Every assignment is emailed to the officer."
+        intro="Who receives each step of the two-level disbursement. Disbursement Officers get requests from a zone other than their own (you name the zones and choose their states below); if nobody is available, the central team takes it, and if the central team is empty too the least-loaded eligible officer in the request's own zone keeps the case moving. Pre-disbursement Officers are chosen by the rules below, most specific first. Every assignment is emailed to the officer."
       />
 
       <section className="card" aria-labelledby="dr-s" style={{ marginBottom: "var(--space-5)" }}>
