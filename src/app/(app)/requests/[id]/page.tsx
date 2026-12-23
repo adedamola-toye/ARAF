@@ -723,7 +723,7 @@ function Documents({ c, reading, link, tabHref, previewId, myTask, isInitiator, 
           applicationId={c.app.id}
           withMeta={retail}
           categories={uploadCats.map((x) => ({ code: x, label: CATEGORY_LABEL[x] }))}
-          replaces={current.filter((d) => uploadCats.includes(d.category) && DOC_CATEGORIES.find((k) => k.code === d.category)?.multiple).map((d) => ({ id: d.id, label: `${CATEGORY_LABEL[d.category]}: ${d.filename} (v${d.version_no})` }))}
+          replaces={current.filter((d) => uploadCats.includes(d.category) && DOC_CATEGORIES.find((k) => k.code === d.category)?.multiple).map((d) => ({ id: d.id, category: d.category, label: `${CATEGORY_LABEL[d.category]}: ${d.filename} (v${d.version_no})` }))}
         />
       )}
       {canAddOther && <OtherDocuments applicationId={c.app.id} />}

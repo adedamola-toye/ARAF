@@ -1,6 +1,7 @@
 import { db } from "@/server/db";
 import { getCase } from "@/server/domain/views";
-import { CATEGORY_LABEL, docLabel, RETAIL_UPLOADABLE_BY_STAGE, ASSIGNED_RM_UPLOADS, signDocumentLink } from "@/server/domain/documents";
+import { CATEGORY_LABEL, DOC_CATEGORIES, docLabel, RETAIL_UPLOADABLE_BY_STAGE, ASSIGNED_RM_UPLOADS, signDocumentLink } from "@/server/domain/documents";
+import { analysisStatements, currentAnalysis } from "@/server/domain/statement-analysis";
 import { retailReadiness, PROPOSAL_FIELDS, loadRetailState } from "@/server/domain/retail";
 import { INSURANCE_LABELS, RATE_CONVENTION_LABELS, structureLabel, PROFILE_LABELS, DSR_DENOMINATOR_LABELS, ANNUAL_DENOMINATORS, roleLabel, type CustomerProfile } from "@/server/domain/products";
 import { vendorOptions, searchInstitutions } from "@/server/domain/vendors";
@@ -45,6 +46,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
   const intelFix = intel ? intel.review.items.filter((i) => i.kind === "FIX") : [];
   const intelException = intel?.exception ?? null;
   const docs = c.documents.filter((d) => !d.superseded_at && d.scan_status !== "REJECTED");
+  const curAnalysis = await currentAnalysis(db, app.id);
+  const stmtByDoc = new Map((curAnalysis ? await analysisStatements(db, curAnalysis.id) : []).map((s) => [s.document_id, s]));
   const proposal = (await db.query("SELECT * FROM credit_proposals WHERE application_id = $1 ORDER BY version_no DESC LIMIT 1", [app.id])).rows[0];
   const responsibleRm = app.initiator_role === "DELIGHT_OFFICER" ? app.assigned_rm_id : app.initiator_id;
   const canWriteProposal = responsibleRm === staffId;
@@ -134,23 +137,35 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
   const uploads = (
     <section className="card" aria-labelledby="h-up">
       <h2 id="h-up">Upload documents</h2>
-      <UploadPanel applicationId={app.id} categories={orderedCats.map((x) => ({ code: x, label: `${CATEGORY_LABEL[x]}${required.has(x) ? " (required)" : ""}` }))} withMeta />
+      <UploadPanel
+        applicationId={app.id}
+        categories={orderedCats.map((x) => ({ code: x, label: `${CATEGORY_LABEL[x]}${required.has(x) ? " (required)" : ""}` }))}
+        withMeta
+        replaces={docs
+          .filter((d) => uploadCats.includes(d.category) && DOC_CATEGORIES.find((k) => k.code === d.category)?.multiple)
+          .map((d) => ({ id: d.id, category: d.category, label: `${CATEGORY_LABEL[d.category]}: ${d.filename} (v${d.version_no})` }))}
+      />
       {otherDocs && <OtherDocuments applicationId={app.id} />}
       <p className="small muted" style={{ marginBottom: 0 }}>
-        Upload a replacement directly — earlier versions are kept as superseded, so you do not need to delete them. You can remove a file uploaded in error before the request is submitted.
+        To replace a bank statement or another multi-file document, choose the file it replaces. Earlier versions are kept as superseded, so you do not need to delete them. You can remove a file uploaded in error before the request is submitted.
       </p>
       {docs.length > 0 && (
         <ul className="doc-list small">
-          {docs.map((d) => (
-            <li key={d.id}>
-              <a href={signDocumentLink(d.id, staffId, sessionId, "download")}>{docLabel(d)}</a> · {d.filename} (v{d.version_no})
-              {d.meta?.photoCategory ? ` · ${d.meta.photoCategory.replace(/_/g, " ").toLowerCase()}` : ""}
-              {d.meta?.coverageFrom ? ` · ${d.meta.coverageFrom} to ${d.meta.coverageTo}` : ""}
-              {d.scan_status === "QUARANTINED" && <span className="badge badge-warn">Quarantined</span>}
-              {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected: {d.review_reason}</span>}
-              <DeleteDocumentButton documentId={d.id} />
-            </li>
-          ))}
+          {docs.map((d) => {
+            const st = stmtByDoc.get(d.id);
+            const stNeedsAttention = !!st && ["FAILED", "REQUIRES_VERIFICATION"].includes(st.status);
+            return (
+              <li key={d.id}>
+                <a href={signDocumentLink(d.id, staffId, sessionId, "download")}>{docLabel(d)}</a> · {d.filename} (v{d.version_no})
+                {d.meta?.photoCategory ? ` · ${d.meta.photoCategory.replace(/_/g, " ").toLowerCase()}` : ""}
+                {d.meta?.coverageFrom ? ` · ${d.meta.coverageFrom} to ${d.meta.coverageTo}` : ""}
+                {d.scan_status === "QUARANTINED" && <span className="badge badge-warn">Quarantined</span>}
+                {d.review_status === "REJECTED" && <span className="badge badge-red">Rejected: {d.review_reason}</span>}
+                {stNeedsAttention && <span className="badge badge-red">Statement: {st.error_message ?? st.status}</span>}
+                <DeleteDocumentButton documentId={d.id} />
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -389,7 +404,16 @@ export async function RetailEdit({ c, staffId, sessionId, mode, journey }: { c: 
       proposalContent: (proposal?.content as Record<string, string>) ?? {},
       canWriteProposal,
       proposalFields: PROPOSAL_FIELDS.map((f) => ({ key: f.key, label: f.label, hint: f.hint, required: f.key !== "visitFindings" || !!rules?.businessPhotos.rmPhotoRequired })),
-      documents: docs.map((d) => ({ category: d.category, meta: d.meta ?? null })),
+      documents: docs.map((d) => {
+        const st = stmtByDoc.get(d.id);
+        return {
+          id: d.id,
+          filename: d.filename,
+          category: d.category,
+          meta: d.meta ?? null,
+          statement: st ? { status: st.status, errorCategory: st.error_category, errorMessage: st.error_message } : null,
+        };
+      }),
       uploadable: orderedCats,
       supportsOtherDocs: otherDocs,
       lowScores: lowScores.map((x) => ({ person: x.person, score: x.score, outcome: x.outcome })),

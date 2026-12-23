@@ -8,7 +8,7 @@ import { AlertTriangle } from "lucide-react";
 import { db } from "@/server/db";
 import { companionFor } from "@/server/domain/araf-team";
 import { isEnabled } from "@/server/domain/switches";
-import { PHOTO_CATEGORIES, PHOTO_LABELS } from "@/server/domain/documents";
+import { DOC_CATEGORIES, PHOTO_CATEGORIES, PHOTO_LABELS } from "@/server/domain/documents";
 import { proposalDrafts } from "@/server/domain/proposal-drafts";
 import { statementBlocker } from "@/server/domain/statement-dsr";
 import { stepLine, type StepFacts } from "@/lib/araf-team/voices";
@@ -43,7 +43,13 @@ interface Facts {
   proposalContent: Record<string, string>;
   canWriteProposal: boolean;
   proposalFields: { key: string; label: string; hint: string; required: boolean }[];
-  documents: { category: string; meta: { photoCategory?: string } | null }[];
+  documents: {
+    id: string;
+    filename: string;
+    category: string;
+    meta: { photoCategory?: string } | null;
+    statement: { status: string; errorCategory: string | null; errorMessage: string | null } | null;
+  }[];
   uploadable: string[];
   supportsOtherDocs: boolean;
   lowScores: { person: string; score: number | null; outcome: string }[];
@@ -101,7 +107,22 @@ export async function renderJourney(f: Facts) {
     ? { angles: PHOTO_CATEGORIES.map((c) => ({ code: c, label: PHOTO_LABELS[c], has: present.has(c) })), required: r.photos.required, distinct: r.photos.distinctAngles, rmPhotoRequired: r.photos.rmPhotoRequired, rmPhotoPresent: r.photos.rmPhotoPresent }
     : null;
   const onFile = (status: string) => status === "RECEIVED" || status === "EXCEPTION_APPROVED";
-  const docs: JourneyDoc[] = docRows.map((m) => ({ code: m.code, label: m.label, detail: m.note ?? m.detail, onFile: onFile(m.status), status: m.status }));
+  const filesFor = (code: string) =>
+    f.documents
+      .filter((d) => d.category === code)
+      .map((d) => {
+        const needsAttention = !!d.statement && ["FAILED", "REQUIRES_VERIFICATION"].includes(d.statement.status);
+        return { id: d.id, filename: d.filename, needsAttention, error: needsAttention ? (d.statement?.errorMessage ?? d.statement?.status ?? null) : null };
+      });
+  const docs: JourneyDoc[] = docRows.map((m) => ({
+    code: m.code,
+    label: m.label,
+    detail: m.note ?? m.detail,
+    onFile: onFile(m.status),
+    status: m.status,
+    multiple: !!DOC_CATEGORIES.find((k) => k.code === m.code)?.multiple,
+    files: filesFor(m.code),
+  }));
   if (photos && !docs.some((d) => d.code === "BUSINESS_PHOTO") && f.uploadable.includes("BUSINESS_PHOTO"))
     docs.push({ code: "BUSINESS_PHOTO", label: "Business photos", detail: `${photos.required} angles${photos.rmPhotoRequired ? " and one of you with the business" : ""}`, onFile: photos.distinct > 0, status: photos.distinct > 0 ? "RECEIVED" : "MISSING" });
   const docsDone = docs.filter((d) => (d.code === "BUSINESS_PHOTO" && photos ? photosLeft(photos) === 0 : d.onFile)).length;

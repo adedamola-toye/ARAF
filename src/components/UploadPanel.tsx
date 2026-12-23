@@ -22,7 +22,7 @@ export function UploadPanel({
 }: {
   applicationId: string;
   categories: { code: string; label: string }[];
-  replaces?: { id: string; label: string }[];
+  replaces?: { id: string; label: string; category?: string }[];
   title?: string;
   compact?: boolean;
   /** Retail uploads: capture photo category and statement/payslip coverage dates. */
@@ -41,6 +41,7 @@ export function UploadPanel({
   const [coverageTo, setCoverageTo] = useState("");
   const needsPhoto = withMeta && category === "BUSINESS_PHOTO";
   const needsCoverage = withMeta && (category === "BANK_STATEMENT" || category === "PAYSLIP");
+  const replaceOptions = (replaces ?? []).filter((r) => !r.category || r.category === category);
 
   const send = () => {
     const f = fileRef.current?.files?.[0];
@@ -65,7 +66,7 @@ export function UploadPanel({
       fields.coverageFrom = coverageFrom;
       fields.coverageTo = coverageTo;
     }
-    if (replace) fields.replacesDocumentId = replace;
+    if (replace && replaceOptions.some((r) => r.id === replace)) fields.replacesDocumentId = replace;
     const ctl = new AbortController();
     abortRef.current = ctl;
     setPhase({ kind: "uploading", pct: 0, detail: `${formatBytes(f.size)}` });
@@ -79,6 +80,7 @@ export function UploadPanel({
         setPhase({ kind: "done", msg: r.result.scanStatus === "CLEAN" ? `Uploaded ${f.name}${r.result.version ? ` (version ${r.result.version})` : ""}.` : `Uploaded ${f.name}. It stays in quarantine until the scan completes.` });
         if (fileRef.current) fileRef.current.value = "";
         setFileName("");
+        setReplace("");
         router.refresh();
       } else if (r.cancelled) setPhase({ kind: "idle" });
       else setPhase({ kind: "error", msg: r.error, incident: r.incident });
@@ -94,7 +96,15 @@ export function UploadPanel({
         {categories.length > 1 ? (
           <div className="field">
             <label htmlFor={`${id}-c`}>Document type</label>
-            <select id={`${id}-c`} value={category} onChange={(e) => setCategory(e.target.value)} disabled={busy}>
+            <select
+              id={`${id}-c`}
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setReplace("");
+              }}
+              disabled={busy}
+            >
               {categories.map((c) => (
                 <option key={c.code} value={c.code}>
                   {c.label}
@@ -107,12 +117,12 @@ export function UploadPanel({
             {categories[0]?.label}
           </p>
         )}
-        {replaces && replaces.length > 0 && (
+        {replaceOptions.length > 0 && (
           <div className="field">
             <label htmlFor={`${id}-r`}>Replaces (optional)</label>
             <select id={`${id}-r`} value={replace} onChange={(e) => setReplace(e.target.value)} disabled={busy}>
               <option value="">New document</option>
-              {replaces.map((r) => (
+              {replaceOptions.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.label}
                 </option>

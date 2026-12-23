@@ -93,7 +93,7 @@ export function statementBlocker(f: StatementFigures): string | null {
     case "NOT_STARTED":
       return "ARAF works out the DSR from the bank statements when you submit.";
     case "NEEDS_ATTENTION":
-      return "ARAF could not read one or more bank statements (for example a password is needed). Replace or unlock them, then try again.";
+      return "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then try again.";
     case "UNAVAILABLE":
       return "ARAF can't read bank statements right now, so affordability can't be worked out yet. Your draft is saved.";
   }

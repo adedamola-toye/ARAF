@@ -160,6 +160,7 @@ describe("ARAF calculates affordability from the bank statements", () => {
     expect((await appRow(id)).stage).toBe("DRAFT");
     expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("NEEDS_ATTENTION");
     expect((await db.query<{ status: string }>("SELECT status FROM fi_analyses WHERE application_id = $1 ORDER BY version DESC LIMIT 1", [id])).rows[0].status).toBe("PARTIALLY_COMPLETED");
+    await expect(submitApplication(rm, id, randomUUID())).rejects.toThrow(/could not read one or more bank statements/);
 
     await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement-2-fixed.pdf", data: makePdf(`${STATEMENT};account=9999999999`), meta, replacesDocumentId: unreadable.id });
     expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("NOT_STARTED");

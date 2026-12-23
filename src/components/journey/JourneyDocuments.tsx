@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Check, FileText, IdCard, PenLine, Receipt, RotateCcw, Store, Upload } from "lucide-react";
 import { chunkedUpload } from "@/lib/chunked-upload";
 import { photosLeft, type JourneyPhotos } from "@/lib/journey/photos";
+import { replacementTarget } from "@/lib/journey/replace";
 import { OtherDocuments } from "@/components/OtherDocuments";
 export type { JourneyPhotos };
 import s from "./screens.module.css";
@@ -19,6 +20,10 @@ export interface JourneyDoc {
   detail: string;
   onFile: boolean;
   status: string;
+  /** The category can hold more than one file (for example several bank statements). */
+  multiple?: boolean;
+  /** Current files in this category, so a replacement supersedes the right one. */
+  files?: { id: string; filename: string; needsAttention?: boolean; error?: string | null }[];
 }
 const ICON: Record<string, [React.ReactNode, string]> = {
   BANK_STATEMENT: [<Receipt key="i" />, s.tb],
@@ -38,14 +43,19 @@ function Card({ applicationId, d, photos }: { applicationId: string; d: JourneyD
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [angle, setAngle] = useState("");
+  const [replaceId, setReplaceId] = useState<string | null>(null);
   const coverage = d.code === "BANK_STATEMENT" || d.code === "PAYSLIP";
   const photo = d.code === "BUSINESS_PHOTO";
+  const files = d.files ?? [];
+  const target = photo ? "" : replacementTarget(files, replaceId);
+  const adding = !!d.multiple && !photo && files.length > 0 && target === "";
   const upload = (f: File) => {
     if (coverage && (!from || !to)) return setPhase({ kind: "error", msg: "Enter the period the file covers first." });
     if (photo && !angle) return setPhase({ kind: "error", msg: "Choose what the photo shows first." });
     const fields: Record<string, string> = {};
     if (coverage) Object.assign(fields, { coverageFrom: from, coverageTo: to });
     if (photo) fields.photoCategory = angle;
+    if (target) fields.replacesDocumentId = target;
     setPhase({ kind: "uploading", pct: 0 });
     void chunkedUpload({ file: f, target: "APPLICATION", targetId: applicationId, category: d.code, fields, onProgress: (pct) => setPhase({ kind: "uploading", pct }) }).then((r) => {
       if (input.current) input.current.value = "";
@@ -56,6 +66,7 @@ function Card({ applicationId, d, photos }: { applicationId: string; d: JourneyD
       if (r.ok) {
         setPhase({ kind: "idle" });
         setAngle("");
+        setReplaceId(null);
         router.refresh();
       } else if (r.cancelled) setPhase({ kind: "idle" });
       else setPhase({ kind: "error", msg: r.error });
@@ -114,6 +125,22 @@ function Card({ applicationId, d, photos }: { applicationId: string; d: JourneyD
           ))}
         </select>
       )}
+      {d.multiple && !photo && files.length > 0 && (
+        <select aria-label={`${d.label}: file to replace`} value={target} onChange={(e) => setReplaceId(e.target.value)} className={s.meta} style={{ display: "block", border: "1.5px solid #e6e2d6", borderRadius: 10, height: 34, fontSize: 12, padding: "0 8px" }}>
+          {files.map((f) => (
+            <option key={f.id} value={f.id}>
+              Replaces {f.filename}
+              {f.needsAttention ? " (needs attention)" : ""}
+            </option>
+          ))}
+          <option value="">Add another file</option>
+        </select>
+      )}
+      {files.filter((f) => f.error).map((f) => (
+        <span key={f.id} className={s.err} role="alert">
+          {f.filename}: {f.error}
+        </span>
+      ))}
       {phase.kind === "error" && (
         <span className={s.err} role="alert">
           {phase.msg}
@@ -123,6 +150,10 @@ function Card({ applicationId, d, photos }: { applicationId: string; d: JourneyD
         <input ref={input} type="file" accept={photo ? "image/*" : ".pdf,.png,.jpg,.jpeg,.docx,.xlsx"} capture={photo ? "environment" : undefined} disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} aria-label={`Upload ${d.label}`} />
         {busy ? (
           <span className={s.progress}>Uploading {Math.round((phase as { pct: number }).pct)}%</span>
+        ) : adding ? (
+          <>
+            <Upload aria-hidden="true" /> Add file
+          </>
         ) : ok ? (
           <>
             <RotateCcw aria-hidden="true" /> Replace

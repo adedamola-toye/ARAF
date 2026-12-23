@@ -107,7 +107,7 @@ export async function analysisFinished(tx: Tx, appId: string, analysisId: string
   if (status !== "COMPLETED") {
     await back(
       status === "REQUIRES_VERIFICATION"
-        ? "ARAF could not read one or more bank statements (for example a password is needed). Replace or unlock them, then submit again."
+        ? "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then submit again."
         : status === "PARTIALLY_COMPLETED"
           ? "ARAF could read only some of the bank statements. Replace the ones it could not read, then submit again."
           : "ARAF could not read the bank statements. Check they are the customer's statements in PDF, then submit again.",
