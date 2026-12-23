@@ -19,6 +19,8 @@ import { processBureauChecks } from "@/server/domain/bureau-check";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 import { decideIntelligenceException, latestReview, requestIntelligenceException, reviewView, submitJustifications } from "@/server/domain/intelligence-review";
 import { actionQueue } from "@/server/domain/views";
+import { nextTask } from "@/server/domain/queue-priority";
+import { adminAssignTask } from "@/server/domain/admin";
 
 const N = (n: number) => n * 100;
 const RM = "rm.bola@altbank.ng";
@@ -119,7 +121,7 @@ describe("ARAF Intelligence auto-review", () => {
       const uhId = await staff(UH);
       const uhQueue = await actionQueue(db, uhId, {});
       expect(uhQueue.rows.find((r) => r.application_id === id)).toMatchObject({ intel_exception: true, stage: "UNIT_HEAD_REVIEW", assignee_role: "UNIT_HEAD", href: `/requests/${id}?tab=intelligence` });
-      expect((await actionQueue(db, await staff(RM), {})).rows.some((r) => r.application_id === id)).toBe(false);
+      expect((await actionQueue(db, await staff(RM), {})).rows.some((r) => r.application_id === id && r.intel_exception)).toBe(false);
       await expect(decideIntelligenceException(rmCtx, exId, true, "Approving my own")).rejects.toThrow(/Unit Head/);
       expect((await reviewView(db, id, uhId))!.canDecideException).toBe(true);
       await decideIntelligenceException(await ctxFor(UH), exId, true, "Cleared cheques seen on the statement; accept.");
@@ -131,6 +133,44 @@ describe("ARAF Intelligence auto-review", () => {
       expect(r3).toMatchObject({ run_no: 3, trigger: "RESUBMITTED", verdict: "GO", returned: false });
       expect(r3.checks.find((c) => c.key === "STATEMENT_RISK")!.outcome).toBe("EXCEPTED");
       expect((await app(id)).stage).not.toBe("INITIATOR_CORRECTION");
+    } finally {
+      setPericulumFetchForTests(null);
+      delete process.env.PERICULUM_ENABLED;
+    }
+  });
+
+  it("a pending exception belongs only to the request's Unit Head and leaves the queue when the task is rerouted", async () => {
+    process.env.PERICULUM_ENABLED = "true";
+    resetFixtureVendor();
+    setPericulumFetchForTests(fixtureFetch);
+    try {
+      const id = await vf({ submit: false, skipDocs: ["BANK_STATEMENT"] });
+      const rmCtx = await ctxFor(RM);
+      const today = lagosDate(new Date());
+      await uploadDocument(rmCtx, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(STATEMENT(";returnedCheques=2")), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
+      await passRetailCreditChecks(rmCtx, id);
+      await submitApplication(rmCtx, id, randomUUID());
+      await runWorker();
+      expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
+      await requestIntelligenceException(rmCtx, id, "Both cheques were re-presented and cleared within a week; customer has 4 years of clean history.");
+
+      const uh1 = await staff(UH);
+      const uh2 = (await db.query<{ id: string }>("INSERT INTO staff (email, full_name, status) VALUES ('unit.head.two@altbank.ng', 'Second Unit Head', 'ACTIVE') RETURNING id")).rows[0].id;
+      await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1, 'UNIT_HEAD', true)", [uh2]);
+      // The request has reached the Unit Head review step, assigned to the first Unit Head.
+      await db.query("UPDATE tasks SET stage = 'UNIT_HEAD_REVIEW', assignee_id = $2, assignee_role = 'UNIT_HEAD', assigned_at = now() WHERE application_id = $1 AND status = 'OPEN'", [id, uh1]);
+      await db.query("UPDATE applications SET stage = 'UNIT_HEAD_REVIEW' WHERE id = $1", [id]);
+
+      expect((await actionQueue(db, uh1, {})).rows.find((r) => r.application_id === id)).toMatchObject({ intel_exception: true });
+      expect((await actionQueue(db, uh2, {})).rows.some((r) => r.application_id === id)).toBe(false);
+
+      // A Super Admin reroutes the Unit Head review: the exception moves with the task, leaving the old queue.
+      const task = (await db.query<{ id: string }>("SELECT id FROM tasks WHERE application_id = $1 AND status = 'OPEN'", [id])).rows[0];
+      await adminAssignTask(await ctxFor("superadmin@altbank.ng"), task.id, uh2, "Rerouting the Unit Head review to the other Unit Head.");
+      expect((await actionQueue(db, uh1, {})).rows.some((r) => r.application_id === id)).toBe(false);
+      expect((await actionQueue(db, uh2, {})).rows.find((r) => r.application_id === id)).toMatchObject({ intel_exception: true, href: `/requests/${id}?tab=intelligence` });
+      expect(await nextTask(db, uh1, new Date())).toBeNull();
+      expect((await nextTask(db, uh2, new Date()))?.application_id).toBe(id);
     } finally {
       setPericulumFetchForTests(null);
       delete process.env.PERICULUM_ENABLED;

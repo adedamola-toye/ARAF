@@ -10,7 +10,7 @@
  */
 import type { Db } from "../db";
 import { slaPolicy, slaStatus } from "./sla-reminders";
-import type { QueueItem } from "./views";
+import { INTEL_EXCEPTION_OWNER_SQL, type QueueItem } from "./views";
 
 export type Priority = "OVERDUE" | "URGENT" | "RETURNED" | "NEW" | "OTHER";
 export const PRIORITY_ORDER: Priority[] = ["OVERDUE", "URGENT", "RETURNED", "NEW", "OTHER"];
@@ -63,6 +63,7 @@ export async function nextTask(q: Db, staffId: string, now: Date, exceptTaskId?:
               SELECT 1 FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
                WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' AND ra.role = 'UNIT_HEAD'
             )
+            AND ${INTEL_EXCEPTION_OWNER_SQL}
        )
        SELECT t.task_id, t.application_id, a.ref, a.customer_name, a.requested_amount_kobo, t.stage, t.assignee_role, t.assigned_at, t.required_action,
               a.applicant_type, a.product_label, a.suspended_at IS NOT NULL AS suspended, t.intel_exception,

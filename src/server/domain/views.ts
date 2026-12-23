@@ -60,6 +60,21 @@ export interface QueueItem {
 }
 
 /**
+ * SQL condition for who owns a pending ARAF Intelligence exception (`e`, joined to application `a`), for the
+ * staff id in `$1`: the assignee of the request's current (or most recent) Unit Head review task, else the Unit
+ * Head pinned on the request, else any active Unit Head when the legacy route named none. A Super Admin reroute
+ * changes the task assignee, so the exception leaves the previous Unit Head's queue with the task.
+ */
+export const INTEL_EXCEPTION_OWNER_SQL = `COALESCE(
+  (SELECT ut.assignee_id FROM tasks ut
+    WHERE ut.application_id = a.id AND ut.stage = 'UNIT_HEAD_REVIEW'
+    ORDER BY CASE WHEN ut.status = 'OPEN' THEN 0 ELSE 1 END, ut.seq DESC, ut.assigned_at DESC NULLS LAST
+    LIMIT 1),
+  a.routing_unit_head_id,
+  $1::uuid
+) = $1`;
+
+/**
  * Every open task assigned to the officer, across all of their roles. Filtering never hides
  * items silently: `total` is the filtered count and `allTotal` the unfiltered count.
  */
@@ -104,6 +119,7 @@ export async function actionQueue(q: Db, staffId: string, query: QueueQuery) {
            SELECT 1 FROM role_assignments ra JOIN staff s ON s.id = ra.staff_id
             WHERE ra.staff_id = $1 AND ra.active AND s.status = 'ACTIVE' AND ra.role = 'UNIT_HEAD'
          )
+         AND ${INTEL_EXCEPTION_OWNER_SQL}
     )`;
   const base = `FROM items t JOIN applications a ON a.id = t.application_id${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
   const total = Number((await q.query<{ n: string }>(`${cte} SELECT count(*) AS n ${base}`, params)).rows[0].n);
