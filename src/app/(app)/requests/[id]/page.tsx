@@ -51,6 +51,7 @@ import { BouquetInspectCard, CadPanel } from "./Phase3Panels";
 import { FinancialIntelligenceCard, FinancialIntelligenceTab, loadFi } from "./FinancialIntelligence";
 import { RetailHeader } from "./RetailHeader";
 import { CxReviewComments, RetailActionPanel, RetailAssessmentTab, RetailCaseTools, RetailOverview, RETAIL_MILESTONES, retailDocReviewable, DocReview } from "./RetailCase";
+import { RetailAccountsSummary } from "./RetailAccounts";
 import { AssessmentForm, BookingForm, CrmsOkay, FirstReviewApprove, GenerateOffer, ReasonButton, ReminderButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 import { crmsRecordedByPdo, invoiceMethod, preSteps } from "@/server/domain/pdo-desk";
 import { CrmsButton, InvoiceForm } from "../../desk/Forms";
@@ -1021,6 +1022,7 @@ async function ActionPanel({ c, task, data, doneHref }: { c: Case; task: NonNull
       </div>,
     );
   }
+  if (app.workflow === "RETAIL") body.push(<RetailAccountsSummary key="accounts" app={app} />);
 
   switch (stage) {
     case "BUSINESS_ENDORSEMENT":

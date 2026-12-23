@@ -9,6 +9,7 @@ import { lagosDate, lagosParts } from "./time";
 import { bankHolidays, cutoffTime, isBusinessDay } from "./domain/cutoff";
 import { approvedAmount, dueLabel, invoiceMethod, preSteps, type PreStep } from "./domain/pdo-desk";
 import type { AppRow } from "./domain/assignment";
+import { retailAccountsView } from "./domain/retail-accounts";
 
 export type Tone = "green" | "amber" | "red" | "grey";
 export const SLA_MINUTES = 60;
@@ -27,6 +28,12 @@ export interface DeskCard {
   progress: string;
   note?: string | null;
   lockVersion: number;
+  /** The submitted customer repayment account shown to the PDO and Disbursement Officers. */
+  repaymentBankName?: string | null;
+  repaymentAccountNumber?: string | null;
+  repaymentAccountName?: string | null;
+  /** The submitted disbursement ledger account shown to the PDO and Disbursement Officers. */
+  disbursementLedgerAccount?: string | null;
 }
 
 const minutes = (from: Date, now: Date) => Math.max(0, Math.floor((now.getTime() - new Date(from).getTime()) / 60_000));
@@ -68,6 +75,7 @@ async function myTasks(q: Db, staffId: string, stages: string[]): Promise<TaskAp
 async function card(q: Db, t: TaskApp, now: Date, progress: string, note?: string | null): Promise<DeskCard> {
   const a = t.app;
   const name = a.customer_name ?? "Customer";
+  const accounts = retailAccountsView(a);
   return {
     appId: a.id,
     taskId: t.task_id,
@@ -80,6 +88,10 @@ async function card(q: Db, t: TaskApp, now: Date, progress: string, note?: strin
     progress,
     note: note ?? null,
     lockVersion: a.lock_version,
+    repaymentBankName: accounts.repayment?.bankName ?? null,
+    repaymentAccountNumber: accounts.repayment?.accountNumber ?? null,
+    repaymentAccountName: accounts.repayment?.accountName ?? null,
+    disbursementLedgerAccount: accounts.disbursementLedgerAccount,
   };
 }
 

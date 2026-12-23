@@ -23,6 +23,7 @@ const greeting = (now: Date) => {
 };
 
 function Card({ c, i, href, current, action }: { c: DeskCard; i: number; href: string; current?: boolean; action?: React.ReactNode }) {
+  const repayment = [c.repaymentBankName, c.repaymentAccountNumber].filter(Boolean).join(" · ");
   const inner = (
     <>
       <span className={av(i)} aria-hidden="true">{c.initials}</span>
@@ -31,6 +32,8 @@ function Card({ c, i, href, current, action }: { c: DeskCard; i: number; href: s
         <small>
           {c.ref} · {c.progress}
         </small>
+        {repayment && <small className="dk-acct">Repayment · {repayment}</small>}
+        {c.disbursementLedgerAccount && <small className="dk-acct">Ledger · {c.disbursementLedgerAccount}</small>}
       </span>
       <span className="dk-amt">{naira(c.amountKobo)}</span>
       <span className={tone(c.tone)}>{c.timer}</span>
@@ -281,6 +284,16 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
                   <Link href={`/requests/${sel.appId}`} className="small muted">{sel.ref} · {sel.product}</Link>
                 </div>
               </div>
+              {(sel.repaymentAccountNumber || sel.disbursementLedgerAccount) && (
+                <div className="dk-box" style={{ padding: "10px 12px", background: "var(--surface-2)", borderRadius: 14 }}>
+                  {sel.repaymentAccountNumber && (
+                    <div className="dk-row"><span className="muted">Repayment account</span><strong className="mono small">{[sel.repaymentBankName, sel.repaymentAccountNumber].filter(Boolean).join(" · ")}</strong></div>
+                  )}
+                  {sel.disbursementLedgerAccount && (
+                    <div className="dk-row"><span className="muted">Disbursement ledger</span><strong className="mono small">{sel.disbursementLedgerAccount}</strong></div>
+                  )}
+                </div>
+              )}
               <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
                 <span className="dk-hero-amt" style={{ fontSize: 28 }}>{naira(sel.amountKobo)}</span>
                 <span className={tone(sel.tone)}>{sel.timer}</span>

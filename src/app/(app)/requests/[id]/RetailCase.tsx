@@ -47,6 +47,8 @@ import { reviewView } from "@/server/domain/intelligence-review";
 import { CrmsOkay, GenerateOffer, ReasonButton, RevealIdentifiers, TaskButton } from "./CaseClient";
 import { AmountDecisionForm, ContractSubmit, BookFacilityForm, DisbursementStepForm, BusinessDecisionForm, DocReview, ExceptionDecision, FinalAssessmentForm, FulfilmentForm, OfferPackDetailsForm, PaymentEventForm, ProposeAmountForm, ReasonForm, ServicingForms } from "./RetailClient";
 import { CrmsButton, InvoiceForm } from "../../desk/Forms";
+import { retailAccountsView } from "@/server/domain/retail-accounts";
+import { LedgerAccountValue, RepaymentAccountValue, RetailAccountsSummary } from "./RetailAccounts";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
 const k2s = (k: number | string | null | undefined) => (k === null || k === undefined || k === "" ? "" : koboToNairaString(Number(k)).replace(/\.00$/, ""));
@@ -203,6 +205,7 @@ export async function RetailOverview({ c }: { c: Case }) {
   const skips = await photoSkips(db, app.id);
   const photoNow = await currentPhotoReview(db, app.id);
   const exc = await creditExceptionFor(db, app.id);
+  const accounts = retailAccountsView(app);
   return (
     <div className="stack">
       {exc && exc.status !== "SUPERSEDED" && <ExceptionBanner e={exceptionView(exc)} heading={app.stage === "TEAM_LEAD_REVIEW" ? "CREDIT SCORE EXCEPTION — SEEDFI LOW SCORE" : "CREDIT SCORE EXCEPTION — REQUIRES ATTENTION"} />}
@@ -272,18 +275,11 @@ export async function RetailOverview({ c }: { c: Case }) {
             </tr>
             <tr>
               <th>Customer repayment account</th>
-              <td>
-                {(() => {
-                  const ra = app.repayment_account as { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null;
-                  if (!ra?.accountNumber) return <span className="muted">Not recorded yet</span>;
-                  return (
-                    <>
-                      <span className="mono">{ra.bankName} · {ra.accountNumber}</span> · {ra.accountName}
-                      {ra.branch || ra.townCity ? <div className="small muted">{[ra.branch, ra.townCity].filter(Boolean).join(", ")}</div> : null}
-                    </>
-                  );
-                })()}
-              </td>
+              <td><RepaymentAccountValue accounts={accounts} /></td>
+            </tr>
+            <tr>
+              <th>Disbursement ledger account</th>
+              <td><LedgerAccountValue accounts={accounts} /></td>
             </tr>
           </tbody>
         </table>
@@ -468,6 +464,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       </div>,
     );
   }
+  body.push(<RetailAccountsSummary key="accounts" app={app} />);
   const prelimOut = b.prelim?.outputs as AffordabilityOutput | undefined;
   const finalOut = b.final?.outputs as AffordabilityOutput | undefined;
   // The approved terms now in force: the first credit approval's assessment, or an accepted lower amount since.

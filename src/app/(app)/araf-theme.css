@@ -976,6 +976,7 @@
 .shell .dk-a2 { background: var(--dk-mint); color: var(--dk-mint-ink); } .shell .dk-a3 { background: var(--dk-sky); color: var(--dk-sky-ink); }
 .shell .dk-who { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .shell .dk-who small { font-size: 12.5px; color: var(--muted); }
+.shell .dk-who small.dk-acct { color: var(--ink-2); font-weight: 600; overflow-wrap: anywhere; }
 .shell .dk-amt { font: 800 17px var(--font-figure); letter-spacing: -0.01em; white-space: nowrap; }
 .shell .dk-chip { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .shell .dk-green { background: var(--dk-mint); color: var(--dk-mint-ink); } .shell .dk-amber { background: var(--dk-sand); color: var(--dk-sand-ink); }
