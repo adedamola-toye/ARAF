@@ -275,14 +275,14 @@ export async function proposeBeneficiary(ctx: Ctx, appId: string, v: VendorInput
 }
 
 /**
- * Verify (or fail) a vendor account. The verifier must hold VENDOR_MANAGER and must not be the person
- * who captured the account. Manual verification records the method and a note (evidence reference).
+ * Verify (or fail) a vendor account. The verifier must hold VENDOR_MANAGER or be a Super Admin, and must
+ * not be the person who captured the account. Manual verification records the method and a note (evidence reference).
  */
 export async function verifyVendorAccount(ctx: Ctx, accountId: string, p: { outcome: "VERIFIED" | "FAILED"; note: string; resolvedAccountName?: string | null }) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
   return withTx(async (tx) => {
-    await requireRole(tx, actor.staffId, ["VENDOR_MANAGER"]);
+    const actorRole = await requireRole(tx, actor.staffId, ["VENDOR_MANAGER", "SUPER_ADMIN"]);
     const acc = (await tx.query("SELECT * FROM vendor_accounts WHERE id = $1 FOR UPDATE", [accountId])).rows[0];
     if (!acc) throw notFound();
     if (acc.created_by === actor.staffId) throw forbidden("The person who captured an account cannot verify it.");
@@ -294,7 +294,7 @@ export async function verifyVendorAccount(ctx: Ctx, accountId: string, p: { outc
     if (p.outcome === "VERIFIED") {
       await tx.query("UPDATE vendors SET verification_status = 'VERIFIED', verified_by = COALESCE(verified_by, $2), verified_at = COALESCE(verified_at, $3), updated_at = $3 WHERE id = $1", [acc.vendor_id, actor.staffId, ctx.now]);
     }
-    await audit(tx, ctx, { action: p.outcome === "VERIFIED" ? "VENDOR_ACCOUNT_VERIFIED" : "VENDOR_ACCOUNT_VERIFICATION_FAILED", actorRole: "VENDOR_MANAGER", reason: p.note.trim(), details: { accountId, vendorId: acc.vendor_id, method: "MANUAL_EVIDENCE", accountLast4: String(acc.account_number).slice(-4) } });
+    await audit(tx, ctx, { action: p.outcome === "VERIFIED" ? "VENDOR_ACCOUNT_VERIFIED" : "VENDOR_ACCOUNT_VERIFICATION_FAILED", actorRole, reason: p.note.trim(), details: { accountId, vendorId: acc.vendor_id, method: "MANUAL_EVIDENCE", accountLast4: String(acc.account_number).slice(-4) } });
   });
 }
 

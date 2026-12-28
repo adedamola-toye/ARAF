@@ -271,7 +271,9 @@ async function s3Retry<T>(fn: () => Promise<T>): Promise<T> {
   throw last instanceof Error ? last : new Error(String(last));
 }
 
-async function copyDocuments(): Promise<{ copied: number; skipped: number; failed: number; bytes: number }> {
+class SourceObjectMissingError extends Error {}
+
+async function copyDocuments(): Promise<{ copied: number; skipped: number; failed: number; bytes: number; unavailable: number }> {
   const srcBucket = requireEnv(wbEnv, "S3_BUCKET", SOURCE_ENV_FILE);
   const dstBucket = requireEnv(arEnv, "S3_BUCKET", TARGET_ENV_FILE);
   const wbS3 = s3Client(wbEnv);
@@ -286,8 +288,13 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
   let copied = 0;
   let skipped = 0;
   let failed = 0;
+  let unavailable = 0;
   let bytes = 0;
   const failures: string[] = [];
+  const missingSource: string[] = [];
+  const existingTargetDocIds = new Set(
+    (await rows(target, "SELECT id FROM documents WHERE id = ANY($1::uuid[])", [docs.map((d) => d.id)])).map((r) => String(r.id)),
+  );
   let done = 0;
   let next = 0;
 
@@ -308,7 +315,16 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
         if (already) {
           skipped++;
         } else {
-          const obj = await s3Retry(() => wbS3.send(new GetObjectCommand({ Bucket: srcBucket, Key: d.storage_key })));
+          let obj;
+          try {
+            obj = await s3Retry(() => wbS3.send(new GetObjectCommand({ Bucket: srcBucket, Key: d.storage_key })));
+          } catch (e) {
+            const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+            if ((status === 404 || status === 403) && existingTargetDocIds.has(d.id)) {
+              throw new SourceObjectMissingError(`${d.storage_key}: object missing in source bucket (already in target database)`);
+            }
+            throw e;
+          }
           const body = Buffer.from(await obj.Body!.transformToByteArray());
           if (body.length !== Number(d.size_bytes)) throw new Error(`size differs from database (${body.length} vs ${d.size_bytes})`);
           const digest = sha256(body);
@@ -331,8 +347,15 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
           bytes += body.length;
         }
       } catch (e) {
-        failed++;
-        if (failures.length < 20) failures.push(`${d.storage_key}: ${e instanceof Error ? e.message : String(e)}`);
+        if (e instanceof SourceObjectMissingError) {
+          // The document was already migrated to the target, but its source object is gone from
+          // the WakeelBoost bucket (typically an old superseded upload). Nothing left to copy.
+          unavailable++;
+          if (missingSource.length < 20) missingSource.push(e.message);
+        } else {
+          failed++;
+          if (failures.length < 20) failures.push(`${d.storage_key}: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       done++;
       if (done % 25 === 0 || done === docs.length) console.log(`  documents ${done}/${docs.length} (copied ${copied}, skipped ${skipped}, failed ${failed})`);
@@ -345,7 +368,11 @@ async function copyDocuments(): Promise<{ copied: number; skipped: number; faile
     console.error("Document copy failures:");
     for (const f of failures) console.error(`  - ${f}`);
   }
-  return { copied, skipped, failed, bytes };
+  if (missingSource.length) {
+    console.warn("Documents already in target with a missing source object (skipped):");
+    for (const f of missingSource) console.warn(`  - ${f}`);
+  }
+  return { copied, skipped, failed, bytes, unavailable };
 }
 
 async function preflight(): Promise<void> {
@@ -783,7 +810,7 @@ async function main(): Promise<void> {
       console.log(`Documents to copy: ${docs[0].n} (${Number(docs[0].bytes).toLocaleString()} bytes)`);
       if (APPLY) {
         const result = await copyDocuments();
-        console.log(`Document copy: ${result.copied} copied, ${result.skipped} already present, ${result.failed} failed.`);
+        console.log(`Document copy: ${result.copied} copied, ${result.skipped} already present, ${result.unavailable} unavailable (already in target), ${result.failed} failed.`);
         if (result.failed > 0) throw new Error("Some documents could not be copied; database migration was not run. Fix the failures and re-run.");
       }
     }

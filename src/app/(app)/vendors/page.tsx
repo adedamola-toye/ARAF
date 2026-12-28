@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
@@ -11,7 +12,8 @@ export const metadata = { title: "Vendor register" };
 export default async function Vendors() {
   const { roles, session } = await requireUser();
   if (!roles.includes("VENDOR_MANAGER") && !roles.includes("SUPER_ADMIN")) redirect("/forbidden");
-  const canVerify = roles.includes("VENDOR_MANAGER");
+  // Super Admin can bootstrap and run the register too; maker-checker (capturer cannot verify) still applies.
+  const canVerify = roles.includes("VENDOR_MANAGER") || roles.includes("SUPER_ADMIN");
   const vendors = (await db.query("SELECT v.*, c.full_name AS created_by_name FROM vendors v LEFT JOIN staff c ON c.id = v.created_by ORDER BY v.verification_status = 'VERIFIED', v.name")).rows;
   const accounts = (
     await db.query(
@@ -24,6 +26,21 @@ export default async function Vendors() {
   return (
     <>
       <PageHeader eyebrow="Operations" title="Approved vendor register" intro="Vendors and their beneficiary accounts. An account can be selected on an application only when it is active and verified by a different officer from the one who captured it. Changes after approval trigger revalidation and re-approval." />
+      {institutions.length === 0 && (
+        <div className="alert alert-warn" role="status" style={{ marginBottom: 12 }}>
+          No banks or microfinance banks are loaded yet, so a vendor or dealer account cannot be registered.{" "}
+          {roles.includes("SUPER_ADMIN") ? (
+            <Link href="/admin/institutions">Import the institution directory</Link>
+          ) : (
+            "Ask a Super Admin to import the institution directory (Administration → Banks and microfinance banks)."
+          )}
+        </div>
+      )}
+      {vendors.length === 0 && (
+        <div className="alert alert-info" role="status" style={{ marginBottom: 12 }}>
+          No approved vendors or dealers are in the register yet, so initiators have nothing to select on a request. Register one below; a different officer must verify its account.
+        </div>
+      )}
       {canVerify && (
         <details className="card">
           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Register a vendor</summary>

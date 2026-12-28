@@ -77,16 +77,24 @@ describe("Insurance desk", () => {
     expect((await db.query("SELECT stage FROM applications WHERE id = $1", [id])).rows[0].stage).not.toBe("OFFER_PREPARATION");
   });
 
-  it("only requests that reach insurance from the 15 Dec 2026 00:00 Lagos cutover go on the desk; older cases stay on the old flow", async () => {
+  it("keeps requests that reached offer preparation before the cutover on the desk until insurance is confirmed", async () => {
     const { deskInsuranceState } = await import("@/server/domain/insurance");
     const start = (await db.query("SELECT desk_start_at FROM insurance_settings WHERE id = 1")).rows[0].desk_start_at as Date;
     const old = await approved();
     await db.query("UPDATE tasks SET entered_at = $2 WHERE application_id = $1 AND stage = 'OFFER_PREPARATION'", [old, new Date(new Date(start).getTime() - 1000)]);
-    expect(await onInsuranceDesk(db, old)).toBe(false);
-    expect((await deskInsuranceState(db, old)).byDesk).toBe(false);
-    expect((await insuranceDeskQueue(db)).map((r) => r.id)).not.toContain(old);
+    expect(await onInsuranceDesk(db, old)).toBe(true);
+    expect((await deskInsuranceState(db, old)).byDesk).toBe(true);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).toContain(old);
     const oldApp = (await db.query("SELECT * FROM applications WHERE id = $1", [old])).rows[0];
-    expect(await missingRequired(db, oldApp)).not.toContain("Takaful insurance confirmed by the Insurance desk");
+    expect(await missingRequired(db, oldApp)).toContain("Takaful insurance confirmed by the Insurance desk");
+
+    const rm = await ctxFor("rm.bola@altbank.ng");
+    await expect(uploadDocument(rm, { applicationId: old, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "t.pdf", data: makePdf("t") })).rejects.toThrow();
+    const desk = await ctxFor(DESK);
+    await uploadDocument(desk, { applicationId: old, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    await setClosingConfirmation(desk, old, "INSURANCE_TRANSACTIONS", true);
+    expect(await onInsuranceDesk(db, old)).toBe(false);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).not.toContain(old);
 
     const current = await approved();
     expect(await onInsuranceDesk(db, current)).toBe(true);
@@ -231,28 +239,24 @@ describe("Insurance desk start (12am WAT, 15 December 2026)", () => {
   const approvedBeforeStart = async (id: string) =>
     db.query("UPDATE tasks SET entered_at = $2 WHERE application_id = $1 AND stage = 'OFFER_PREPARATION'", [id, new Date(INSURANCE_DESK_START.getTime() - 60_000)]);
 
-  it("requests approved before the start leave the desk and keep the earlier manual process; later ones stay on the desk", async () => {
+  it("requests that reached offer preparation before the start are still handled by the desk, not the RM", async () => {
     expect(INSURANCE_DESK_START.toISOString()).toBe("2026-12-14T23:00:00.000Z"); // 12am WAT, 15 December 2026
     const before = await approved();
     const after = await approved();
     await approvedBeforeStart(before);
-    expect((await insuranceDeskQueue(db)).map((r) => r.id)).toEqual([after]);
-    expect(await onInsuranceDesk(db, before)).toBe(false);
-    expect((await deskInsuranceState(db, before)).byDesk).toBe(false);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).toEqual([before, after]);
+    expect(await onInsuranceDesk(db, before)).toBe(true);
+    expect((await deskInsuranceState(db, before)).byDesk).toBe(true);
     expect((await deskInsuranceState(db, after)).byDesk).toBe(true);
 
-    // The earlier request: the Insurance desk cannot confirm it; the RM uploads the evidence and confirms, as before.
-    const desk = await ctxFor(DESK);
-    await expect(uploadDocument(desk, { applicationId: before, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "t.pdf", data: makePdf("t") })).rejects.toThrow();
-    await expect(setClosingConfirmation(desk, before, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow();
     const rm = await ctxFor("rm.bola@altbank.ng");
-    await uploadDocument(rm, { applicationId: before, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
-    await setClosingConfirmation(rm, before, "INSURANCE_TRANSACTIONS", true);
-    const app = (await db.query("SELECT * FROM applications WHERE id = $1", [before])).rows[0];
-    expect(await missingRequired(db, app)).not.toContain("Takaful insurance confirmed by the Insurance desk");
-    expect((await insuranceDeskQueue(db, { done: true })).map((r) => r.id)).not.toContain(before);
-
-    // The later request: still the desk's, and the RM still cannot confirm it.
+    await expect(uploadDocument(rm, { applicationId: before, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "t.pdf", data: makePdf("t") })).rejects.toThrow();
+    await expect(setClosingConfirmation(rm, before, "INSURANCE_TRANSACTIONS", true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const desk = await ctxFor(DESK);
+    await uploadDocument(desk, { applicationId: before, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    await setClosingConfirmation(desk, before, "INSURANCE_TRANSACTIONS", true);
+    expect((await insuranceDeskQueue(db)).map((r) => r.id)).toEqual([after]);
+    expect((await insuranceDeskQueue(db, { done: true })).map((r) => r.id)).toContain(before);
     await expect(setClosingConfirmation(rm, after, "INSURANCE_TRANSACTIONS", true)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

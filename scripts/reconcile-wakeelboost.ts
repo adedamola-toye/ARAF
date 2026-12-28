@@ -14,6 +14,7 @@
  *
  * Env: ARAF .env, WB .env.wakeelboost-prod (override with ARAF_ENV_FILE / WB_ENV_FILE).
  */
+import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -922,6 +923,21 @@ async function main() {
   const wOnly = wApps.filter((r) => !aById.has(r.id));
   const shared = aApps.filter((r) => wById.has(r.id));
   console.log(`ARAF WB ${aApps.length} | WB ${wApps.length} | shared ${shared.length} | ARAF-only ${aOnly.length} | WB-only ${wOnly.length}`);
+
+  // Copy WakeelBoost-only cases (and their missing documents) into ARAF. The merge script is the
+  // single implementation for this direction; run it with the same env files and apply mode.
+  if (wOnly.length > 0) {
+    console.log(`Delegating ${wOnly.length} WakeelBoost-only case(s) to scripts/migrate-wakeelboost.ts --incremental...`);
+    const args = [path.resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs"), path.resolve(process.cwd(), "scripts/migrate-wakeelboost.ts"), "--incremental"];
+    if (APPLY) args.push("--apply");
+    if (SKIP_DOCS) args.push("--skip-docs");
+    const res = spawnSync(process.execPath, args, {
+      stdio: "inherit",
+      env: { ...process.env, ARAF_ENV_FILE: ARAF_ENV, WB_ENV_FILE: WB_ENV },
+    });
+    if (res.error) throw res.error;
+    if (res.status !== 0) throw new Error(`WakeelBoost -> ARAF migration failed (exit ${res.status ?? "unknown"})`);
+  }
 
   // Preflight: refs of ARAF-only must not collide in WB.
   const wRefs = new Set(wApps.map((r) => r.ref));

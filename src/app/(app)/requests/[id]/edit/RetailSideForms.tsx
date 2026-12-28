@@ -51,6 +51,11 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions, 
       <p className="small muted" style={{ margin: 0 }}>
         Use this when the vendor or its account is not yet in the register. The account stays pending until a vendor register officer verifies it; selecting a bank does not approve an account.
       </p>
+      {institutions.length === 0 && (
+        <p className="alert alert-warn" role="status" style={{ margin: 0 }}>
+          No banks or microfinance banks are loaded yet, so a new dealer or vendor account cannot be captured. Ask a Super Admin to import the institution directory under Administration → Banks and microfinance banks.
+        </p>
+      )}
       <div className="field">
         <label htmlFor="nb-vendor">Existing vendor (optional)</label>
         <SearchSelect id="nb-vendor" value={vendorId} onChange={setVendorId} options={vendors} placeholder="Search vendors, or leave empty for a new vendor" />
@@ -87,7 +92,7 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions, 
         </div>
       </div>
       <div>
-        <SubmitButton className="btn">Capture vendor account for verification</SubmitButton>
+        <SubmitButton className="btn" disabled={institutions.length === 0}>Capture vendor account for verification</SubmitButton>
       </div>
     </ActionForm>
   );

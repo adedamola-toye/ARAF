@@ -461,6 +461,18 @@ function VendorScreen({ f, set, setM }: { f: FormBag; set: (k: string) => (e: Re
       />
       <input className={s.search} placeholder={asset ? "Search approved dealers" : "Search approved vendors"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search approved vendors" />
       {(fe("vendorId") || fe("vendorAccountId")) && <span className={s.err}>{fe("vendorId") ?? fe("vendorAccountId")}</span>}
+      {f.props.vendors.length === 0 && (
+        <p className="small muted" role="status" style={{ margin: "14px 0 0" }}>
+          No approved {asset ? "dealers" : "vendors"} are in the register yet. Request a new {asset ? "dealer" : "vendor"} below, or ask a vendor register officer to add one.
+        </p>
+      )}
+      {f.props.vendors.length > 0 && cards.length === 0 && (
+        <p className="small muted" role="status" style={{ margin: "14px 0 0" }}>
+          {q.trim()
+            ? `No approved ${asset ? "dealers" : "vendors"} match “${q.trim()}”.`
+            : `Approved ${asset ? "dealers" : "vendors"} exist, but none has an active beneficiary account yet. Ask a vendor register officer to activate and verify an account.`}
+        </p>
+      )}
       <div className={s.opts} style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", marginTop: 14 }}>
         {cards.map(({ v, a }) => {
           const on = t.vendorId === v.vendorId && t.vendorAccountId === a.id;

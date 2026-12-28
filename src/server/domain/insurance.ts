@@ -181,8 +181,8 @@ export async function insuranceInstruction(
   };
 }
 
-/** Stages that end a request without disbursement: nothing is left for the Insurance desk. */
-const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED"];
+/** Stages that end a request: nothing is left for the Insurance desk. */
+const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"];
 
 /** First time the request reached the insurance stage (offer preparation). */
 export async function insuranceStageEnteredAt(q: Db, appId: string): Promise<Date | null> {
@@ -195,32 +195,29 @@ export async function insuranceStageEnteredAt(q: Db, appId: string): Promise<Dat
   return r?.at ?? null;
 }
 
-/** Whether the Insurance desk handles this request: the instruction is on and it reached insurance at/after cutover. */
+/** Whether the Insurance desk handles this request: the instruction is on and it has reached insurance (offer preparation). */
 export async function insuranceDeskApplies(q: Db, appId: string, s?: InsuranceSettings | null): Promise<boolean> {
   const settings = s === undefined ? await insuranceSettings(q) : s;
   if (!settings?.enabled) return false;
-  const entered = await insuranceStageEnteredAt(q, appId);
-  return !!entered && new Date(entered).getTime() >= new Date(settings.desk_start_at).getTime();
+  return !!(await insuranceStageEnteredAt(q, appId));
 }
 
 /**
- * The Insurance desk started at 12am (WAT) on 15 December 2026. Only requests whose final approval came on or after
- * that moment go to the desk; requests approved earlier keep the earlier manual process (the RM uploads the payment
- * evidence and confirms the insurance at offer preparation). Nothing recorded before the start is deleted.
+ * The Insurance desk started at 12am (WAT) on 15 December 2026. Every pending request that has reached offer
+ * preparation is handled by the desk, including requests approved before that moment and requests that re-entered
+ * offer preparation after a correction. Nothing recorded before the start is deleted.
  */
 export const INSURANCE_DESK_START = new Date("2026-12-14T23:00:00.000Z");
 
-/** Whether this request's insurance is the Insurance desk's: the instruction is on and final approval came after the start. */
-export async function handledByDesk(q: Db, appId: string): Promise<boolean> {
+/** Whether this request's insurance is the Insurance desk's: the instruction is on. */
+export async function handledByDesk(q: Db, _appId: string): Promise<boolean> {
   const s = await insuranceSettings(q);
-  if (!s?.enabled) return false;
-  const at = await insuranceStageEnteredAt(q, appId);
-  return !at || new Date(at).getTime() >= new Date(s.desk_start_at).getTime();
+  return !!s?.enabled;
 }
 
 /**
- * The Insurance desk: every request that has had final approval (it reached offer preparation) on or after the desk's
- * start, was not stopped, and whose Takaful insurance has not yet been confirmed. One queue for all products, oldest first.
+ * The Insurance desk: every live request that has reached offer preparation and whose Takaful insurance has not yet
+ * been confirmed. One queue for all products, oldest first.
  */
 export async function insuranceDeskQueue(
   q: Db,
@@ -247,10 +244,10 @@ export async function insuranceDeskQueue(
          LEFT JOIN staff i ON i.id = a.initiator_id
          LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
          LEFT JOIN staff cs ON cs.id = c.confirmed_by
-        WHERE a.stage <> ALL($1::text[]) AND q.queued_at >= $3::timestamptz AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
+        WHERE a.stage <> ALL($1::text[]) AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
         ORDER BY ${opts.done ? "c.confirmed_at DESC" : "q.queued_at ASC"}
         LIMIT $2`,
-      [STOPPED, opts.limit ?? 200, s.desk_start_at],
+      [STOPPED, opts.limit ?? 200],
     )
   ).rows;
 }
@@ -279,8 +276,8 @@ export async function insuranceDeskEntry(q: Db, appId: string) {
            LEFT JOIN staff i ON i.id = a.initiator_id
            LEFT JOIN closing_confirmations c ON c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS'
            LEFT JOIN staff cs ON cs.id = c.confirmed_by
-          WHERE a.id = $1 AND q.queued_at >= $2::timestamptz`,
-        [appId, s.desk_start_at],
+          WHERE a.id = $1`,
+        [appId],
       )
     ).rows[0] ?? null
   );
@@ -293,9 +290,8 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
   const r = await q.query(
     `SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage <> ALL($2::text[])
         AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')
-        AND (SELECT min(t.entered_at) FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION') >= $3::timestamptz
         AND NOT EXISTS (SELECT 1 FROM closing_confirmations c WHERE c.application_id = a.id AND c.code = 'INSURANCE_TRANSACTIONS')`,
-    [appId, STOPPED, s.desk_start_at],
+    [appId, STOPPED],
   );
   return !!r.rowCount;
 }
@@ -307,14 +303,9 @@ export async function onInsuranceDesk(q: Db, appId: string): Promise<boolean> {
  * receives the prompt and treats it.
  */
 export async function promptInsurance(tx: Tx, appId: string, now: Date) {
-  // Requests approved before the desk's start keep the earlier manual process: no desk prompt.
   if (!(await handledByDesk(tx, appId))) return;
   const s = await insuranceSettings(tx);
   if (!s?.enabled) return;
-  // A request that reached offer preparation before the cutover stays on the old flow, even if reopened later.
-  const entered = await insuranceStageEnteredAt(tx, appId);
-  const cutover = new Date(s.desk_start_at).getTime();
-  if ((entered ? Math.min(new Date(entered).getTime(), now.getTime()) : now.getTime()) < cutover) return;
   const app = (
     await tx.query<{
       ref: string;

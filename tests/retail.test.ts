@@ -27,7 +27,7 @@ import { docLabel, removeDocument, uploadDocument } from "@/server/domain/docume
 import { caseAccess } from "@/server/domain/access";
 import { recordRepayment, closeFacility, facilityPosition, recordServicingAction } from "@/server/domain/retail-ops";
 import { walletDay, walletMonth } from "@/server/domain/wallet";
-import { verifyVendorAccount, proposeBeneficiary } from "@/server/domain/vendors";
+import { verifyVendorAccount, proposeBeneficiary, registerVendor } from "@/server/domain/vendors";
 import { bvnError, phoneError } from "@/server/domain/retail-data";
 import { createSubmittedCase, driveToOffer, driveToClosed } from "@/server/demo/scenario";
 import { grantRole, revokeRole, adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
@@ -623,6 +623,20 @@ describe("form validation", () => {
     expect(r.fieldErrors.vendorAccountId).toBeUndefined();
     expect(r.beneficiary!.institutionName).toMatch(/Synthetic Commercial Bank/);
     expect(r.beneficiary!.accountNumber).toBe("0987654321");
+  });
+
+  it("Super Admin can bootstrap the vendor register, still under maker-checker", async () => {
+    await vf();
+    const inst = (await db.query("SELECT id FROM financial_institutions WHERE code = 'DEMO-001'")).rows[0].id;
+    const maker = await ctxFor("superadmin@altbank.ng");
+    const checker = await ctxFor("paul.toje@altbank.ng");
+    const { accountId } = await registerVendor(maker, { name: "Admin Dealer Ltd", email: "dealer@admindel.example", institutionId: inst, accountNumber: "0777777777", accountName: "ADMIN DEALER LTD" });
+    await expect(verifyVendorAccount(maker, accountId, { outcome: "VERIFIED", note: "self verification" })).rejects.toThrow(/cannot verify/);
+    await verifyVendorAccount(checker, accountId, { outcome: "VERIFIED", note: "Bank confirmation letter ref BL-77" });
+    const row = (await db.query("SELECT verification_status FROM vendor_accounts WHERE id = $1", [accountId])).rows[0];
+    expect(row.verification_status).toBe("VERIFIED");
+    const event = (await db.query("SELECT actor_role FROM audit_events WHERE action = 'VENDOR_ACCOUNT_VERIFIED' AND details->>'accountId' = $1", [accountId])).rows[0];
+    expect(event.actor_role).toBe("SUPER_ADMIN");
   });
 });
 

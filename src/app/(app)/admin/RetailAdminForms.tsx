@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { DigitsInput, SearchSelect, type SearchOption } from "@/components/inputs";
@@ -63,6 +64,12 @@ export function InstitutionImport() {
 export function VendorRegisterForm({ institutions }: { institutions: SearchOption[] }) {
   const [inst, setInst] = useState("");
   const [acct, setAcct] = useState("");
+  if (!institutions.length)
+    return (
+      <div className="alert alert-warn" role="status">
+        No banks or microfinance banks are loaded yet. A Super Admin must <Link href="/admin/institutions">import the institution directory</Link> before a dealer or vendor can be registered.
+      </div>
+    );
   return (
     <ActionForm action={registerVendorAction} resetOnSuccess>
       <input type="hidden" name="institutionId" value={inst} />
