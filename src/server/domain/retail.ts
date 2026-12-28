@@ -597,8 +597,10 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
     const p = await preliminaryFor(q, app, rules, data, docs);
     statement = p.statement;
     // Not yet read (or being read) does not stop the RM pressing Submit: submission sends the statements for
-    // analysis and waits for the result (submission-hold). Anything else about the statements does.
-    const waiting = statement?.state === "NOT_STARTED" || statement?.state === "READING";
+    // analysis and waits for the result (submission-hold). A vendor-side processing failure that submitting again
+    // can retry is treated the same way, so the RM is not locked out after a failed analysis. Anything else about
+    // the statements does.
+    const waiting = statement?.state === "NOT_STARTED" || statement?.state === "READING" || (statement?.state === "NEEDS_ATTENTION" && !!statement.retryable);
     const sb = statement && !waiting ? statementBlocker(statement) : null;
     if (sb) blockers.push(sb);
     else if (!waiting) preliminary = computeAffordability(snap, p.input);

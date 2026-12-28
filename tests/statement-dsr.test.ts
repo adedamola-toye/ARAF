@@ -142,6 +142,17 @@ describe("ARAF calculates affordability from the bank statements", () => {
     expect(row.analysis_hold).toBeNull();
     expect(await memos(id)).toBe(0);
     expect((await notes(id)).some((x) => /Back to you/.test(x.title))).toBe(true);
+
+    // A vendor-side processing failure does not lock the RM out: submitting again retries the same statements.
+    const r = await retailReadiness(db, id, new Date());
+    expect(r.statement?.state).toBe("NEEDS_ATTENTION");
+    expect(r.statement?.retryable).toBe(true);
+    expect(r.blockers.join(" ")).not.toMatch(/bank statement/i);
+    const again = await submitApplication(rm, id, randomUUID());
+    expect(again.message).toMatch(/ARAF is analysing the bank statements/);
+    expect((await appRow(id)).analysis_hold.state).toBe("ANALYSING");
+    const runs = (await db.query<{ version: number }>("SELECT version FROM fi_analyses WHERE application_id = $1 ORDER BY version", [id])).rows;
+    expect(runs.map((x) => x.version)).toEqual([1, 2]);
   });
 
   it("after a partly completed analysis, replacing the unreadable statement lets the RM submit again for a fresh analysis", async () => {

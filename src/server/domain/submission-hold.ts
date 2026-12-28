@@ -59,8 +59,10 @@ export async function holdForAnalysis(tx: Tx, ctx: Ctx, app: HoldApp, input: { k
   // "READING" only waits when an analysis is genuinely in flight; a finished analysis that could not read every
   // statement is not still reading, so a changed statement set starts a fresh analysis instead of waiting forever.
   const running = st.state === "READING" ? (await tx.query<{ id: string }>("SELECT id FROM fi_analyses WHERE application_id = $1 AND status IN ('QUEUED','PROCESSING') ORDER BY version DESC LIMIT 1", [app.id])).rows[0] ?? null : null;
-  // Every submission is analysed, even when these statements were analysed before.
-  const analyse = st.state === "NOT_STARTED" || st.state === "READY" || (st.state === "READING" && !running);
+  // Every submission is analysed, even when these statements were analysed before. A vendor-side processing
+  // failure is retried on the next submission instead of blocking the RM with the same statements.
+  const retryable = st.state === "NEEDS_ATTENTION" && !!st.retryable;
+  const analyse = st.state === "NOT_STARTED" || st.state === "READY" || retryable || (st.state === "READING" && !running);
   if (!analyse && !running) throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
   // Affordability is decided by the new analysis, so an earlier result does not stop the submission here.
   const fromEarlier = new Set([...(r.preliminary?.blockedReasons ?? []), ...(r.preliminary?.checks.filter((c) => !c.pass).map((c) => c.rule) ?? [])]);
@@ -105,12 +107,15 @@ export async function analysisFinished(tx: Tx, appId: string, analysisId: string
     });
   };
   if (status !== "COMPLETED") {
+    const retryable = status === "FAILED" ? await (await import("./statement-dsr")).retryableAnalysisFailure(tx, analysisId) : false;
     await back(
       status === "REQUIRES_VERIFICATION"
         ? "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then submit again."
         : status === "PARTIALLY_COMPLETED"
           ? "ARAF could read only some of the bank statements. Replace the ones it could not read, then submit again."
-          : "ARAF could not read the bank statements. Check they are the customer's statements in PDF, then submit again.",
+          : retryable
+            ? "ARAF could not process the bank statements this time. Submit the request again to retry the analysis."
+            : "ARAF could not read the bank statements. Check they are the customer's statements in PDF, then replace them and submit again.",
     );
     return;
   }
