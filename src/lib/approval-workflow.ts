@@ -216,7 +216,7 @@ export function defaultDefinition(family: Family): WorkflowDefinition {
       routes: { standard: [card("BUSINESS_ENDORSEMENT"), card("MO_HEAD_REVIEW"), ...TAIL_STANDARD.map((s) => card(s))], nonDbc: NON_DBC.map((s) => card(s)) },
       creditBands: clone(DEFAULT_CREDIT_BANDS),
     };
-  return fromV1Retail([card("TEAM_LEAD_REVIEW"), card("HRS_REVIEW"), card("HEAD_OF_UNIT_APPROVAL", { followProductConfig: true })], [card("TEAM_LEAD_REVIEW")], clone(DEFAULT_CREDIT_BANDS));
+  return fromV1Retail([card("BUSINESS_ENDORSEMENT"), card("TEAM_LEAD_REVIEW"), card("HRS_REVIEW"), card("HEAD_OF_UNIT_APPROVAL", { followProductConfig: true })], [card("BUSINESS_ENDORSEMENT"), card("TEAM_LEAD_REVIEW")], clone(DEFAULT_CREDIT_BANDS));
 }
 
 function fromV1Retail(standard: RouteStage[], cx: RouteStage[], bands: CreditBand[], unitHeadFirst = false): WorkflowDefinition {
