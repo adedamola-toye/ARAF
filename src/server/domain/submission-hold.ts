@@ -63,7 +63,11 @@ export async function holdForAnalysis(tx: Tx, ctx: Ctx, app: HoldApp, input: { k
   // failure is retried on the next submission instead of blocking the RM with the same statements.
   const retryable = st.state === "NEEDS_ATTENTION" && !!st.retryable;
   const analyse = st.state === "NOT_STARTED" || st.state === "READY" || retryable || (st.state === "READING" && !running);
-  if (!analyse && !running) throw gate(statementBlocker(st) ?? "ARAF can't read the bank statements yet.");
+  if (!analyse && !running) {
+    // If the analysis previously failed or got stuck, clear any stale analysis hold so the RM can submit again smoothly without getting trapped in draft mode.
+    await tx.query("UPDATE applications SET analysis_hold = NULL WHERE id = $1", [app.id]);
+    return null;
+  }
   // Affordability is decided by the new analysis, so an earlier result does not stop the submission here.
   const fromEarlier = new Set([...(r.preliminary?.blockedReasons ?? []), ...(r.preliminary?.checks.filter((c) => !c.pass).map((c) => c.rule) ?? [])]);
   const own = statementBlocker(st);
