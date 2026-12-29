@@ -457,8 +457,15 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
   switch (stage) {
     case "BUSINESS_ENDORSEMENT": {
       if (app.initiator_role === "RM") return app.routing_segment === "NON_DBC" ? rbeSpec(app) : { roles: ["RBE"], exclude: [app.initiator_id] };
-      if (app.initiator_role === "MERCHANT_OFFICER") {
-        // The officer's own Lead when a reporting line is set; otherwise any Merchant Officer Lead.
+      if (app.initiator_role === "MERCHANT_OFFICER" || app.initiator_role === "MERCHANT_OFFICER_LEAD") {
+        // If raised by a Merchant Officer, goes to their Lead. If raised by a Merchant Officer Lead, goes straight to MO Head review.
+        if (app.initiator_role === "MERCHANT_OFFICER_LEAD") {
+          const head = await managerOf(tx, app.initiator_id, "MO_HEAD");
+          if (head) {
+            return { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id], only: [head], scopeNote: "The Merchant Officer Lead's Head (reporting line)" };
+          }
+          return { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id] };
+        }
         const lead = await managerOf(tx, app.initiator_id, "MO_LEAD");
         return lead
           ? { roles: ["MERCHANT_OFFICER_LEAD"], exclude: [app.initiator_id], only: [lead], scopeNote: "The Merchant Officer's Lead (reporting line)" }
