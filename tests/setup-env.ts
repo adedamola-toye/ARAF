@@ -11,6 +11,7 @@ process.env.OFFER_PDF_CONVERTER = "none";
 // Tests never call live providers, whatever the local .env holds; they substitute test doubles instead.
 process.env.SEEDFI_ENABLED = "false";
 process.env.SEEDFI_API_KEY = "";
+process.env.PERICULUM_ENABLED = "false";
 process.env.PAYSTACK_ENABLED = "false";
 process.env.PAYSTACK_SECRET_KEY = "";
 process.env.PAYSTACK_TEST_MODE = "false";

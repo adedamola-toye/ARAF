@@ -20,8 +20,7 @@ import { caseLink, simpleEmail } from "../notify/templates";
 import { notify, notifyRoleHolders } from "./notifications";
 import { holdsRole } from "./access";
 import { isEnabled } from "./switches";
-import { chooseAssignee, type AppRow } from "./assignment";
-import { STAGE_LABELS } from "./stages";
+import type { AppRow } from "./assignment";
 
 export type CheckOutcome = "GO" | "WARN" | "FIX" | "EXCEPTED" | "PENDING" | "NOT_AVAILABLE";
 export interface ReviewCheck {
@@ -248,17 +247,17 @@ async function liveAnswers(q: Db, appId: string): Promise<Map<string, { text: st
  */
 const running = new Set<string>();
 
-export async function runAutoReview(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger, opts: { mayReturn?: boolean } = {}): Promise<{ verdict: Verdict; message: string } | null> {
+export async function runAutoReview(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger): Promise<{ verdict: Verdict; message: string } | null> {
   if (app.workflow !== "RETAIL" || !(await isEnabled(tx, "ARAF_AUTO_REVIEW"))) return null;
   running.add(app.id);
   try {
-    return await review(tx, ctx, app, trigger, opts.mayReturn ?? true);
+    return await review(tx, ctx, app, trigger);
   } finally {
     running.delete(app.id);
   }
 }
 
-async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger, mayReturn: boolean): Promise<{ verdict: Verdict; message: string }> {
+async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger): Promise<{ verdict: Verdict; message: string }> {
   const sys = systemCtx(ctx.now);
   const prev = await latestReview(tx, app.id);
   let periculum: Periculum = "NOT_AVAILABLE";
@@ -271,15 +270,10 @@ async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger, mayReturn
   const runNo = (prev?.run_no ?? 0) + 1;
   if (prev) await tx.query("UPDATE intelligence_reviews SET superseded_at = $2 WHERE application_id = $1 AND superseded_at IS NULL", [app.id, ctx.now]);
 
-  // Return to the RM only while nobody has acted on the request since it was (re)submitted.
+  // ARAF Intelligence flags points; it never sends a submitted request back to the initiator queue. The reviewer
+  // decides whether to proceed or return the request for correction.
   const openTask = (await tx.query<{ id: string; stage: string; assignee_id: string | null; assignee_role: string }>("SELECT id, stage, assignee_id, assignee_role FROM tasks WHERE application_id = $1 AND status = 'OPEN' ORDER BY seq DESC LIMIT 1", [app.id])).rows[0];
-  let untouched = !!openTask && openTask.stage !== "INITIATOR_CORRECTION" && openTask.stage !== "DRAFT";
-  if (untouched && trigger === "PERICULUM" && prev) {
-    const acted = await tx.query("SELECT 1 FROM decisions WHERE application_id = $1 AND created_at > $2 AND invalidated_at IS NULL LIMIT 1", [app.id, prev.created_at]);
-    untouched = !acted.rowCount;
-  }
-  // After a person returned the request and the RM resubmitted, it goes back to that person: ARAF flags, never returns.
-  const returning = r.verdict === "FIX" && untouched && mayReturn;
+  const returning = false;
   const review = (
     await tx.query<ReviewRow>(
       `INSERT INTO intelligence_reviews (application_id, version_id, run_no, trigger, verdict, checks, items, findings, periculum, returned, created_at)
@@ -300,11 +294,8 @@ async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger, mayReturn
   const toJustify = r.items.filter((i) => i.kind === "JUSTIFY" && !answers.has(i.key));
   const fixes = r.items.filter((i) => i.kind === "FIX");
   let message: string;
-  if (returning) {
-    await systemReturn(tx, sys, app, openTask!, `ARAF Intelligence review: fix before resubmitting. ${fixes.map((f, i) => `${i + 1}) ${f.title}: ${f.detail}`).join(" ")}`);
-    message = `ARAF Intelligence returned the request to you to fix ${fixes.length} point${fixes.length === 1 ? "" : "s"}. Fix and resubmit, or ask the Unit Head for an exception.`;
-  } else if (r.verdict === "FIX") {
-    message = mayReturn ? "ARAF Intelligence flagged points to fix after the review had started; the reviewers have been told." : "ARAF Intelligence flagged points for the reviewer; the request has gone back to the person who returned it.";
+  if (r.verdict === "FIX") {
+    message = `ARAF Intelligence flagged ${fixes.length} point${fixes.length === 1 ? "" : "s"} for the reviewer. The request continues; the reviewer decides whether to proceed or return it to you.`;
     for (const to of [app.initiator_id, openTask?.assignee_id].filter((x): x is string => !!x))
       await notify(tx, ctx.now, { recipientId: to, kind: "INTELLIGENCE_REVIEW", title: `ARAF Intelligence: points to fix · ${app.ref}`, body: fixes.map((f) => f.title).join("; "), applicationId: app.id, link: `/requests/${app.id}?tab=intelligence`, dedupeKey: `intel:${review.id}:${to}` });
   } else if (toJustify.length) {
@@ -327,34 +318,6 @@ async function review(tx: Tx, ctx: Ctx, app: AppRow, trigger: Trigger, mayReturn
   return { verdict: r.verdict, message };
 }
 
-/** A return recorded as ARAF Intelligence (no staff member): the RM corrects and resubmits as for any return. */
-async function systemReturn(tx: Tx, sys: Ctx, app: AppRow, task: { id: string; stage: string; assignee_id: string | null; assignee_role: string }, reason: string) {
-  const { moveTo } = await import("./workflow");
-  const c = await tx.query<{ id: string }>(
-    `INSERT INTO corrections (application_id, parent_id, from_stage, from_assignee_id, from_role, to_stage, reason, requested_by, baseline_version_id, baseline_reports, created_at, recipient_id)
-     VALUES ($1,NULL,$2,$3,$4,'INITIATOR_CORRECTION',$5,NULL,$6,'[]',$7,$8) RETURNING id`,
-    [app.id, task.stage, task.assignee_id, task.assignee_role, reason, app.current_version_id, sys.now, app.initiator_id],
-  );
-  app.active_correction_id = c.rows[0].id;
-  // A correction restarts the review chain: a reviewer's earlier "do not concur" must not block it after rework.
-  await (await import("./credit-exception")).reopenReviewerAcknowledgements(tx, sys, app.id);
-  await tx.query("UPDATE tasks SET status = 'COMPLETED', completed_at = $2, completed_by = NULL, outcome = 'RETURNED_BY_ARAF_INTELLIGENCE' WHERE id = $1", [task.id, sys.now]);
-  await audit(tx, sys, { action: "CORRECTION_REQUESTED", actorRole: "SYSTEM", applicationId: app.id, stage: task.stage as never, reason, details: { correctionId: c.rows[0].id, toStage: "INITIATOR_CORRECTION", by: "ARAF Intelligence" } });
-  const chosen = await chooseAssignee(tx, app, "INITIATOR_CORRECTION");
-  await moveTo(tx, sys, app, "INITIATOR_CORRECTION", chosen, reason);
-  await notify(tx, sys.now, { recipientId: app.initiator_id, kind: "CORRECTION_REQUESTED", title: `Returned by ARAF Intelligence · ${app.ref}`, body: reason, applicationId: app.id, link: `/requests/${app.id}?tab=intelligence`, dedupeKey: `intel-return:${c.rows[0].id}` });
-  const rm = (await tx.query<{ email: string }>("SELECT email FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
-  if (rm)
-    await enqueueEmail(tx, sys.now, {
-      kind: "INTELLIGENCE_REVIEW",
-      dedupeKey: `intel-return:${c.rows[0].id}`,
-      applicationId: app.id,
-      to: [rm.email],
-      subject: `Returned to fix: ${app.ref}`,
-      text: simpleEmail([`ARAF Intelligence reviewed ${app.ref} (${app.customer_name ?? "customer"}) and returned it to you from ${STAGE_LABELS[task.stage as keyof typeof STAGE_LABELS] ?? task.stage}.`, "", reason, "", `Fix and resubmit, or ask the Unit Head for an exception: ${caseLink(app.id)}?tab=intelligence`]),
-    });
-}
-
 /** The statement analysis ARAF started has finished: update the review if one is waiting for it. */
 export async function reviewAfterAnalysis(tx: Tx, appId: string, now: Date) {
   // An analysis that finishes at once (reused statements) is picked up by the review that started it.
@@ -363,9 +326,7 @@ export async function reviewAfterAnalysis(tx: Tx, appId: string, now: Date) {
   if (!prev || prev.periculum !== "PENDING") return;
   const { lockApp, persistApp } = await import("./workflow");
   const app = await lockApp(tx, appId);
-  // If the request is back with a reviewer after a person returned it, ARAF flags only (the same rule as on resubmission).
-  const last = (await tx.query<{ requested_by: string | null }>("SELECT requested_by FROM corrections WHERE application_id = $1 AND resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT 1", [appId])).rows[0];
-  await runAutoReview(tx, systemCtx(now), app, "PERICULUM", { mayReturn: !last?.requested_by });
+  await runAutoReview(tx, systemCtx(now), app, "PERICULUM");
   await persistApp(tx, app, now);
 }
 

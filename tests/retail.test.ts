@@ -21,7 +21,7 @@ import { passRetailCreditChecks,
 } from "@/server/demo/retail-scenario";
 import { configGaps, INITIAL_PRODUCT_CONFIGS, proposeProductConfig, decideProductConfig, effectiveConfig, gapsBlocking, productConfigSchema } from "@/server/domain/products";
 import { computeAffordability, rulesSnapshot } from "@/server/domain/affordability";
-import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, decideException, withdrawApplication, recordFinalAssessment } from "@/server/domain/retail";
+import { createRetailDraft, saveRetailDraft, retailReadiness, requestException, decideException, withdrawApplication, recordFinalAssessment, expireStaleDrafts } from "@/server/domain/retail";
 import { submitApplication } from "@/server/domain/workflow";
 import { docLabel, removeDocument, uploadDocument } from "@/server/domain/documents";
 import { caseAccess } from "@/server/domain/access";
@@ -829,6 +829,20 @@ describe("RM daily request wallet", () => {
 });
 
 // ------------------------------------------------------------------ backward compatibility
+
+describe("draft expiry", () => {
+  it("expires an idle draft after the product's configured 10 days and leaves a newer draft alone", async () => {
+    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.draftExpiryDays = 10)));
+    const oldId = await vfCase({ submit: false });
+    const recentId = await vfCase({ submit: false });
+    const now = new Date();
+    await db.query("UPDATE applications SET updated_at = $2 WHERE id = $1", [oldId, new Date(now.getTime() - 10 * 86_400_000 - 1000)]);
+    await db.query("UPDATE applications SET updated_at = $2 WHERE id = $1", [recentId, new Date(now.getTime() - 9 * 86_400_000)]);
+    expect(await expireStaleDrafts(now)).toBe(1);
+    expect((await app(oldId)).stage).toBe("EXPIRED");
+    expect((await app(recentId)).stage).toBe("DRAFT");
+  });
+});
 
 describe("backward compatibility", () => {
   it("WakeelBoost cases keep their label, flow and decisions; reports still read them", async () => {

@@ -78,7 +78,7 @@ describe("ARAF Intelligence auto-review", () => {
     expect((await reviewView(db, id, dh))!.review.verdict).toBe("GO");
   });
 
-  it("Fix: the verdict comes at once, then Periculum finds High risk and the untouched request is returned; a Unit Head exception lets it go on", async () => {
+  it("Fix: the verdict comes at once, then Periculum finds High risk and flags it for the reviewer without returning the untouched request; a Unit Head exception lets a returned request go on", async () => {
     process.env.PERICULUM_ENABLED = "true";
     resetFixtureVendor();
     setPericulumFetchForTests(fixtureFetch);
@@ -97,22 +97,22 @@ describe("ARAF Intelligence auto-review", () => {
       const analysis = (await db.query("SELECT initiated_by, initiated_role FROM fi_analyses WHERE application_id = $1", [id])).rows[0];
       expect(analysis).toEqual({ initiated_by: null, initiated_role: "ARAF_INTELLIGENCE" });
 
-      // Periculum finishes: High risk (returned cheques); nobody has acted yet, so it goes back to the RM.
+      // Periculum finishes: High risk (returned cheques). ARAF flags it; the request stays with the reviewer.
       await runWorker();
       const r2 = (await latestReview(db, id))!;
-      expect(r2).toMatchObject({ run_no: 2, trigger: "PERICULUM", verdict: "FIX", periculum: "DONE", returned: true });
+      expect(r2).toMatchObject({ run_no: 2, trigger: "PERICULUM", verdict: "FIX", periculum: "DONE", returned: false });
       expect(r2.items.map((x) => `${x.kind}:${x.key}`)).toContain("FIX:STATEMENT_RISK");
       // With the analysis done, the documents are compared with the calculator (advisory: the verdict comes from the checks).
       const keys = r2.findings.map((x) => x.key);
       expect(keys).toEqual(expect.arrayContaining(["INCOME", "OBLIGATIONS", "STATEMENT_PERIOD"]));
       expect(r2.findings.find((x) => x.key === "INCOME")!.documents).toMatch(/recognised from statements/);
       expect(r2.findings.every((x) => ["OK", "WATCH", "FLAG", "NA"].includes(x.level))).toBe(true);
-      expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
-      const corr = (await db.query("SELECT requested_by, reason FROM corrections WHERE application_id = $1 ORDER BY seq DESC LIMIT 1", [id])).rows[0];
-      expect(corr.requested_by).toBeNull(); // recorded as ARAF Intelligence, not a staff member
-      expect(corr.reason).toMatch(/ARAF Intelligence review: fix/);
+      expect((await app(id)).stage).not.toBe("INITIATOR_CORRECTION");
+      expect((await db.query("SELECT 1 FROM corrections WHERE application_id = $1", [id])).rowCount).toBe(0);
 
-      // The RM cannot fix the customer's history: they ask the Unit Head for an exception.
+      // The reviewer returns it for correction; the RM cannot fix the customer's history and asks the Unit Head for an exception.
+      await act(id, "RETURN", { reason: "Explain or resolve the returned cheques, or request an exception." });
+      expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
       await expect(requestIntelligenceException(rmCtx, id, "short")).rejects.toThrow(/20 characters/);
       expect((await reviewView(db, id, await staff(RM)))!.canRequestException).toBe(true);
       const exId = await requestIntelligenceException(rmCtx, id, "Both cheques were re-presented and cleared within a week; customer has 4 years of clean history.");
@@ -151,6 +151,8 @@ describe("ARAF Intelligence auto-review", () => {
       await passRetailCreditChecks(rmCtx, id);
       await submitApplication(rmCtx, id, randomUUID());
       await runWorker();
+      expect((await app(id)).stage).not.toBe("INITIATOR_CORRECTION");
+      await act(id, "RETURN", { reason: "Explain or resolve the returned cheques, or request an exception." });
       expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
       await requestIntelligenceException(rmCtx, id, "Both cheques were re-presented and cleared within a week; customer has 4 years of clean history.");
 
@@ -202,7 +204,7 @@ describe("ARAF Intelligence auto-review", () => {
       expect(back).toMatchObject({ stage: "UNIT_HEAD_REVIEW", assignee_id: uh.assignee_id });
       const r = (await latestReview(db, id))!;
       expect(r).toMatchObject({ trigger: "RESUBMITTED", verdict: "FIX", returned: false });
-      expect(JSON.stringify(out)).toMatch(/gone back to the person who returned it/);
+      expect(JSON.stringify(out)).toMatch(/flagged 1 point for the reviewer/);
       // Never bounced back to the RM by ARAF.
       expect((await db.query("SELECT count(*)::int AS n FROM corrections WHERE application_id = $1 AND requested_by IS NULL", [id])).rows[0].n).toBe(0);
     } finally {

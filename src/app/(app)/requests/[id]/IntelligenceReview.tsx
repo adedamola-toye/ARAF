@@ -68,7 +68,7 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
           : "The RM has explained every flagged point. The answers travel with the request."
         : review.returned
           ? "The request breaks policy as submitted. The RM fixes the points below and resubmits, or asks the Unit Head for an exception."
-          : "Statement analysis finished after the review had started. The reviewers decide how to proceed.";
+          : "ARAF Intelligence has flagged the points below for the reviewer. The request continues; the reviewer decides whether to proceed or return it to the RM.";
 
   return (
     <section className="ir" aria-labelledby="ir-title">
@@ -136,7 +136,7 @@ export function IntelligenceReview({ v, appId }: { v: ReviewView; appId: string 
           )}
           {review.verdict === "FIX" && (
             <>
-              <h3>{review.returned ? "What needs fixing" : "Flagged after the review started"}</h3>
+              <h3>{review.returned ? "What needs fixing" : "Points flagged for the reviewer"}</h3>
               {fixes.map((i) => (
                 <div className="ir-item" key={i.key}>
                   <b>{i.title}</b>
