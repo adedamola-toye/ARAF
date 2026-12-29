@@ -119,7 +119,7 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   AMOUNT_CONFIRMATION: "A lower amount was proposed: accept it with the customer or decline it",
   INITIAL_DISBURSEMENT_APPROVAL: "Verify the initiated disbursement, record the transaction confirmation and approve, or return",
   POST_DISBURSEMENT_DOCS: "Upload the asset delivery form and transaction receipt, then submit",
-  PDO_REVIEW: "Upload the asset delivery form and transaction receipt the RM provides, verify them and send for final booking",
+  PDO_REVIEW: "Verify the asset delivery form and transaction receipt the initiator uploaded, then send for final booking",
   PRE_DISBURSEMENT_REVIEW: "Confirm the invoice with the vendor, log the facility on CRMS, then send to Disbursement Officer 1",
   FINAL_BOOKING_INITIATION: "Initiate the final booking and record the booking instructions",
   FINAL_BOOKING_APPROVAL: "Verify the final booking, record the evidence and approve, or return",
@@ -232,7 +232,7 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
       case "POST_DISBURSEMENT_DOCS":
         return ["SUBMIT_POST_DISBURSEMENT"];
       case "PDO_REVIEW":
-        return ["VERIFY_DOCUMENTS"];
+        return ["VERIFY_DOCUMENTS", "RETURN"];
       case "PRE_DISBURSEMENT_REVIEW":
         return ["CLEAR_PACK", "RETURN"];
       case "FINAL_BOOKING_INITIATION":

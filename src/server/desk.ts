@@ -245,14 +245,14 @@ export async function pdoDesk(q: Db, staffId: string, now: Date) {
       const late = !!due && due.getTime() < now.getTime();
       const docStep = (key: "ASSET_DELIVERY_FORM" | "TRANSACTION_RECEIPT", label: string): PostStep => {
         const d = docs.find((x) => x.category === key);
-        return { key, label, done: !!d, note: d ? "Uploaded" : due ? `${late ? "Was due" : "Due"} ${dueLabel(due, now)} from the RM` : "Waiting for the RM" };
+        return { key, label, done: !!d, note: d ? "Uploaded by the initiator" : due ? `${late ? "Was due" : "Due"} ${dueLabel(due, now)} from the initiator` : "Waiting for the initiator" };
       };
       const steps: PostStep[] = [docStep("ASSET_DELIVERY_FORM", "Asset delivery form"), docStep("TRANSACTION_RECEIPT", "Transaction receipt")];
       const ready = steps.every((s) => s.done);
-      steps.push({ key: "CHECK", label: "Your check", done: false, note: ready ? "Both documents in: verify them" : "Waiting for the RM's documents" });
+      steps.push({ key: "CHECK", label: "Your check", done: false, note: ready ? "Both documents in: verify them" : "Waiting for the initiator's documents" });
       if (!ready) rmOutstanding++;
-      const c = await card(q, t, now, ready ? "Documents in · ready to verify" : "Waiting for the RM");
-      const chip = ready ? slaChip(t.entered_at, now) : due ? { timer: `RM ${late ? "overdue" : `due ${dueLabel(due, now)}`}`, tone: (late ? "red" : "amber") as Tone } : { timer: "Waiting for the RM", tone: "grey" as Tone };
+      const c = await card(q, t, now, ready ? "Documents in · ready to verify" : "Waiting for the initiator");
+      const chip = ready ? slaChip(t.entered_at, now) : due ? { timer: `Initiator ${late ? "overdue" : `due ${dueLabel(due, now)}`}`, tone: (late ? "red" : "amber") as Tone } : { timer: "Waiting for the initiator", tone: "grey" as Tone };
       post.push({ ...c, ...chip, stage: "POST", steps, ready });
     }
   }

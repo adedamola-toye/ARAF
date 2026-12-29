@@ -6,9 +6,10 @@
  *     confirms the invoice with the vendor and logs the facility on CRMS, then sends it to DO1.
  *       Invoice: under N20m, call the vendor; N20m to N50m, call and email; an onboarded vendor that is active and
  *       verified needs no call (recorded as not required).
- *   After Disbursement Officer 2 approves the initial disbursement (PDO_REVIEW): the RM provides the asset delivery
- *     form and transaction receipt; the PDO uploads and verifies them before the final booking. The RM's documents are
- *     due 2 hours after disbursement, or by 9:00 am the next business day when disbursed at or after 5:00 pm (Lagos).
+ *   After Disbursement Officer 2 approves the initial disbursement (POST_DISBURSEMENT_DOCS): the initiator uploads the
+ *     asset delivery form and transaction receipt; the PDO verifies them (PDO_REVIEW) before the final booking. The
+ *     initiator's documents are due 2 hours after disbursement, or by 9:00 am the next business day when disbursed at
+ *     or after 5:00 pm (Lagos).
  *
  * The PDO replaces Credit Officer 3's pack review (and its separate evidence of insurance) and the Invoice Confirmation
  * Officer's check for these requests. Officers never see how work was routed to them; routing stays with the Super Admin.
@@ -214,23 +215,19 @@ export const dueLabel = (due: Date, now: Date) => {
   return `${same ? "" : `${p.day}/${p.month} `}${time(due)}`;
 };
 
-/** DO2 approved the initial disbursement: straight to the PDO; the RM is asked for the documents with a due time. */
+/** DO2 approved the initial disbursement: the initiator uploads the documents; then the PDO verifies them. */
 export async function enterPostDisbursement(tx: Tx, ctx: Ctx, app: AppRow, summary: string[]): Promise<{ assigned: boolean; due: Date }> {
   const due = docsDueAt(ctx.now, await bankHolidays(tx));
   await tx.query("UPDATE applications SET post_docs_due_at = $2 WHERE id = $1", [app.id, due]);
-  const chosen = await chooseAssignee(tx, app, "PDO_REVIEW", { preferred: app.pdo_id ?? null });
-  if (chosen.staffId) {
-    app.pdo_id = chosen.staffId;
-    await tx.query("UPDATE applications SET pdo_id = $2 WHERE id = $1", [app.id, chosen.staffId]);
-  }
-  await moveTo(tx, ctx, app, "PDO_REVIEW", chosen, "Initial disbursement completed. Upload the asset delivery form and transaction receipt the RM provides, then verify.");
+  const chosen = await chooseAssignee(tx, app, "POST_DISBURSEMENT_DOCS");
+  await moveTo(tx, ctx, app, "POST_DISBURSEMENT_DOCS", chosen, "Initial disbursement completed. Upload the asset delivery form and transaction receipt for verification.");
   await askRm(tx, ctx, app, due, summary, `post-disb-required:${app.id}`);
   return { assigned: !!chosen.staffId, due };
 }
 
 async function askRm(tx: Tx, ctx: Ctx, app: AppRow, due: Date, summary: string[], dedupe: string) {
   const rm = app.initiator_id;
-  const lines = [...summary, `Provide the asset delivery form and the transaction receipt to the Pre-disbursement Officer by ${dueLabel(due, ctx.now)}.`, "The facility is not booked until both are verified."];
+  const lines = [...summary, `Upload the asset delivery form and the transaction receipt on the request by ${dueLabel(due, ctx.now)}.`, "The facility is not booked until both are verified."];
   await notify(tx, ctx.now, { recipientId: rm, kind: "POST_DISBURSEMENT_REQUIRED", title: `${app.ref}: asset delivery form and transaction receipt needed`, body: lines.join(" "), applicationId: app.id, link: `/requests/${app.id}`, dedupeKey: dedupe });
   const email = (await tx.query<{ email: string }>("SELECT email FROM staff WHERE id = $1", [rm])).rows[0]?.email;
   if (email)

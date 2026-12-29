@@ -6,7 +6,7 @@ import { formatKobo } from "@/server/money";
 import { lagosParts } from "@/server/time";
 import { cutoffStatus, do1Desk, do2Desk, pdoDesk, type DeskCard, type PdoCard } from "@/server/desk";
 import { invoiceMethod } from "@/server/domain/pdo-desk";
-import { CrmsButton, DeskDecision, InvoiceForm, RemindRmButton } from "./Forms";
+import { CrmsButton, DeskDecision, InvoiceForm } from "./Forms";
 
 export const metadata = { title: "My desk" };
 export const dynamic = "force-dynamic";
@@ -272,7 +272,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
           {d.pre.length ? d.pre.map((c, i) => <Card key={c.taskId} c={c} i={i} href={base({ open: c.appId })} current={sel?.appId === c.appId} />) : <Empty>No signed packs waiting.</Empty>}
           <h2 className="dk-h2" style={{ marginTop: 16 }}>Final bookings to check</h2>
           {d.post.length ? d.post.map((c, i) => <Card key={c.taskId} c={c} i={i + 1} href={base({ open: c.appId })} current={sel?.appId === c.appId} />) : <Empty>Nothing to check.</Empty>}
-          <p className="dk-sub">Customers appear in the first list once the RM submits the signed pack, and in the second once Disbursement Officer 2 approves the first payment. The RM provides the asset delivery form and transaction receipt: due 2 hours after disbursement, or by 9:00 am the next business day after 5:00 pm.</p>
+          <p className="dk-sub">Customers appear in the first list once the RM submits the signed pack, and in the second once Disbursement Officer 2 approves the first payment and the initiator uploads the post-disbursement documents. The initiator uploads the asset delivery form and transaction receipt: due 2 hours after disbursement, or by 9:00 am the next business day after 5:00 pm.</p>
         </section>
         <aside className="dk-side">
           {sel ? (
@@ -312,10 +312,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
                     {!st.done && st.key === "INSURANCE" && ("deskHandled" in st && st.deskHandled ? <span className="small muted">Waiting for the Insurance desk — nothing to upload.</span> : <Link className="dk-ghost" href={docsLink(sel.appId)} style={{ alignSelf: "flex-start" }}>Upload insurance evidence</Link>)}
                     {!st.done && st.key === "CRMS" && (hasCrmsEvidence ? <CrmsButton appId={sel.appId} /> : <Link className="dk-ghost" href={docsLink(sel.appId)} style={{ alignSelf: "flex-start" }}>Upload CRMS evidence</Link>)}
                     {!st.done && (st.key === "ASSET_DELIVERY_FORM" || st.key === "TRANSACTION_RECEIPT") && (
-                      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                        <Link className="dk-ghost" href={docsLink(sel.appId)}>Upload</Link>
-                        <RemindRmButton appId={sel.appId} />
-                      </div>
+                      <span className="small muted">Waiting for the initiator to upload.</span>
                     )}
                   </div>
                 </div>

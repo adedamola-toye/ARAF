@@ -18,7 +18,7 @@ import { do1Desk, do2Desk, pdoDesk, slaChip } from "@/server/desk";
 import { invoiceConfirmationBlocker, pdoConfirmsInvoice } from "@/server/domain/invoice-confirmation";
 import { processingDay } from "@/server/domain/cutoff";
 import { recordFulfilmentTask } from "@/server/domain/retail-ops";
-import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation, remindRmForDocuments } from "@/server/domain/pdo-desk";
+import { docsDueAt, invoiceMethod, recordCrms, recordInvoiceConfirmation } from "@/server/domain/pdo-desk";
 import { addPdoRule, createZone, endPdoRule, renameZone, retireZone, routingOverview, setCentralOfficer, setOfficerZone, setTwoLevelEnabled, setZoneStates } from "@/server/domain/disbursement-routing";
 import { adminAssignTask, rerouteOptionsForTask } from "@/server/domain/admin";
 
@@ -76,22 +76,19 @@ describe("two-level disbursement", () => {
     await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341ABCD", valueDate: today() } });
     const d = (await db.query("SELECT amount_kobo, transaction_ref FROM disbursements WHERE application_id = $1", [id])).rows;
     expect(d).toEqual([{ amount_kobo: String(N(10_000_000)), transaction_ref: "FT26341ABCD" }]);
-    // Straight to the Pre-disbursement Officer; the RM is emailed for the documents with a due time.
-    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: "pdo@altbank.ng" });
+    // Straight to the initiator, not the PDO; the initiator is emailed for the documents with a due time.
+    expect(await openTaskOf(id)).toMatchObject({ stage: "POST_DISBURSEMENT_DOCS", email: "rm.bola@altbank.ng" });
     expect((await db.query("SELECT 1 FROM notification_outbox WHERE kind = 'POST_DISBURSEMENT_REQUIRED' AND application_id = $1", [id])).rowCount).toBe(1);
     expect((await app(id)).post_docs_due_at).not.toBeNull();
 
-    // The RM provides the documents; only the PDO uploads them, and both are needed before verifying.
-    await expect(upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM")).rejects.toBeTruthy();
-    await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/asset delivery form/);
-    const pdo = await ctxFor("pdo@altbank.ng");
-    await expect(remindRmForDocuments(await ctxFor("do1.kano@altbank.ng"), id)).rejects.toThrow(/not assigned to you/);
-    await remindRmForDocuments(pdo, id);
-    await expect(remindRmForDocuments(pdo, id)).rejects.toThrow(/30 minutes/);
-    expect((await db.query("SELECT count(*)::int AS n FROM notification_outbox WHERE kind = 'POST_DISBURSEMENT_REQUIRED' AND application_id = $1", [id])).rows[0].n).toBe(2);
-    await upload(id, "pdo@altbank.ng", "ASSET_DELIVERY_FORM");
-    await expect(act(id, "VERIFY_DOCUMENTS", {})).rejects.toThrow(/transaction receipt/);
-    await upload(id, "pdo@altbank.ng", "TRANSACTION_RECEIPT");
+    // The initiator uploads both documents; the PDO cannot upload them on the initiator's behalf.
+    await expect(upload(id, "pdo@altbank.ng", "ASSET_DELIVERY_FORM")).rejects.toBeTruthy();
+    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
+    await expect(act(id, "SUBMIT_POST_DISBURSEMENT", {})).rejects.toThrow(/transaction receipt/);
+    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
+    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
+    expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", email: "pdo@altbank.ng" });
+    await expect(upload(id, "pdo@altbank.ng", "SUPPORTING")).rejects.toBeTruthy();
     // Customer e-mails switched on by the Super Admin, with a customer address on the request.
     await db.query("UPDATE document_settings SET customer_email_enabled = true, customer_email_enabled_at = now() WHERE id = 1");
     await db.query("UPDATE application_versions SET data = data || '{\"email\": \"customer@example.com\"}'::jsonb WHERE id = (SELECT current_version_id FROM applications WHERE id = $1)", [id]);
@@ -112,8 +109,8 @@ describe("two-level disbursement", () => {
     expect(mine[0].to_addresses).toEqual(["customer@example.com"]);
     expect(mine[0].body_html).toContain("Completed");
     expect(`${mine[0].body_html}${mine[0].body_text}`).not.toMatch(/View the request|\/requests\//);
-    const subs = (await db.query("SELECT outcome, submitted_by = (SELECT id FROM staff WHERE email = 'pdo@altbank.ng') AS by_pdo FROM post_disbursement_submissions WHERE application_id = $1", [id])).rows;
-    expect(subs).toEqual([{ outcome: "VERIFIED", by_pdo: true }]);
+    const subs = (await db.query("SELECT outcome, submitted_by = (SELECT id FROM staff WHERE email = 'rm.bola@altbank.ng') AS by_initiator, reviewed_by = (SELECT id FROM staff WHERE email = 'pdo@altbank.ng') AS by_pdo FROM post_disbursement_submissions WHERE application_id = $1", [id])).rows;
+    expect(subs).toEqual([{ outcome: "VERIFIED", by_initiator: true, by_pdo: true }]);
 
     // Level 2: DO1 initiates the final booking, DO2 approves with evidence.
     expect(await openTaskOf(id)).toMatchObject({ stage: "FINAL_BOOKING_INITIATION", email: "do1.kano@altbank.ng" });
@@ -348,10 +345,16 @@ describe("two-level disbursement", () => {
     expect((await do2Desk(db, await staff("do2.lagos@altbank.ng"), now)).initial).toHaveLength(0);
     await upload(id, "do2.kaduna@altbank.ng", "INITIAL_DISBURSEMENT_EVIDENCE");
     await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341DESK", valueDate: today() } });
+    // The initiator holds the task until they upload and submit the documents; only then does the PDO see it.
+    expect(await openTaskOf(id)).toMatchObject({ stage: "POST_DISBURSEMENT_DOCS", email: "rm.bola@altbank.ng" });
+    expect((await pdoDesk(db, await staff("pdo@altbank.ng"), now)).post).toHaveLength(0);
+    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
+    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
+    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
     const pd = await pdoDesk(db, await staff("pdo@altbank.ng"), now);
     expect(pd.post).toHaveLength(1);
-    expect(pd.post[0]).toMatchObject({ appId: id, ready: false, progress: "Waiting for the RM" });
-    expect(pd.tiles.rmOutstanding).toBe(1);
+    expect(pd.post[0]).toMatchObject({ appId: id, ready: true, progress: "Documents in · ready to verify" });
+    expect(pd.tiles.rmOutstanding).toBe(0);
     expect(pd.tiles.sentToday).toBe(1); // the driver cleared the pack as this PDO today
     // For control: no zones, central team, regions or other officers' names anywhere on the desks.
     const text = JSON.stringify([d1, d2, pd]);
@@ -400,6 +403,10 @@ describe("two-level disbursement", () => {
     const do2 = await openTaskOf(id);
     await upload(id, do2.email!, "INITIAL_DISBURSEMENT_EVIDENCE");
     await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341REROUTE", valueDate: today() } });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "POST_DISBURSEMENT_DOCS", email: "rm.bola@altbank.ng" });
+    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
+    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
+    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
     expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", assignee_id: rerouted });
   });
 
@@ -424,6 +431,10 @@ describe("two-level disbursement", () => {
     const do2 = await openTaskOf(id);
     await upload(id, do2.email!, "INITIAL_DISBURSEMENT_EVIDENCE");
     await act(id, "APPROVE_DISBURSEMENT", { disbursement: { transactionRef: "FT26341PDO", valueDate: today() } });
+    expect(await openTaskOf(id)).toMatchObject({ stage: "POST_DISBURSEMENT_DOCS", email: "rm.bola@altbank.ng" });
+    await upload(id, "rm.bola@altbank.ng", "ASSET_DELIVERY_FORM");
+    await upload(id, "rm.bola@altbank.ng", "TRANSACTION_RECEIPT");
+    await act(id, "SUBMIT_POST_DISBURSEMENT", {});
     expect(await openTaskOf(id)).toMatchObject({ stage: "PDO_REVIEW", assignee_id: originalPdo });
     expect((await app(id)).pdo_id).toBe(originalPdo);
   });
