@@ -392,11 +392,27 @@ export function buildIntelligence(input: IntelligenceInput): FinancialIntelligen
       acc.openingBalanceKobo = f.balanceKobo! - (f.direction === "CREDIT" ? f.amountKobo : -f.amountKobo);
       acc.closingBalanceKobo = withBal[withBal.length - 1].balanceKobo;
     }
-    // Complete months: fully inside one of the account's statement periods.
+    // Complete months: every day of the month is covered by the union of the account's statement periods
+    // (a long statement split into parts has its month covered across adjacent parts).
     const spans = (acc as Acc & { spans?: [string, string][] }).spans ?? [];
     if (acc.periodStart && acc.periodEnd) {
       const all = monthsBetween(acc.periodStart, acc.periodEnd);
-      acc.completeMonths = all.filter((m) => spans.some(([s, e]) => s <= `${m}-01` && e >= lastDayOfMonth(m)));
+      const covers = (start: string, end: string) => {
+        const from = dayNumber(start);
+        const to = dayNumber(end);
+        const intervals = spans
+          .map(([s, e]) => [Math.max(dayNumber(s), from), Math.min(dayNumber(e), to)] as [number, number])
+          .filter(([a, b]) => a <= b)
+          .sort((x, y) => x[0] - y[0]);
+        let cursor = from;
+        for (const [a, b] of intervals) {
+          if (a > cursor) return false;
+          if (b >= cursor) cursor = b + 1;
+          if (cursor > to) return true;
+        }
+        return cursor > to;
+      };
+      acc.completeMonths = all.filter((m) => covers(`${m}-01`, lastDayOfMonth(m)));
       acc.missingMonths = all.filter((m) => !spans.some(([s, e]) => s.slice(0, 7) <= m && e.slice(0, 7) >= m));
     }
     if (acc.missingMonths.length)

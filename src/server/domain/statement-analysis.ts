@@ -12,7 +12,7 @@
  *
  * Uploading a statement never calls Periculum. Viewing results never calls Periculum.
  */
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, withTx, type Db, type Tx } from "../db";
 import type { Ctx } from "../context";
 import { systemCtx } from "../context";
@@ -28,6 +28,7 @@ import { scheduleBureauChecks } from "./bureau-check";
 import { storeIntelligence } from "./financial-intelligence";
 import { storeRecommendation } from "./credit-recommendation";
 import { getStatement, getTransactions, periculumReadiness, periculumSource, submitStatement, type VendorStatement } from "../integrations/periculum/client";
+import { inspectStatementPdf, planStatementParts, splitStatementPdf } from "./statement-pdf";
 
 export const CREDIT_ANALYSIS_STAGES = ["FIRST_CREDIT_REVIEW", "CREDIT_CORRECTION", "CX_CREDIT_REVIEW"] as const;
 
@@ -71,6 +72,11 @@ export interface StatementRow {
   password_enc: string | null;
   duplicate_of: string | null;
   reused_from: string | null;
+  part_index: number;
+  part_count: number;
+  page_count: number | null;
+  part_storage_key: string | null;
+  split_from: string | null;
   attempts: number;
   next_action_at: Date | null;
   error_category: string | null;
@@ -205,7 +211,7 @@ async function queueAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lo
           : (
             await tx.query(
               `SELECT s.id, s.vendor_statement_key, s.vendor_status FROM fi_statements s JOIN fi_analyses a ON a.id = s.analysis_id
-                WHERE a.application_id = $1 AND a.source = $3 AND s.document_sha256 = $2 AND s.status = 'PROCESSED' ORDER BY s.processed_at DESC LIMIT 1`,
+                WHERE a.application_id = $1 AND a.source = $3 AND s.document_sha256 = $2 AND s.part_count = 1 AND s.status = 'PROCESSED' ORDER BY s.processed_at DESC LIMIT 1`,
               [appId, d.sha256, source],
             )
           ).rows[0] ?? null;
@@ -291,7 +297,7 @@ export async function retryStatements(ctx: Ctx, analysisId: string, input: { rea
     if ((input.reason ?? "").trim().length < 5) throw invalid("Give the reason for the retry.", { reason: "Required." });
     const rows = (
       await tx.query<StatementRow>(
-        "SELECT * FROM fi_statements WHERE analysis_id = $1 AND status IN ('FAILED','REQUIRES_VERIFICATION') AND coalesce(error_category,'') NOT IN ('ALTERED','FILE_LIMIT','UNSUPPORTED_FILE','SUBMITTED_KEY_UNKNOWN') FOR UPDATE",
+        "SELECT * FROM fi_statements WHERE analysis_id = $1 AND status IN ('FAILED','REQUIRES_VERIFICATION') AND coalesce(error_category,'') NOT IN ('ALTERED','UNSUPPORTED_FILE','SUBMITTED_KEY_UNKNOWN') FOR UPDATE",
         [analysisId],
       )
     ).rows;
@@ -459,15 +465,95 @@ export async function statementPayload<T = unknown>(q: Db, statementId: string, 
   return r ? (JSON.parse(decryptField(r.payload_enc)) as T) : null;
 }
 
+/**
+ * Replace a statement (or an already-split part) whose PDF exceeds a page limit with smaller PDF parts. The row
+ * itself becomes part 1 and sibling rows are inserted for the remaining parts; every part then goes through the
+ * normal submit/poll pipeline and the financial assessment merges them by account. Returns false when the PDF
+ * cannot be split (encrypted, unreadable, or only one page).
+ */
+async function splitStatementRow(s: StatementRow, data: Buffer, pages: number, maxPages: number, now: Date, reason: "PROACTIVE" | "FILE_LIMIT"): Promise<boolean> {
+  const plans = planStatementParts(pages, maxPages);
+  if (!plans) return false;
+  let pdfs: Buffer[];
+  try {
+    pdfs = await splitStatementPdf(data, plans);
+  } catch {
+    return false;
+  }
+  const base = s.filename.replace(/\.pdf$/i, "").replace(/\s*\(part \d+ of \d+\)$/i, "");
+  const partCount = plans.length;
+  const token = randomUUID().slice(0, 8);
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < pdfs.length; i++) {
+      const key = `derived/fi/${s.analysis_id}/${s.id}-${token}-p${i + 1}.pdf`;
+      await objectStore().put(key, pdfs[i], "application/pdf");
+      keys.push(key);
+    }
+    await withTx(async (tx) => {
+      const cur = (await tx.query<StatementRow>("SELECT * FROM fi_statements WHERE id = $1 FOR UPDATE", [s.id])).rows[0];
+      if (!cur) throw new Error("Statement not found while splitting.");
+      await tx.query(
+        `UPDATE fi_statements
+            SET status = 'PENDING', filename = $2, part_index = 1, part_count = $3, page_count = $4, part_storage_key = $5,
+                attempts = 0, next_action_at = $6, submission_name = NULL, vendor_statement_key = NULL, vendor_status = NULL,
+                submitted_at = NULL, processed_at = NULL, error_category = NULL, error_message = NULL, updated_at = $6
+          WHERE id = $1`,
+        [s.id, `${base} (part 1 of ${partCount}).pdf`, partCount, plans[0].length, keys[0], now],
+      );
+      for (let i = 1; i < partCount; i++) {
+        await tx.query(
+          `INSERT INTO fi_statements (analysis_id, document_id, document_sha256, filename, status, statement_type, password_enc,
+                                      part_index, part_count, page_count, part_storage_key, split_from, next_action_at, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,'PENDING',$5,$6,$7,$8,$9,$10,$11,$12,$12,$12)`,
+          [
+            s.analysis_id,
+            s.document_id,
+            s.document_sha256,
+            `${base} (part ${i + 1} of ${partCount}).pdf`,
+            s.statement_type,
+            cur.password_enc,
+            i + 1,
+            partCount,
+            plans[i].length,
+            keys[i],
+            s.id,
+            now,
+          ],
+        );
+      }
+      const a = (await tx.query<{ application_id: string; version: number }>("SELECT application_id, version FROM fi_analyses WHERE id = $1", [s.analysis_id])).rows[0];
+      if (a)
+        await audit(tx, systemCtx(now), {
+          action: "STATEMENT_SPLIT_FOR_ANALYSIS",
+          actorRole: "SYSTEM",
+          applicationId: a.application_id,
+          details: { analysisId: s.analysis_id, analysisVersion: a.version, file: s.filename, pages, parts: partCount, reason },
+        });
+      await rollUp(tx, s.analysis_id, now);
+    });
+    return true;
+  } catch (e) {
+    for (const k of keys) await objectStore().delete(k).catch(() => undefined);
+    throw e;
+  }
+}
+
 async function submitOne(s: StatementRow, now: Date) {
   const a = (await db.query<{ ref: string }>("SELECT ap.ref FROM fi_analyses f JOIN applications ap ON ap.id = f.application_id WHERE f.id = $1", [s.analysis_id])).rows[0];
   const name = s.submission_name ?? `ARAF-${a.ref}-${s.id.slice(0, 8)}.pdf`.replace(/[^\w.-]/g, "-");
   const doc = (await db.query<{ storage_key: string }>("SELECT storage_key FROM documents WHERE id = $1", [s.document_id])).rows[0];
   let data: Buffer;
   try {
-    data = await objectStore().get(doc.storage_key);
+    data = await objectStore().get(s.part_storage_key ?? doc.storage_key);
   } catch {
     return update(s, now, { status: "FAILED", error_category: "DOCUMENT_UNAVAILABLE", error_message: "The stored statement could not be read.", next_action_at: null });
+  }
+  const pdf = await inspectStatementPdf(data);
+  // Proactively split a first-time statement that is above ARAF's configured page ceiling, before the vendor
+  // refuses it. Split parts already have a part_storage_key and are only re-split if the vendor still says FILE_LIMIT.
+  if (!s.part_storage_key && pdf && !pdf.encrypted && pdf.pages > config.periculum.maxPages) {
+    if (await splitStatementRow(s, data, pdf.pages, config.periculum.maxPages, now, "PROACTIVE")) return;
   }
   const wasUncertain = s.status === "SUBMISSION_UNCERTAIN";
   await db.query("UPDATE fi_statements SET status = 'SUBMITTING', submission_name = $2, attempts = attempts + 1, updated_at = $3 WHERE id = $1", [s.id, name, now]);
@@ -511,8 +597,18 @@ async function submitOne(s: StatementRow, now: Date) {
   }
   if (r.outcome === "REJECTED" && r.category === "UNAUTHORISED")
     return update(s, now, { status: "FAILED", error_category: "UNAUTHORISED", error_message: "The statement analysis service refused ARAF's credentials.", password_enc: null, next_action_at: null });
+  // The vendor's page limit can be lower than ARAF's configured ceiling (or change with the subscription tier):
+  // split the rejected file in two and try the smaller parts automatically instead of returning it to the RM.
+  if (r.outcome === "REJECTED" && r.category === "FILE_LIMIT" && pdf && !pdf.encrypted && pdf.pages > 1) {
+    const half = Math.max(1, Math.ceil(pdf.pages / 2));
+    if (await splitStatementRow(s, data, pdf.pages, half, now, "FILE_LIMIT")) return;
+  }
   const verify = ["PASSWORD_REQUIRED", "FILE_LIMIT", "UNSUPPORTED_FILE"].includes(r.category);
-  return update(s, now, { status: verify ? "REQUIRES_VERIFICATION" : "FAILED", error_category: r.category, error_message: r.message, next_action_at: null, ...(verify ? {} : { password_enc: null }) });
+  const message =
+    r.category === "FILE_LIMIT"
+      ? `The statement is larger than the statement analysis limit (${pdf?.pages ?? "too many"} page(s), or the file is too big). ARAF could not split this PDF automatically (it may be password-protected); split it into smaller PDFs and upload the parts.`
+      : r.message;
+  return update(s, now, { status: verify ? "REQUIRES_VERIFICATION" : "FAILED", error_category: r.category, error_message: message, next_action_at: null, ...(verify ? {} : { password_enc: null }) });
 }
 
 const TERMINAL_FAILURES: Record<string, string> = {
@@ -554,7 +650,9 @@ async function pollOne(s: StatementRow, now: Date) {
         error_message: "Statement analysis flagged this statement as possibly altered. It is excluded from the assessment until verified.",
         next_action_at: null,
       });
-    return update(s, now, { status: "PROCESSED", vendor_status: vs, processed_at: now, error_category: null, error_message: null, next_action_at: null });
+    // The vendor has the result: the derived part file is no longer needed (the original upload is kept).
+    if (s.part_storage_key) await objectStore().delete(s.part_storage_key).catch(() => undefined);
+    return update(s, now, { status: "PROCESSED", vendor_status: vs, processed_at: now, error_category: null, error_message: null, part_storage_key: null, next_action_at: null });
   }
   if (TERMINAL_FAILURES[vs]) return update(s, now, { status: "FAILED", vendor_status: vs, error_category: vs.replace(/\s+/g, "_"), error_message: TERMINAL_FAILURES[vs], next_action_at: null });
   return update(s, now, { status: "REQUIRES_VERIFICATION", vendor_status: vs || null, error_category: "UNKNOWN_STATUS", error_message: `Statement analysis returned an unrecognised status "${vs}".`, next_action_at: null });

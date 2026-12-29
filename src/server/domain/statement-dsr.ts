@@ -41,12 +41,13 @@ const EMPTY: Omit<StatementFigures, "state" | "retryable"> = { basis: null, inco
 /**
  * Categories that mean the statement analysis service could not process the file (or did not finish in time):
  * nothing is wrong with the file the RM uploaded that a replacement would fix, so submitting again retries it.
- * Categories such as PASSWORD_REQUIRED, FILE_LIMIT, ALTERED, NO_TRANSACTIONS or INSUFFICIENT_BALANCE need the RM
- * to correct or replace the statement instead.
+ * FILE_LIMIT is also retried now: the worker splits an oversized PDF into smaller parts automatically. Categories
+ * such as PASSWORD_REQUIRED, ALTERED, NO_TRANSACTIONS or INSUFFICIENT_BALANCE still need the RM to correct or
+ * replace the statement.
  */
 const RETRYABLE_FAILURES = new Set(["FAILED", "EXPIRED"]);
 
-/** True when a failed analysis only has vendor-side processing failures, so a fresh analysis on submission may succeed. */
+/** True when a failed analysis only has vendor-side failures that a fresh submission can resolve by itself. */
 export async function retryableAnalysisFailure(q: Db, analysisId: string): Promise<boolean> {
   const rows = (
     await q.query<{ status: string; error_category: string | null }>(
@@ -55,7 +56,14 @@ export async function retryableAnalysisFailure(q: Db, analysisId: string): Promi
     )
   ).rows;
   const blocking = rows.filter((r) => r.status !== "PROCESSED" && r.status !== "REUSED");
-  return blocking.length > 0 && blocking.every((r) => r.status === "FAILED" && (!r.error_category || RETRYABLE_FAILURES.has(r.error_category)));
+  return (
+    blocking.length > 0 &&
+    blocking.every((r) =>
+      r.status === "FAILED"
+        ? !r.error_category || RETRYABLE_FAILURES.has(r.error_category)
+        : r.status === "REQUIRES_VERIFICATION" && r.error_category === "FILE_LIMIT",
+    )
+  );
 }
 
 export async function statementFigures(q: Db, appId: string, denominator: DsrDenominator | null): Promise<StatementFigures> {
@@ -86,7 +94,11 @@ export async function statementFigures(q: Db, appId: string, denominator: DsrDen
     return { state: "NOT_STARTED", ...EMPTY };
   }
   if (cur && ["PARTIALLY_COMPLETED", "FAILED", "REQUIRES_VERIFICATION"].includes(cur.status))
-    return { state: "NEEDS_ATTENTION", ...EMPTY, retryable: cur.status === "FAILED" && (await retryableAnalysisFailure(q, cur.id)) };
+    return {
+      state: "NEEDS_ATTENTION",
+      ...EMPTY,
+      retryable: ["FAILED", "REQUIRES_VERIFICATION"].includes(cur.status) && (await retryableAnalysisFailure(q, cur.id)),
+    };
   if (!(await periculumReadiness()).ready) return { state: "UNAVAILABLE", ...EMPTY };
   return { state: "NOT_STARTED", ...EMPTY };
 }
@@ -117,7 +129,7 @@ export function statementBlocker(f: StatementFigures): string | null {
       return "ARAF works out the DSR from the bank statements when you submit.";
     case "NEEDS_ATTENTION":
       return f.retryable
-        ? "ARAF could not process the bank statement this time. Submit again to retry the analysis, or replace the file if it fails again."
+        ? "ARAF could not process the bank statement this time. Submit again to retry the analysis (large statements are split automatically), or replace the file if it fails again."
         : "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then try again.";
     case "UNAVAILABLE":
       return "ARAF can't read bank statements right now, so affordability can't be worked out yet. Your draft is saved.";

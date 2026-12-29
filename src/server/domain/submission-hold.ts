@@ -107,10 +107,12 @@ export async function analysisFinished(tx: Tx, appId: string, analysisId: string
     });
   };
   if (status !== "COMPLETED") {
-    const retryable = status === "FAILED" ? await (await import("./statement-dsr")).retryableAnalysisFailure(tx, analysisId) : false;
+    const retryable = ["FAILED", "REQUIRES_VERIFICATION"].includes(status) ? await (await import("./statement-dsr")).retryableAnalysisFailure(tx, analysisId) : false;
     await back(
       status === "REQUIRES_VERIFICATION"
-        ? "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then submit again."
+        ? retryable
+          ? "ARAF could not finish reading a large bank statement this time. Submit the request again to retry (large statements are split automatically)."
+          : "ARAF could not read one or more bank statements (for example a password is needed, or the file is too large or has too many pages). Replace or unlock them, then submit again."
         : status === "PARTIALLY_COMPLETED"
           ? "ARAF could read only some of the bank statements. Replace the ones it could not read, then submit again."
           : retryable

@@ -67,6 +67,10 @@ and is shown to the analyst.
 
 ### Limits, errors, webhooks
 - **Limits:** 20 MB per file; 1,000 pages per file; PDF only for this endpoint (scanned PDFs need `documentType=SCANNED`).
+  The bank's live subscription tier has a lower page limit. ARAF therefore splits any statement above
+  `PERICULUM_MAX_PAGES` (default 300) into parts before submission, repeating the first page in each part so the
+  account details stay readable, and splits again automatically if the vendor still returns a page-limit error.
+  Financial intelligence merges the parts by account and removes the repeated page's duplicate transactions.
 - **Errors that matter to ARAF:**
   - password required or incorrect;
   - "Insufficient balance." (the account's credit is exhausted);

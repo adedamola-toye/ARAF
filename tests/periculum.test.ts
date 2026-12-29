@@ -22,7 +22,7 @@ const saved: Record<string, string | undefined> = {};
 /** A programmable fake network in front of the labelled fixture vendor. */
 const net = {
   calls: [] as { method: string; path: string }[],
-  putFault: [] as ("timeout-landed" | "timeout-lost" | "429" | "500-landed")[],
+  putFault: [] as ("timeout-landed" | "timeout-lost" | "429" | "500-landed" | "file-limit")[],
   getFault: [] as ("401" | "timeout")[],
   blacklistFault: [] as "timeout"[],
 };
@@ -34,6 +34,7 @@ async function fakeFetch(url: string, init: RequestInit): Promise<Response> {
   if (method === "PUT" && u.pathname === "/statements" && net.putFault.length) {
     const f = net.putFault.shift()!;
     if (f === "429") return new Response(JSON.stringify({ message: "Too many requests" }), { status: 429 });
+    if (f === "file-limit") return new Response(JSON.stringify({ message: "Pdf page count exceeds page limit for your subscription tier." }), { status: 400 });
     if (f === "timeout-lost") throw abort();
     await fixtureFetch(url, init); // the vendor accepts it…
     if (f === "500-landed") return new Response("", { status: 502 });
@@ -75,7 +76,7 @@ const vendorCalls = (method: string, path = "/statements") => net.calls.filter((
 const apiCalls = async (operation?: string) => Number((await db.query(`SELECT count(*) AS n FROM fi_api_calls ${operation ? "WHERE operation = $1" : ""}`, operation ? [operation] : [])).rows[0].n);
 
 /** A Vendor Financing case at first credit review, with the given statements (directive texts) attached. */
-async function caseAtCreditReview(statements: string[], type: "ENTERPRISE" | "LIMITED" = "ENTERPRISE") {
+async function caseAtCreditReview(statements: string[], type: "ENTERPRISE" | "LIMITED" = "ENTERPRISE", pages = 1) {
   const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", type, amountKobo: N(2_000_000), tenorMonths: 12, submit: false, skipDocs: ["BANK_STATEMENT"] });
   const ctx = await ctxFor(INITIATORS.RM);
   const today = lagosDate(new Date());
@@ -84,7 +85,7 @@ async function caseAtCreditReview(statements: string[], type: "ENTERPRISE" | "LI
       applicationId: id,
       category: "BANK_STATEMENT",
       filename: `statement-${i}.pdf`,
-      data: makePdf(s),
+      data: makePdf(s, pages),
       meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) },
     });
   await passRetailCreditChecks(ctx, id);
@@ -214,6 +215,18 @@ describe("Automatic Statement Analysis — one action, the whole pipeline", () =
     expect(await retryStatements(analyst, r.id, { reason: "Retry after vendor check" })).toEqual({ retried: 1 }); // not the altered one
     await runWorker();
     expect(vendorCalls("PUT")).toBe(puts + 1);
+  });
+
+  it("splits a statement automatically when the vendor rejects it for the page limit, then completes", async () => {
+    const { id, analyst } = await caseAtCreditReview([SALARY("0123456789")], "ENTERPRISE", 3);
+    net.putFault.push("file-limit");
+    const r = await startStatementAnalysis(analyst, id);
+    await runWorker(new Date(), 20);
+    expect((await currentAnalysis(db, id))!.status).toBe("COMPLETED");
+    const st = await analysisStatements(db, r.id);
+    expect(st).toHaveLength(2);
+    expect(st.every((s) => s.status === "PROCESSED" && s.part_count === 2)).toBe(true);
+    expect(vendorCalls("PUT")).toBe(3); // the rejected original plus the two accepted parts
   });
 
   it("a password-protected statement waits for the password, then completes", async () => {

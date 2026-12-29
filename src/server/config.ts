@@ -178,6 +178,8 @@ export const config = {
       blacklistEnabled: bool("PERICULUM_BLACKLIST_ENABLED", false),
       /** Periculum's documented per-file limits. */
       maxFileBytes: int("PERICULUM_MAX_FILE_BYTES", 20 * 1024 * 1024),
+      /** Page ceiling per submitted file; larger statements are split into parts before submission. */
+      maxPages: int("PERICULUM_MAX_PAGES", 300),
     };
   },
   /** Paystack (Altphones payments and Direct Debit). Disabled unless PAYSTACK_ENABLED=true and the secret key is set. */

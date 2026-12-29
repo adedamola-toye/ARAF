@@ -11,6 +11,7 @@ import { setPericulumFetchForTests } from "@/server/integrations/periculum/clien
 import { fixtureFetch, resetFixtureVendor } from "@/server/integrations/periculum/fixtures";
 import { processStatementAnalysis } from "@/server/domain/statement-analysis";
 import { retailReadiness, saveRetailDraft } from "@/server/domain/retail";
+import { savedIntelligence } from "@/server/domain/financial-intelligence";
 import { addDaysToDateString, lagosDate } from "@/server/time";
 
 const N = (n: number) => n * 100;
@@ -32,11 +33,11 @@ afterEach(() => {
 
 const STATEMENT = "PERICULUM-FIXTURE bank=Sterling Bank;account=0123456789;name=AMINA BELLO;kind=BUSINESS;turnover=2000000;months=6;start=2026-05";
 
-async function draftWithStatement(statement = STATEMENT) {
+async function draftWithStatement(statement = STATEMENT, pages = 1) {
   const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", type: "ENTERPRISE", amountKobo: N(2_000_000), tenorMonths: 12, submit: false, skipDocs: ["BANK_STATEMENT"] });
   const rm = await ctxFor(INITIATORS.RM);
   const today = lagosDate(new Date());
-  await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(statement), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
+  await uploadDocument(rm, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(statement, pages), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
   await passRetailCreditChecks(rm, id);
   return { id, rm };
 }
@@ -103,6 +104,39 @@ describe("ARAF calculates affordability from the bank statements", () => {
     expect(stored.incomeBasisKobo).not.toBe(N(999_000_000));
     const audits = (await db.query<{ action: string }>("SELECT action FROM audit_events WHERE application_id = $1", [id])).rows.map((x) => x.action);
     expect(audits).toEqual(expect.arrayContaining(["SUBMISSION_HELD_FOR_ANALYSIS", "CREDIT_MEMO_SAVED", "SUBMISSION_COMPLETED_AFTER_ANALYSIS"]));
+  });
+
+  it("splits a statement above the page ceiling into parts, analyses every part and merges them into one account", async () => {
+    const previous = process.env.PERICULUM_MAX_PAGES;
+    process.env.PERICULUM_MAX_PAGES = "2";
+    try {
+      await on();
+      const { id, rm } = await draftWithStatement(STATEMENT, 3);
+      const held = await submitApplication(rm, id, randomUUID());
+      expect(held.message).toMatch(/ARAF is analysing the bank statements/);
+      await runWorker();
+      const row = await appRow(id);
+      expect(row.analysis_hold).toBeNull();
+      expect(row.stage).not.toBe("DRAFT");
+      expect((await retailReadiness(db, id, new Date())).statement?.state).toBe("READY");
+
+      const parts = (
+        await db.query<{ status: string; part_count: number; page_count: number; filename: string; part_storage_key: string | null }>(
+          `SELECT s.status, s.part_count, s.page_count, s.filename, s.part_storage_key
+             FROM fi_statements s JOIN fi_analyses a ON a.id = s.analysis_id
+            WHERE a.application_id = $1 ORDER BY s.filename`,
+          [id],
+        )
+      ).rows;
+      expect(parts).toHaveLength(2);
+      expect(parts.every((p) => p.status === "PROCESSED" && p.part_count === 2 && p.page_count === 2 && p.part_storage_key === null)).toBe(true);
+      expect(parts.map((p) => p.filename)).toEqual(["statement (part 1 of 2).pdf", "statement (part 2 of 2).pdf"]);
+      const analysis = (await db.query<{ id: string }>("SELECT id FROM fi_analyses WHERE application_id = $1 ORDER BY version DESC LIMIT 1", [id])).rows[0];
+      expect(await savedIntelligence(db, analysis.id)).toMatchObject({ complete: true, statementsAnalysed: 2, uniqueAccounts: 1 });
+    } finally {
+      if (previous === undefined) delete process.env.PERICULUM_MAX_PAGES;
+      else process.env.PERICULUM_MAX_PAGES = previous;
+    }
   });
 
   it("when the DSR is above the limit, the request comes back to the RM with the memo and the reason", async () => {

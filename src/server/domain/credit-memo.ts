@@ -99,7 +99,7 @@ export async function saveCreditMemo(tx: Tx, appId: string, analysisId: string, 
   const r = await retailReadiness(tx, appId, now);
   const st = r.statement;
   if (!st || st.state !== "READY") return null;
-  const files = (await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM fi_statements WHERE analysis_id = $1", [analysisId])).rows[0]?.n ?? 0;
+  const files = (await tx.query<{ n: number }>("SELECT count(DISTINCT document_id)::int AS n FROM fi_statements WHERE analysis_id = $1 AND status <> 'DUPLICATE'", [analysisId])).rows[0]?.n ?? 0;
   const pre = r.preliminary;
   const data: MemoData = {
     ref: app.ref,

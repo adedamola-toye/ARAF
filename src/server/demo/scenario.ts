@@ -15,13 +15,22 @@ import type { ApplicantType } from "../domain/application-data";
 import { addDaysToDateString, lagosDate } from "../time";
 import type { Stage } from "../domain/stages";
 
-export function makePdf(text: string): Buffer {
+export function makePdf(text: string, pages = 1): Buffer {
   const content = `BT /F1 14 Tf 50 750 Td (${text.replace(/[()\\]/g, "")}) Tj ET`;
+  const count = Math.max(1, Math.floor(pages));
+  const fontObj = 3 + count * 2;
+  const pageObjects = Array.from({ length: count }, (_, i) => {
+    const pageObj = 3 + i * 2;
+    const contentObj = pageObj + 1;
+    return [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObj} 0 R /Resources << /Font << /F1 ${fontObj} 0 R >> >> >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    ];
+  }).flat();
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, i) => `${3 + i * 2} 0 R`).join(" ")}] /Count ${count} >>`,
+    ...pageObjects,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   let out = "%PDF-1.4\n";
