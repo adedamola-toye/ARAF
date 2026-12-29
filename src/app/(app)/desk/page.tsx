@@ -309,7 +309,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
                     <strong>{st.label}</strong>
                     <small>{st.note}</small>
                     {!st.done && st.key === "INVOICE" && method && method !== "NOT_REQUIRED" && <InvoiceForm appId={sel.appId} needsEmail={method === "CALL_AND_EMAIL"} />}
-                    {!st.done && st.key === "INSURANCE" && <Link className="dk-ghost" href={docsLink(sel.appId)} style={{ alignSelf: "flex-start" }}>Upload insurance evidence</Link>}
+                    {!st.done && st.key === "INSURANCE" && ("deskHandled" in st && st.deskHandled ? <span className="small muted">Waiting for the Insurance desk — nothing to upload.</span> : <Link className="dk-ghost" href={docsLink(sel.appId)} style={{ alignSelf: "flex-start" }}>Upload insurance evidence</Link>)}
                     {!st.done && st.key === "CRMS" && (hasCrmsEvidence ? <CrmsButton appId={sel.appId} /> : <Link className="dk-ghost" href={docsLink(sel.appId)} style={{ alignSelf: "flex-start" }}>Upload CRMS evidence</Link>)}
                     {!st.done && (st.key === "ASSET_DELIVERY_FORM" || st.key === "TRANSACTION_RECEIPT") && (
                       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>

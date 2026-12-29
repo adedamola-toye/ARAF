@@ -157,8 +157,8 @@ export const RETAIL_UPLOADABLE_BY_STAGE: Partial<Record<Stage, string[]>> = {
   HEAD_OF_UNIT_APPROVAL: ["SUPPORTING"],
   FIRST_CREDIT_REVIEW: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
   CREDIT_CORRECTION: ["CREDIT_REPORT", "EXCEPTION_EVIDENCE", "SUPPORTING"],
-  // INSURANCE_PAYMENT_EVIDENCE: requests approved before the Insurance desk started (the desk's own requests are
-  // decided in uploadRights before these lists are read).
+  // INSURANCE_PAYMENT_EVIDENCE: requests when the insurance instruction is switched off (while it is on, insurance
+  // uploads are decided in uploadRights before these lists are read).
   OFFER_PREPARATION: [...PACK_LIST(), ...INVOICE_CATEGORIES, "INSURANCE_PAYMENT_EVIDENCE", "SUPPORTING"],
   CO3_PACK_REVIEW: ["INSURANCE_EVIDENCE", "SUPPORTING"],
   DISBURSEMENT_CHECK: ["CRMS_EVIDENCE", "SUPPORTING"],
@@ -351,7 +351,8 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
   const ins = await import("./insurance");
   if ((ins.DESK_INSURANCE_DOCUMENTS as readonly string[]).includes(category) && (await ins.handledByDesk(tx, app.id))) {
     // One office handles insurance: only the Insurance desk (or a Super Admin covering it) uploads the payment evidence,
-    // the Noor Takaful certificate and the evidence of insurance, from final approval until the request is finished.
+    // the Noor Takaful certificate and the evidence of insurance, from final approval. The certificate may still arrive
+    // after the request is completed or closed; payment evidence and separate evidence of insurance cannot.
     const desk = await tx.query<{ role: string }>("SELECT role FROM role_assignments WHERE staff_id = $1 AND role IN ('INSURANCE_DESK_OFFICER','SUPER_ADMIN') AND active ORDER BY role = 'INSURANCE_DESK_OFFICER' DESC LIMIT 1", [staffId]);
     if (!desk.rowCount) return { allowed: [], role: null };
     if (category === "INSURANCE_PAYMENT_EVIDENCE") return (await ins.onInsuranceDesk(tx, app.id)) ? { allowed: [category], role: desk.rows[0].role } : { allowed: [], role: null };
@@ -359,7 +360,15 @@ export async function uploadRights(tx: Db, staffId: string, app: Record<string, 
       "SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage NOT IN ('REJECTED','WITHDRAWN','EXPIRED','COMPLETED','CLOSED') AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')",
       [app.id],
     );
-    return live.rowCount ? { allowed: [category], role: desk.rows[0].role } : { allowed: [], role: null };
+    if (live.rowCount) return { allowed: [category], role: desk.rows[0].role };
+    if (category === "INSURANCE_SIGNED") {
+      const finished = await tx.query(
+        "SELECT 1 FROM applications a WHERE a.id = $1 AND a.stage IN ('COMPLETED','CLOSED') AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = a.id AND t.stage = 'OFFER_PREPARATION')",
+        [app.id],
+      );
+      if (finished.rowCount) return { allowed: [category], role: desk.rows[0].role };
+    }
+    return { allowed: [], role: null };
   }
   if (app.stage === "DRAFT" && app.initiator_id === staffId) {
     allowed = byStage.DRAFT!;

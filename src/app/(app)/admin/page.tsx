@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { Siren, BookUser, Percent, CalendarClock, FileText, History, Mail, Route, Users, UsersRound } from "lucide-react";
+import { Siren, BookUser, Percent, CalendarClock, FileText, History, Mail, Route, ShieldAlert, Users, UsersRound } from "lucide-react";
 import { requireSuperAdmin } from "./guard";
 import { db } from "@/server/db";
+import { insuranceDeskQueue, insuranceSettings } from "@/server/domain/insurance";
 import { PageHeader } from "@/components/PageHeader";
 import { formatLagos } from "@/server/time";
 
@@ -29,6 +30,8 @@ export default async function AdminHome() {
     n("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND stage = 'TEAM_LEAD_REVIEW' AND assignee_id IS NULL"),
   ]);
   const tpl = (await db.query("SELECT name, version, production_approved FROM offer_templates WHERE status = 'ACTIVE'")).rows[0];
+  const ins = await insuranceSettings(db);
+  const insWaiting = ins?.enabled ? (await insuranceDeskQueue(db)).length : 0;
   const recent = (
     await db.query(
       `SELECT e.occurred_at, e.action, e.actor_email, e.details FROM audit_events e
@@ -44,6 +47,7 @@ export default async function AdminHome() {
     { group: "People and access", href: "/admin/groups", icon: UsersRound, title: "Closure recipients", body: `${members} approved Legal and Shariah Compliance recipient(s).` },
     { group: "Routing and rules", href: "/admin/templates", icon: FileText, title: "Offer templates", body: tpl ? `Active: ${tpl.name} v${tpl.version}${tpl.production_approved ? " (bank-approved)" : " (not bank-approved)"}.` : "No active template." },
     { group: "Routing and rules", href: "/admin/pricing", icon: Percent, title: "Pricing settings", body: "Flat markup rates by tenor band and the maximum tenor (≤ 6 months), with change history." },
+    { group: "Routing and rules", href: "/admin/insurance", icon: ShieldAlert, title: "Insurance settings", body: ins?.enabled ? `On · ${ins.total_bp / 100}% of the approved amount${insWaiting ? ` · ${insWaiting} request(s) waiting on the Insurance desk` : " · nothing waiting on the Insurance desk"}.` : "The Takaful insurance instruction is switched off." },
     { group: "Monitoring and delivery", href: "/admin/schedules", icon: CalendarClock, title: "Scheduled emails", body: "Weekly initiator digest and monthly leads summary." },
     { group: "Monitoring and delivery", href: "/admin/automation", icon: Siren, title: "Automation monitoring", body: "ARAF Autopilot: automated tasks, failures and recovery, facilities that need a person, integration health." },
     { group: "Monitoring and delivery", href: "/admin/incidents", icon: Siren, title: "Incidents", body: incidents ? `${incidents} active incident(s) affecting users.` : "No active incidents." },

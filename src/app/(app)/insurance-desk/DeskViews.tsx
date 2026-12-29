@@ -46,7 +46,7 @@ export function emailInstruction(ins: InsuranceInstruction): string {
 }
 
 /** One request on the desk: copy the e-mail instruction, upload the evidence and confirm; or step it down. ARAF does not move money. */
-export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; facts: { product: string; rm: string | null; approved: string; waiting: string | null }; canAct: boolean }) {
+export function DeskDetail({ ins, facts, canAct, canUpload = canAct, canConfirm = canAct }: { ins: InsuranceInstruction; facts: { product: string; rm: string | null; approved: string; waiting: string | null }; canAct: boolean; canUpload?: boolean; canConfirm?: boolean }) {
   const s = ins.settings;
   const done = !!ins.confirmed;
   const held = !done && !!ins.noFunds;
@@ -135,10 +135,10 @@ export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; 
 
       <section className="ins3-box" aria-labelledby="ins3-up-h">
         <div className="ins3-box-head">
-          <h2 id="ins3-up-h">Upload evidence of payment</h2>
+          <h2 id="ins3-up-h">{done ? "Upload the Noor Takaful certificate" : "Upload evidence of payment"}</h2>
           <span className={`ins3-chip ${hasEvidence ? "is-done" : ""}`}>{hasEvidence ? `${ins.evidence.length} file${ins.evidence.length === 1 ? "" : "s"} uploaded` : "Not uploaded yet"}</span>
         </div>
-        {canAct && (
+        {canUpload && (
           <UploadPanel
             compact
             applicationId={ins.applicationId}
@@ -152,7 +152,7 @@ export function DeskDetail({ ins, facts, canAct }: { ins: InsuranceInstruction; 
         <ClosingConfirmations
           title={null}
           applicationId={ins.applicationId}
-          canEdit={canAct}
+          canEdit={canConfirm}
           items={[{ code: "INSURANCE_TRANSACTIONS", label: CHECKLIST_LABELS.INSURANCE_TRANSACTIONS, text: CONFIRMATION_TEXT.INSURANCE_TRANSACTIONS, required: true, by: ins.confirmed?.by ?? null, at: ins.confirmed ? formatLagos(ins.confirmed.at) : null }]}
         />
       </section>

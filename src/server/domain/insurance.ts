@@ -26,7 +26,7 @@ export interface InsuranceSettings {
   partner_account_no: string;
   remainder_account_no: string;
   narration_prefix: string;
-  /** Insurance desk applies only to requests that reach offer preparation at or after this instant. */
+  /** Legacy cutover timestamp (12am WAT, 15 Dec 2026). Kept for display; the desk now handles every live request that reached offer preparation. */
   desk_start_at: Date;
 }
 
@@ -181,8 +181,10 @@ export async function insuranceInstruction(
   };
 }
 
-/** Stages that end a request: nothing is left for the Insurance desk. */
+/** Stages that end a request without disbursement: nothing is left for the Insurance desk to process. */
 const STOPPED = ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"];
+/** Stages excluded from the confirmed history: the request never completed, so its confirmation is not history. */
+const HISTORY_EXCLUDED = ["REJECTED", "WITHDRAWN", "EXPIRED"];
 
 /** First time the request reached the insurance stage (offer preparation). */
 export async function insuranceStageEnteredAt(q: Db, appId: string): Promise<Date | null> {
@@ -247,7 +249,7 @@ export async function insuranceDeskQueue(
         WHERE a.stage <> ALL($1::text[]) AND ${opts.done ? "c.confirmed_at IS NOT NULL" : "c.confirmed_at IS NULL"}
         ORDER BY ${opts.done ? "c.confirmed_at DESC" : "q.queued_at ASC"}
         LIMIT $2`,
-      [STOPPED, opts.limit ?? 200],
+      [opts.done ? HISTORY_EXCLUDED : STOPPED, opts.limit ?? 200],
     )
   ).rows;
 }

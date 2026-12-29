@@ -27,6 +27,7 @@ export default async function ConfigurationCentre() {
   const bouquetOn = await sw("BOUQUET_APPROVALS");
   const periculumSaved = !!(await db.query("SELECT 1 FROM integration_credentials WHERE provider = 'PERICULUM'")).rowCount;
   const photoOn = await sw("VF_TL_PHOTO_REVIEW");
+  const insurance = (await db.query<{ enabled: boolean; total_bp: number }>("SELECT enabled, total_bp FROM insurance_settings WHERE id = 1")).rows[0];
   const groups: [string, Tile[]][] = [
     [
       "Approvals, disbursement and staff financing",
@@ -56,7 +57,7 @@ export default async function ConfigurationCentre() {
       [
         { href: "/admin/templates", title: "Offer templates", body: "Bank-approved offer letters by product and structure (WakeelBoost by applicant type).", status: `${templates.filter((t) => t.production_approved).length} approved · ${templates.filter((t) => !t.production_approved).length} not approved` },
         { href: "/admin/closing-checklists", title: "Closing checklists", body: "Documents required per product before the pack is submitted and before disbursement." },
-        { href: "/admin/insurance", title: "Insurance settings", body: "The Takaful insurance instruction shown after final approval: debit percentage, the partner's share, collections, partner and remaining-balance accounts, and the narration.", status: "Account details and percentages" },
+        { href: "/admin/insurance", title: "Insurance settings", body: "The Takaful insurance instruction shown after final approval: debit percentage, the partner's share, collections, partner and remaining-balance accounts, and the narration.", status: insurance ? `${insurance.enabled ? "On" : "Off"} · ${Number(insurance.total_bp) / 100}% of the approved amount` : "Not set up" },
         { href: "/admin/document-settings", title: "Document settings", body: "Bank and Remita beneficiary details, charges and VAT, the corporate GSI form for limited companies, and whether documents are e-mailed to customers.", status: `Customer e-mails ${custEmail ? "on" : "off"} · ${waitingDocs ? `${waitingDocs} document(s) waiting` : "nothing waiting"}` },
         { href: "/admin/invoice-confirmation", title: "Invoice confirmation", body: "Invoice Confirmation Officers and open confirmations.", status: `${officers} officer(s)${icFailed ? ` · ${icFailed} not dispatched` : ""}` },
       ],

@@ -60,6 +60,37 @@ describe("Insurance desk", () => {
     await expect(setClosingConfirmation(desk, pending, "INSURANCE_TRANSACTIONS", true)).rejects.toThrow(/not waiting on the Insurance desk/);
   });
 
+  it("keeps a confirmed request in history after completion or closure, and drops rejected, withdrawn or expired ones", async () => {
+    const id = await approved();
+    const desk = await ctxFor(DESK);
+    await uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
+    for (const stage of ["COMPLETED", "CLOSED"]) {
+      await db.query("UPDATE applications SET stage = $2 WHERE id = $1", [id, stage]);
+      expect((await insuranceDeskQueue(db, { done: true })).map((r) => r.id)).toContain(id);
+      expect((await insuranceDeskQueue(db)).map((r) => r.id)).not.toContain(id);
+    }
+    for (const stage of ["REJECTED", "WITHDRAWN", "EXPIRED"]) {
+      await db.query("UPDATE applications SET stage = $2 WHERE id = $1", [id, stage]);
+      expect((await insuranceDeskQueue(db, { done: true })).map((r) => r.id)).not.toContain(id);
+    }
+  });
+
+  it("the desk can upload the Noor Takaful certificate after completion or closure, but not payment evidence", async () => {
+    const id = await approved();
+    const desk = await ctxFor(DESK);
+    await uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "takaful.pdf", data: makePdf("paid") });
+    await setClosingConfirmation(desk, id, "INSURANCE_TRANSACTIONS", true);
+    for (const stage of ["COMPLETED", "CLOSED"]) {
+      await db.query("UPDATE applications SET stage = $2 WHERE id = $1", [id, stage]);
+      await expect(uploadDocument(desk, { applicationId: id, category: "INSURANCE_PAYMENT_EVIDENCE", filename: "again.pdf", data: makePdf("again") })).rejects.toThrow();
+      await expect(uploadDocument(desk, { applicationId: id, category: "INSURANCE_EVIDENCE", filename: "ins.pdf", data: makePdf("ins") })).rejects.toThrow();
+      await uploadDocument(desk, { applicationId: id, category: "INSURANCE_SIGNED", filename: `cert-${stage}.pdf`, data: makePdf(stage) });
+    }
+    await db.query("UPDATE applications SET stage = 'REJECTED' WHERE id = $1", [id]);
+    await expect(uploadDocument(desk, { applicationId: id, category: "INSURANCE_SIGNED", filename: "cert-rejected.pdf", data: makePdf("rejected") })).rejects.toThrow();
+  });
+
   it("the RM can submit the pack once the desk confirms, before the insurer issues the certificate", async () => {
     const id = await approved();
     const rm = await ctxFor("rm.bola@altbank.ng");

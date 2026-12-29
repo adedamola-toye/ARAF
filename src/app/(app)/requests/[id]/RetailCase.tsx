@@ -732,7 +732,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       // One office handles insurance: the certificate is the Insurance desk's to upload, not the RM's.
       const byDesk = (await deskInsuranceState(db, app.id)).byDesk;
       const ins = await insuranceInstruction(db, app.id);
-      // Approved before the Insurance desk started: the RM processes the insurance, as before.
+      // The insurance instruction is switched off: the RM processes the insurance, as before.
       if (ins) body.unshift(byDesk ? <InsuranceNotice key="ins" ins={ins} /> : <InsuranceCard key="ins" ins={ins} canConfirm stepDown={false} />);
       body.push(<OfferPackDetailsForm key="opd" applicationId={app.id} customerAccountNumber={accountNumber} disbursementLedgerAccount={app.disbursement_ledger_account ?? ""} />);
       const docsList = checklist.filter((i) => !i.confirmation);

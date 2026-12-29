@@ -16,11 +16,14 @@ export default async function InsuranceDeskRequest({ params }: { params: Promise
   const entry = await insuranceDeskEntry(db, id);
   const ins = entry ? await insuranceInstruction(db, id) : null;
   if (!entry || !ins) notFound();
-  const stopped = ["REJECTED", "WITHDRAWN", "EXPIRED"].includes(entry.stage);
+  const stopped = ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(entry.stage);
+  const finished = ["COMPLETED", "CLOSED"].includes(entry.stage);
   return (
     <DeskDetail
       ins={ins}
       canAct={!stopped}
+      canUpload={!["REJECTED", "WITHDRAWN", "EXPIRED"].includes(entry.stage)}
+      canConfirm={!stopped && !finished}
       facts={{
         product: entry.product_label ?? "WakeelBoost",
         rm: entry.rm_name,

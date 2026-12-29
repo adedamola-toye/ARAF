@@ -49,8 +49,9 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const stageIdx = (st: string) => { const i = (STAGES as readonly string[]).indexOf(st); return i < 0 ? 999 : i; };
   const pipeline = initiator ? (await myPipeline(db, session.staffId)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
   const times = initiator ? (await myStageTimes(db, session.staffId, period, now)).sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)) : [];
-  // The Insurance desk's waiting requests (the RM does not process insurance).
-  const insuranceDue = roles.includes("INSURANCE_DESK_OFFICER") ? await insuranceDeskQueue(db) : [];
+  // The Insurance desk's waiting requests (the RM does not process insurance). Super Admins cover the desk
+  // while no Insurance Desk Officer is assigned, so they see the same prompt as the desk.
+  const insuranceDue = roles.includes("INSURANCE_DESK_OFFICER") || roles.includes("SUPER_ADMIN") ? await insuranceDeskQueue(db) : [];
   const next = ranked[0] ?? null;
   const icOfficer = roles.includes("INVOICE_CONFIRMATION_OFFICER");
   const icPending = icOfficer ? await icQueue(db, session.staffId, roles.includes("SUPER_ADMIN"), ["PENDING"]) : [];

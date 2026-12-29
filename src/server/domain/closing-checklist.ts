@@ -176,7 +176,7 @@ export async function setClosingConfirmation(ctx: Ctx, appId: string, code: stri
       if (confirmed && !(await onInsuranceDesk(tx, appId))) throw invalid("This request is not waiting on the Insurance desk.");
       if (!confirmed && ["REJECTED", "WITHDRAWN", "EXPIRED", "COMPLETED", "CLOSED"].includes(app.stage)) throw invalid("This request is finished; its insurance confirmation can no longer change.");
     } else {
-      // Other confirmations, and insurance on requests approved before the Insurance desk started: the initiator.
+      // Other confirmations, and insurance when the insurance instruction is switched off: the initiator.
       if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can give this confirmation.");
       if (!CONFIRMATION_STAGES.includes(app.stage)) throw invalid("Confirmations can be changed while the offer pack is being prepared or corrected.");
     }

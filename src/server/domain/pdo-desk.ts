@@ -40,6 +40,8 @@ export interface PreStep {
   label: string;
   done: boolean;
   note: string;
+  /** The Insurance desk owns this step, so the PDO has nothing to upload. */
+  deskHandled?: boolean;
 }
 
 /** The approved principal (falls back to the requested amount before credit terms exist). */
@@ -93,7 +95,7 @@ export async function preSteps(q: Db, app: AppRow): Promise<PreStep[]> {
     // The Insurance desk handles insurance while the instruction is on: its confirmation is the evidence. Otherwise
     // the PDO uploads it (Credit Officer 3 held it on older requests).
     desk.byDesk
-      ? { key: "INSURANCE", label: "Insurance confirmed by the Insurance desk", done: !!desk.confirmed, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : "Waiting for the Insurance desk" }
+      ? { key: "INSURANCE", label: "Insurance confirmed by the Insurance desk", done: !!desk.confirmed, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : "Waiting for the Insurance desk", deskHandled: true }
       : { key: "INSURANCE", label: "Evidence of insurance", done: insurance || !!desk.confirmed || !!app.pack_co3_id, note: desk.confirmed ? `Confirmed by ${desk.confirmed.by} · ${time(desk.confirmed.at)}` : insurance ? "Uploaded" : app.pack_co3_id ? "Held by Credit Officer 3" : "Upload separate evidence of insurance" },
     {
       key: "INVOICE",
