@@ -393,8 +393,8 @@ export async function saveDraft(ctx: Ctx, appId: string, input: DraftInput) {
           if (!BVN_RE.test(bvn)) errors[`directors.${idx}.bvn`] = "Director BVN must be 11 digits.";
           else directorRows!.push({ full_name: name, bvn_enc: encryptField(bvn), bvn_last4: last4(bvn) });
         } else {
-          const ex = existing.find((e: { id: string }) => e.id === d.id);
-          if (ex) directorRows!.push({ full_name: name, bvn_enc: ex.bvn_enc, bvn_last4: ex.bvn_last4 });
+          const ex = existing.find((e: { id: string }) => e.id === d.id) || existing[idx];
+          if (ex && ex.bvn_enc) directorRows!.push({ full_name: name, bvn_enc: ex.bvn_enc, bvn_last4: ex.bvn_last4 });
           else errors[`directors.${idx}.bvn`] = "Director BVN is required.";
         }
       });
