@@ -474,10 +474,15 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
     case "MO_HEAD_REVIEW": {
       // The Head of the Lead in the chain (the endorsing Lead, or the originating Lead); otherwise any Head.
       const lead = app.initiator_role === "MERCHANT_OFFICER_LEAD" ? app.initiator_id : app.endorser_id;
-      const head = await managerOf(tx, lead, "MO_HEAD");
-      return head
-        ? { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id, app.endorser_id], only: [head], scopeNote: "The Lead's Merchant Officer Head (reporting line)" }
-        : { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id, app.endorser_id] };
+      const head = lead ? await managerOf(tx, lead, "MO_HEAD") : null;
+      if (head) {
+        return { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id, app.endorser_id], only: [head], scopeNote: "The Lead's Merchant Officer Head (reporting line)" };
+      }
+      const anyHead = await eligibleStaff(tx, ["MERCHANT_OFFICER_HEAD"], [app.initiator_id, app.endorser_id].filter(Boolean));
+      if (anyHead.length > 0) {
+        return { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id, app.endorser_id], only: [anyHead[0].staff_id], scopeNote: "Available Merchant Officer Head (fallback)" };
+      }
+      return { roles: ["MERCHANT_OFFICER_HEAD"], exclude: [app.initiator_id, app.endorser_id] };
     }
     case "CX_CREDIT_REVIEW":
       return cxSpec(tx, app);
