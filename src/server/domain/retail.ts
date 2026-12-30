@@ -1611,6 +1611,40 @@ export async function closeRequestAsAdmin(ctx: Ctx, appId: string, feedback: str
   });
 }
 
+/** Super Admin reopens a closed request. */
+export async function reopenRequestAsAdmin(ctx: Ctx, appId: string, reason: string) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const note = String(reason ?? "").trim();
+  if (note.length < 5) throw invalid("Give a reason to reopen the request (at least 5 characters).", { reason: "Reason required." });
+  return withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only a Super Admin can reopen a request.");
+    const app = await lockApp(tx, appId);
+    if (app.stage !== "CLOSED") throw conflict("Only a closed request can be reopened.");
+    
+    // Find the last stage before CLOSED from audit events or default to INITIATOR_CORRECTION / DRAFT
+    const lastStageEv = (await tx.query<{ details: { from?: string } }>("SELECT details FROM audit_events WHERE application_id = $1 AND action = 'STAGE_CHANGED' AND details->>'to' = 'CLOSED' ORDER BY created_at DESC LIMIT 1", [appId])).rows[0];
+    const prevStage = lastStageEv?.details?.from || "INITIATOR_CORRECTION";
+
+    await tx.query(
+      `UPDATE applications
+          SET closed_at = NULL, closed_by = NULL, closure_feedback = NULL,
+              status = 'IN_PROGRESS'
+        WHERE id = $1`,
+      [appId],
+    );
+    
+    // Reopen cancelled tasks from closed_by_admin or create task for previous stage
+    await tx.query("UPDATE tasks SET status = 'OPEN', completed_at = NULL, completed_by = NULL, outcome = NULL WHERE application_id = $1 AND outcome = 'CLOSED_BY_ADMIN'", [appId]);
+    
+    const chosen = await chooseAssignee(tx, app, prevStage as Stage, { preferred: app.initiator_id });
+    await moveTo(tx, ctx, app, prevStage as Stage, chosen, `Reopened by Super Admin: ${note}`);
+    await persistApp(tx, app, ctx.now);
+    await audit(tx, ctx, { action: "REQUEST_REOPENED_BY_ADMIN", actorRole: "SUPER_ADMIN", applicationId: appId, stage: prevStage, reason: note });
+    return { reopenedAt: ctx.now.toISOString() };
+  });
+}
+
 export async function setSuspension(ctx: Ctx, appId: string, suspend: boolean, reason: string) {
   const actor = ctx.actor;
   if (!actor) throw forbidden();
