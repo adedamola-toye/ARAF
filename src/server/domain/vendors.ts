@@ -14,7 +14,7 @@ import type { Ctx } from "../context";
 import { audit } from "../audit";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
-import { EMAIL_RE, NUBAN_RE, phoneError } from "./retail-data";
+import { NUBAN_RE } from "./retail-data";
 
 export const INSTITUTION_CATEGORIES = ["COMMERCIAL", "MERCHANT", "NON_INTEREST", "MICROFINANCE", "OTHER"] as const;
 

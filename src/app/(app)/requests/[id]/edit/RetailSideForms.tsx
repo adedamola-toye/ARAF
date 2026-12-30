@@ -65,12 +65,12 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions, 
           {!vendorId && (
             <div className="grid-2">
               <div className="field">
-                <label htmlFor="vendorName">New vendor name {state?.errors?.vendorName && <span className="err">({state.errors.vendorName})</span>}</label>
-                <input id="vendorName" name="vendorName" autoFocus={focusOnMount} aria-invalid={!!state?.errors?.vendorName} />
+                <label htmlFor="vendorName">New vendor name {state?.fields?.vendorName && <span className="err">({state.fields.vendorName})</span>}</label>
+                <input id="vendorName" name="vendorName" autoFocus={focusOnMount} aria-invalid={!!state?.fields?.vendorName} />
               </div>
               <div className="field">
-                <label htmlFor="vendorEmail">Vendor email {state?.errors?.vendorEmail && <span className="err">({state.errors.vendorEmail})</span>}</label>
-                <input id="vendorEmail" name="vendorEmail" type="email" aria-invalid={!!state?.errors?.vendorEmail} />
+                <label htmlFor="vendorEmail">Vendor email {state?.fields?.vendorEmail && <span className="err">({state.fields.vendorEmail})</span>}</label>
+                <input id="vendorEmail" name="vendorEmail" type="email" aria-invalid={!!state?.fields?.vendorEmail} />
               </div>
               <div className="field">
                 <label htmlFor="vendorPhone">Vendor phone (optional)</label>
@@ -79,17 +79,17 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions, 
             </div>
           )}
           <div className="field">
-            <label htmlFor="nb-bank">Vendor bank (banks and microfinance banks) {state?.errors?.institutionId && <span className="err">({state.errors.institutionId})</span>}</label>
+            <label htmlFor="nb-bank">Vendor bank (banks and microfinance banks) {state?.fields?.institutionId && <span className="err">({state.fields.institutionId})</span>}</label>
             <SearchSelect id="nb-bank" value={institution} onChange={setInstitution} options={institutions} placeholder="Search by bank name or alias" />
           </div>
           <div className="grid-2">
             <div className="field">
-              <label htmlFor="nb-acct">Account number (NUBAN) {state?.errors?.accountNumber && <span className="err">({state.errors.accountNumber})</span>}</label>
-              <DigitsInput id="nb-acct" kind="bvn" length={10} fieldLabel="Account number" value={acct} onChange={setAcct} placeholder="10 digits" invalid={!!state?.errors?.accountNumber} />
+              <label htmlFor="nb-acct">Account number (NUBAN) {state?.fields?.accountNumber && <span className="err">({state.fields.accountNumber})</span>}</label>
+              <DigitsInput id="nb-acct" kind="bvn" length={10} fieldLabel="Account number" value={acct} onChange={setAcct} placeholder="10 digits" invalid={!!state?.fields?.accountNumber} />
             </div>
             <div className="field">
-              <label htmlFor="accountName">Account name {state?.errors?.accountName && <span className="err">({state.errors.accountName})</span>}</label>
-              <input id="accountName" name="accountName" aria-invalid={!!state?.errors?.accountName} />
+              <label htmlFor="accountName">Account name {state?.fields?.accountName && <span className="err">({state.fields.accountName})</span>}</label>
+              <input id="accountName" name="accountName" aria-invalid={!!state?.fields?.accountName} />
               <span className="hint">Name enquiry: not available (no approved integration). The register team verifies with evidence.</span>
             </div>
           </div>
