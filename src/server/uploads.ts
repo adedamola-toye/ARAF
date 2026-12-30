@@ -59,7 +59,7 @@ async function preflight(ctx: Ctx, i: StartInput) {
   if (i.target === "APPLICATION") {
     const app = (await db.query("SELECT * FROM applications WHERE id = $1", [i.targetId])).rows[0];
     if (!app) throw notFound("Request not found.");
-    if (app.suspended_at) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
+    if (app.suspended_at && !(["INSURANCE_PAYMENT_EVIDENCE", "INSURANCE_SIGNED"].includes(i.category) && app.insurance_no_funds_at)) throw forbidden("This request is suspended. Uploads are paused until it is resumed.");
     if (app.analysis_hold) throw forbidden("ARAF is analysing the bank statements for this request. Uploads open again once the analysis is back.");
     const { allowed } = await uploadRights(db, actor.staffId, app, i.category);
     if (!allowed.includes(i.category)) throw forbidden("You cannot upload this document type at the current stage.");
