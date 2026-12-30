@@ -792,7 +792,7 @@ export async function liftInsuranceHold(
     )
   ).rows[0];
   if (!app?.insurance_no_funds_at) return false;
-  const ours = app.suspension_reason === NO_FUNDS_REASON;
+  const ours = !!app.insurance_no_funds_at;
   await tx.query(
     `UPDATE applications SET insurance_no_funds_at = NULL, insurance_no_funds_by = NULL,
             suspended_at = CASE WHEN $2 THEN NULL ELSE suspended_at END, suspended_by = CASE WHEN $2 THEN NULL ELSE suspended_by END,
