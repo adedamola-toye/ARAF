@@ -196,9 +196,6 @@ export interface VendorInput {
 function validateVendor(v: VendorInput): Record<string, string> {
   const e: Record<string, string> = {};
   if ((v.name ?? "").trim().length < 2) e.vendorName = "Vendor name is required.";
-  if (!EMAIL_RE.test((v.email ?? "").trim())) e.vendorEmail = "Enter the vendor's email address.";
-  const pe = phoneError((v.phone ?? "").trim(), "Vendor phone");
-  if (pe) e.vendorPhone = pe;
   return e;
 }
 
@@ -207,7 +204,7 @@ export async function createVendor(tx: Tx, ctx: Ctx, v: VendorInput, viaApplicat
   if (Object.keys(e).length) throw invalid("Check the vendor details.", e);
   const r = await tx.query<{ id: string }>(
     `INSERT INTO vendors (name, email, phone, registration_number, address, created_by, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id`,
-    [v.name.trim(), v.email.trim().toLowerCase(), (v.phone ?? "").trim() || null, (v.registrationNumber ?? "").trim() || null, (v.address ?? "").trim() || null, ctx.actor!.staffId, ctx.now],
+    [(v.name ?? "").trim(), (v.email ?? "").trim().toLowerCase() || null, (v.phone ?? "").trim() || null, (v.registrationNumber ?? "").trim() || null, (v.address ?? "").trim() || null, ctx.actor!.staffId, ctx.now],
   );
   await audit(tx, ctx, { action: "VENDOR_CREATED", applicationId: viaApplication, details: { vendorId: r.rows[0].id, name: v.name.trim(), email: v.email.trim().toLowerCase() } });
   return r.rows[0].id;
