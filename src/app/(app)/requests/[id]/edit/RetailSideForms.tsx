@@ -44,56 +44,60 @@ export function BeneficiaryProposalForm({ applicationId, vendors, institutions, 
   const [acct, setAcct] = useState("");
   return (
     <ActionForm action={proposeBeneficiaryAction} resetOnSuccess>
-      <input type="hidden" name="applicationId" value={applicationId} />
-      <input type="hidden" name="vendorId" value={vendorId} />
-      <input type="hidden" name="institutionId" value={institution} />
-      <input type="hidden" name="accountNumber" value={acct} />
-      <p className="small muted" style={{ margin: 0 }}>
-        Use this when the vendor or its account is not yet in the register. The account stays pending until a vendor register officer verifies it; selecting a bank does not approve an account.
-      </p>
-      {institutions.length === 0 && (
-        <p className="alert alert-warn" role="status" style={{ margin: 0 }}>
-          No banks or microfinance banks are loaded yet, so a new dealer or vendor account cannot be captured. Ask a Super Admin to import the institution directory under Administration → Banks and microfinance banks.
-        </p>
+      {(state) => (
+        <>
+          <input type="hidden" name="applicationId" value={applicationId} />
+          <input type="hidden" name="vendorId" value={vendorId} />
+          <input type="hidden" name="institutionId" value={institution} />
+          <input type="hidden" name="accountNumber" value={acct} />
+          <p className="small muted" style={{ margin: 0 }}>
+            Use this when the vendor or its account is not yet in the register. The account stays pending until a vendor register officer verifies it; selecting a bank does not approve an account.
+          </p>
+          {institutions.length === 0 && (
+            <p className="alert alert-warn" role="status" style={{ margin: 0 }}>
+              No banks or microfinance banks are loaded yet, so a new dealer or vendor account cannot be captured. Ask a Super Admin to import the institution directory under Administration → Banks and microfinance banks.
+            </p>
+          )}
+          <div className="field">
+            <label htmlFor="nb-vendor">Existing vendor (optional)</label>
+            <SearchSelect id="nb-vendor" value={vendorId} onChange={setVendorId} options={vendors} placeholder="Search vendors, or leave empty for a new vendor" />
+          </div>
+          {!vendorId && (
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="vendorName">New vendor name {state?.errors?.vendorName && <span className="err">({state.errors.vendorName})</span>}</label>
+                <input id="vendorName" name="vendorName" autoFocus={focusOnMount} aria-invalid={!!state?.errors?.vendorName} />
+              </div>
+              <div className="field">
+                <label htmlFor="vendorEmail">Vendor email {state?.errors?.vendorEmail && <span className="err">({state.errors.vendorEmail})</span>}</label>
+                <input id="vendorEmail" name="vendorEmail" type="email" aria-invalid={!!state?.errors?.vendorEmail} />
+              </div>
+              <div className="field">
+                <label htmlFor="vendorPhone">Vendor phone (optional)</label>
+                <input id="vendorPhone" name="vendorPhone" type="tel" inputMode="tel" maxLength={11} />
+              </div>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="nb-bank">Vendor bank (banks and microfinance banks) {state?.errors?.institutionId && <span className="err">({state.errors.institutionId})</span>}</label>
+            <SearchSelect id="nb-bank" value={institution} onChange={setInstitution} options={institutions} placeholder="Search by bank name or alias" />
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="nb-acct">Account number (NUBAN) {state?.errors?.accountNumber && <span className="err">({state.errors.accountNumber})</span>}</label>
+              <DigitsInput id="nb-acct" kind="bvn" length={10} fieldLabel="Account number" value={acct} onChange={setAcct} placeholder="10 digits" invalid={!!state?.errors?.accountNumber} />
+            </div>
+            <div className="field">
+              <label htmlFor="accountName">Account name {state?.errors?.accountName && <span className="err">({state.errors.accountName})</span>}</label>
+              <input id="accountName" name="accountName" aria-invalid={!!state?.errors?.accountName} />
+              <span className="hint">Name enquiry: not available (no approved integration). The register team verifies with evidence.</span>
+            </div>
+          </div>
+          <div>
+            <SubmitButton className="btn" disabled={institutions.length === 0}>Capture vendor account for verification</SubmitButton>
+          </div>
+        </>
       )}
-      <div className="field">
-        <label htmlFor="nb-vendor">Existing vendor (optional)</label>
-        <SearchSelect id="nb-vendor" value={vendorId} onChange={setVendorId} options={vendors} placeholder="Search vendors, or leave empty for a new vendor" />
-      </div>
-      {!vendorId && (
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor="vendorName">New vendor name</label>
-            <input id="vendorName" name="vendorName" autoFocus={focusOnMount} />
-          </div>
-          <div className="field">
-            <label htmlFor="vendorEmail">Vendor email</label>
-            <input id="vendorEmail" name="vendorEmail" type="email" />
-          </div>
-          <div className="field">
-            <label htmlFor="vendorPhone">Vendor phone (optional)</label>
-            <input id="vendorPhone" name="vendorPhone" type="tel" inputMode="tel" maxLength={11} />
-          </div>
-        </div>
-      )}
-      <div className="field">
-        <label htmlFor="nb-bank">Vendor bank (banks and microfinance banks)</label>
-        <SearchSelect id="nb-bank" value={institution} onChange={setInstitution} options={institutions} placeholder="Search by bank name or alias" />
-      </div>
-      <div className="grid-2">
-        <div className="field">
-          <label htmlFor="nb-acct">Account number (NUBAN)</label>
-          <DigitsInput id="nb-acct" kind="bvn" length={10} fieldLabel="Account number" value={acct} onChange={setAcct} placeholder="10 digits" />
-        </div>
-        <div className="field">
-          <label htmlFor="accountName">Account name</label>
-          <input id="accountName" name="accountName" />
-          <span className="hint">Name enquiry: not available (no approved integration). The register team verifies with evidence.</span>
-        </div>
-      </div>
-      <div>
-        <SubmitButton className="btn" disabled={institutions.length === 0}>Capture vendor account for verification</SubmitButton>
-      </div>
     </ActionForm>
   );
 }
