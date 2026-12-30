@@ -267,7 +267,9 @@ export async function recordFailure(f: FailureInput & { subject?: string | null;
     await tx.query("UPDATE incidents SET occurrences = $2, last_seen_at = $3, severity = $4 WHERE id = $1", [inc.id, inc.occurrences, now, inc.severity]);
     if (f.digest) await tx.query("INSERT INTO incident_digests (digest, incident_id, created_at) VALUES ($1,$2,$3) ON CONFLICT (digest) DO NOTHING", [f.digest.slice(0, 64), inc.id, now]);
     await maybeAlert(tx, inc, now);
-    if (created) log("araf.incident.opened", inc);
+    if (created) {
+      // log("araf.incident.opened", inc);
+    }
     return { incident: inc, view: f.subject ? viewOf(inc, messageNo ?? stableNo(f.subject)) : null };
   });
 }
